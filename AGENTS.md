@@ -29,6 +29,7 @@ The work is done when every acceptance criterion in the issue is checked off and
 - **Vocabulary** comes from `GLOSSARY.md`. Use *document*, not *chapter*, for one file in the reading order.
 - **Naming.** Write `Tomeshelf` where the name is shown as a word (UI text, Markdown prose) and `tomeshelf` where a program, shell or extension matches it (identifiers, the DOM contract, code spans). Code comments and log messages stay as they are.
 - **Decisions.** When work contradicts an ADR, say so in the issue and stop for the owner. A new decision that is hard to reverse goes through `domain-modeling` as an ADR.
+- **Keep ADRs short.** A few sentences: the context, the decision and why. Name a rejected option only where a reader would ask "why not X?". Implementation detail (module split, interfaces, steps, acceptance) goes in the issue, which stays editable; the ADR keeps only the decision. An accepted ADR may get wording, fact and link fixes, but its decision stays. A changed decision is a new ADR that names the ADR it supersedes and why; the old ADR stays in place with its status set to `Superseded by ADR-NNNN`.
 - **ADRs and issues link both ways.** An ADR states its own context: it may cite the issue or PR that prompted it by number, as a reference, never as a stand-in for the context ("see #N for background"). An ADR needs no issue of its own. Once the ADR merges, comment on the prompting issue with its path (`Decision recorded in docs/adr/NNNN-….md`); an issue opened to implement the ADR links back to it.
 
 ## Skills
