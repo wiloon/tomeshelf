@@ -11,13 +11,14 @@ It runs as a private instance, which stores books on its server, or a public ins
 3. Build it test-first with the matching skill (table below).
 4. Open a PR with the `pr` skill. Its body says `Closes #<n>` and names every check you did not run. When its `## Manual checks` is not `none`, shoot each item as `docs/agents/screenshots.md` describes.
 
-The work is done when every acceptance criterion in the issue is checked off and `task ci` passes on your committed changes. `task ci` runs the CI checks locally; `task e2e` runs the Playwright tests against the built binary.
+The work is done when every acceptance criterion in the issue is checked off and `task ci:changed` passes on your committed changes. `task ci:changed` runs only the checks the diff against `origin/main` needs (`BASE=<ref>` changes the base, `DRY_RUN=1` prints the selection). `task ci` runs every CI check locally; `task e2e` runs the Playwright tests against the built binary. GitHub Actions runs both.
 
 ## Tests
 
-- **Red, green, refactor.** Each behaviour the issue adds gets a test that fails on the old code before the code that passes it. A bug fix starts with a test that reproduces the bug.
-- Tests assert on outputs and visible effects, so a refactor that keeps the behaviour keeps them green.
-- jsdom covers logic only. Layout, overflow, scrolling, phone and desktop widths, and anything an extension sees in a real page need Playwright.
+General testing rules: `docs/agents/testing-conventions.md`. Tomeshelf specifics:
+
+- Vitest runs under jsdom (small tests). `go test` is small, or medium where it starts a server or a subprocess. Playwright runs the built binary in a real browser (large).
+- Layout, overflow, scrolling, phone and desktop widths, and anything an extension sees in a real page need Playwright, not jsdom.
 - Test books are public domain or CC0 only (hand-made fixtures, Standard Ebooks). Large books stay out of the repo.
 - E2E tests create their own admin through first-run setup on a fresh data directory, so they need no secrets.
 

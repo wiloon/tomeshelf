@@ -60,10 +60,23 @@ tasks:
     cmds:
       - pnpm run lint
 
+  actionlint:
+    desc: Lint the GitHub Actions workflows.
+    cmds:
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
+
+  ci:changed:
+    desc: "Run only the checks the committed changes in BASE...HEAD need: task ci:changed BASE=origin/main. DRY_RUN=1 prints the selection."
+    cmds:
+      - bash scripts/ci-changed.sh
+    env:
+      BASE: '{{.BASE | default "origin/main"}}'
+      DRY_RUN: '{{.DRY_RUN | default ""}}'
+
   ci:
     desc: Run the same checks as CI. Needs no secrets and no container tooling.
     cmds:
-      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
+      - task: actionlint
       - task: lint
       - task: typecheck
       - task: test:web
@@ -91,7 +104,7 @@ tasks:
     desc: Build the binary, start it, and run the Playwright tests against it.
     cmds:
       - task: build
-      - cd web && pnpm run e2e
+      - cd web && pnpm run e2e {{.CLI_ARGS}}
     env:
       TOMESHELF_BIN: "{{.ROOT_DIR}}/{{.BIN}}"
 
