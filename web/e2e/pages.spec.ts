@@ -898,15 +898,13 @@ for (const { width, edge } of [
         out: edge === "left" ? box.left - 8 : box.right + 8,
       };
     }, edge);
-    expect(line).not.toBeNull();
-    await page.mouse.move(line!.from, line!.y);
+    if (!line) throw new Error(`No visible line at the ${edge} edge`);
+    await page.mouse.move(line.from, line.y);
     await page.mouse.down();
-    await page.mouse.move(line!.to, line!.y, { steps: 10 });
-    await page.mouse.move(
-      Math.min(width - 1, Math.max(0, line!.out)),
-      line!.y,
-      { steps: 5 },
-    );
+    await page.mouse.move(line.to, line.y, { steps: 10 });
+    await page.mouse.move(Math.min(width - 1, Math.max(0, line.out)), line.y, {
+      steps: 5,
+    });
     // Hold at the edge long enough for autoscroll and a 50 ms snap.
     await page.waitForTimeout(600);
     await page.mouse.up();
@@ -1095,47 +1093,31 @@ test("a fitting figure stays on one page; a tall caption keeps its image whole",
       el.scrollIntoView({ inline: "nearest", block: "nearest" });
     });
     const small = await page.evaluate(() => {
-      const root = document
-        .getElementById("tomeshelf-content")!
-        .getBoundingClientRect();
-      const img = document
-        .querySelector("#small-figure img")!
-        .getBoundingClientRect();
-      const cap = document
-        .querySelector("#small-figure figcaption")!
-        .getBoundingClientRect();
+      const content = document.getElementById("tomeshelf-content");
+      const figure = document.getElementById("small-figure");
+      const image = figure?.querySelector("img");
+      const caption = figure?.querySelector("figcaption");
+      if (!content || !figure || !image || !caption) {
+        throw new Error(
+          "Missing reader content, small figure, image or caption",
+        );
+      }
+      const root = content.getBoundingClientRect();
+      const img = image.getBoundingClientRect();
+      const cap = caption.getBoundingClientRect();
+      const { columnWidth, columnGap } = getComputedStyle(content);
+      const pageStep =
+        Number.parseFloat(columnWidth) + Number.parseFloat(columnGap);
       const samePage =
         img.left < root.right &&
         img.right > root.left &&
         cap.left < root.right &&
         cap.right > root.left &&
-        Math.floor(
-          (img.left - root.left) /
-            (Number.parseFloat(
-              getComputedStyle(document.getElementById("tomeshelf-content")!)
-                .columnWidth,
-            ) +
-              Number.parseFloat(
-                getComputedStyle(document.getElementById("tomeshelf-content")!)
-                  .columnGap,
-              )),
-        ) ===
-          Math.floor(
-            (cap.left - root.left) /
-              (Number.parseFloat(
-                getComputedStyle(document.getElementById("tomeshelf-content")!)
-                  .columnWidth,
-              ) +
-                Number.parseFloat(
-                  getComputedStyle(
-                    document.getElementById("tomeshelf-content")!,
-                  ).columnGap,
-                )),
-          );
+        Math.floor((img.left - root.left) / pageStep) ===
+          Math.floor((cap.left - root.left) / pageStep);
       return {
         samePage,
-        breakInside: getComputedStyle(document.querySelector("#small-figure")!)
-          .breakInside,
+        breakInside: getComputedStyle(figure).breakInside,
       };
     });
     expect(small.breakInside, at).toMatch(/avoid/);
