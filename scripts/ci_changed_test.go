@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,20 +269,20 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	f.git("commit", "-m", "taskfile")
 	f.git("branch", "-f", "main", "HEAD")
 	f.commit("web/src/reader.tsx")
+	// Exercise Task's colored command log even when CI captures its output.
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
 	cmd := exec.Command("task", "ci:changed", "BASE=main", "DRY_RUN=1")
 	cmd.Dir = f.root
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("task ci:changed: %v\n%s", err, out)
+		t.Fatalf("task ci:changed: %v\nstdout:\n%s\nstderr:\n%s", err, out, stderr.String())
 	}
 	want := cat(webChecks, specs("contract", "reader"))
-	var got []string
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "check: ") || strings.HasPrefix(l, "spec: ") {
-			got = append(got, l)
-		}
-	}
+	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("selection = %q, want %q\n%s", got, want, out)
+		t.Errorf("selection = %q, want %q", got, want)
 	}
 }
