@@ -372,8 +372,9 @@ func TestDeployHomelabReplaceFailureKeepsManifest(t *testing.T) {
 	if b, err := os.ReadFile(stale); err != nil || string(b) != "keep me" {
 		t.Errorf("pre-existing .tmp file lost: %q, %v", b, err)
 	}
-	if out := f.git(f.config, "status", "--porcelain", "--untracked-files=all"); strings.Contains(out, "deployment.yaml.") && !strings.Contains(out, "deployment.yaml.tmp") {
-		t.Errorf("temp file leaked: %q", out)
+	want := "?? infra/homelab/k8s/tomeshelf/deployment.yaml.tmp"
+	if out := strings.TrimSpace(f.git(f.config, "status", "--porcelain", "--untracked-files=all")); out != want {
+		t.Errorf("status = %q, want only %q (temp file leaked?)", out, want)
 	}
 }
 
