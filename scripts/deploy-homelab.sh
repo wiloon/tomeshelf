@@ -17,6 +17,7 @@ summary() {
 }
 
 fail() {
+  rm -f -- "$manifest.tmp"
   summary "failed ($1)" "$inspected_tip"
   printf 'Write-back failed: %s\n' "$1" >&2
   exit 1
@@ -24,7 +25,7 @@ fail() {
 
 cd "$config_checkout"
 inspected_tip=$(git rev-parse HEAD)
-trap 'fail "write-back command failed at line $LINENO"' ERR
+trap 'fail "write-back command failed at line $LINENO: $BASH_COMMAND"' ERR
 
 # Match this repository's image and preserve the rest of the line.
 image_line='^([[:blank:]]*image:[[:blank:]]+ghcr\.io/wiloon/tomeshelf:)([^[:space:]#]+)([[:blank:]]*(#.*)?)$'
@@ -58,7 +59,14 @@ for attempt in 1 2 3 4 5; do
     fi
   fi
 
-  sed -i -E "s|$image_line|\\1$tag\\3|" "$manifest"
+  # Portable edit (BSD and GNU sed): write a temp file next to the manifest, copy it
+  # back over the manifest to keep its mode, then remove the temp file. Each step is
+  # its own simple command so a failure reaches the ERR trap before git add.
+  edit_tmp="$manifest.tmp"
+  rm -f "$edit_tmp"
+  sed -E "s|$image_line|\\1$tag\\3|" "$manifest" > "$edit_tmp"
+  cat "$edit_tmp" > "$manifest"
+  rm -f "$edit_tmp"
   git add -- "$manifest"
   git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

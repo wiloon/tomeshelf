@@ -127,6 +127,11 @@ func (f *deploymentFixture) run(sha, beforePush, wantOutcome, wantManifest strin
 			}
 		}
 	}
+	for _, entry := range strings.Split(f.git(f.config, "status", "--porcelain", "--untracked-files=all"), "\n") {
+		if strings.HasPrefix(entry, "?? ") {
+			f.t.Errorf("untracked file left in config checkout: %q", entry)
+		}
+	}
 	if got := f.git(f.remote, "show", "main:"+manifestPath) + "\n"; got != wantManifest {
 		f.t.Errorf("remote manifest = %q, want %q", got, wantManifest)
 	}
@@ -265,6 +270,55 @@ git config remote.origin.pushurl "$TEST_REMOTE"
 			t.Errorf("remote-tracking ref = %s after fetch, want %s", got, want)
 		}
 	})
+}
+
+func TestDeployHomelabEditFailure(t *testing.T) {
+	f := newDeploymentFixture(t)
+	current := manifest("v0.3.0")
+	f.start(current, false)
+	realSed, err := exec.LookPath("sed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The read-only `sed -n` succeeds; any other sed invocation (the edit) fails.
+	shims := t.TempDir()
+	write(t, filepath.Join(shims, "sed"), "#!/bin/sh\ncase \"$1\" in\n  -n*) exec '"+realSed+"' \"$@\" ;;\nesac\necho 'sed shim: edit refused' >&2\nexit 1\n")
+	if err := os.Chmod(filepath.Join(shims, "sed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head := f.git(f.config, "rev-parse", "HEAD")
+	remoteBefore := f.git(f.remote, "rev-list", "main")
+	write(t, f.summary, "")
+	cmd := exec.Command("bash", "deploy-homelab.sh", f.source, f.config, f.newer)
+	cmd.Env = append(os.Environ(), "PATH="+shims+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GITHUB_STEP_SUMMARY="+f.summary, "GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REPOSITORY=wiloon/tomeshelf", "GITHUB_RUN_ID=121", "DEPLOY_RETRY_DELAY_MAX=0")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil {
+		t.Fatal("script succeeded, want failure")
+	}
+	summary, err := os.ReadFile(f.summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"stderr": stderr.String(), "summary": string(summary)} {
+		if !strings.Contains(got, "write-back command failed") || !strings.Contains(got, "sed -E") {
+			t.Errorf("%s = %q, want write-back diagnostic naming the sed edit", name, got)
+		}
+	}
+	if got := f.git(f.config, "diff", "--cached", "--name-only"); got != "" {
+		t.Errorf("index has staged changes: %q", got)
+	}
+	if got := f.git(f.config, "rev-parse", "HEAD"); got != head {
+		t.Errorf("local HEAD = %s, want %s", got, head)
+	}
+	if got := f.git(f.remote, "rev-list", "main"); got != remoteBefore {
+		t.Errorf("remote history = %q, want %q", got, remoteBefore)
+	}
+	if got := f.git(f.config, "status", "--porcelain", "--untracked-files=all"); got != "" {
+		t.Errorf("config checkout not clean: %q", got)
+	}
 }
 
 func TestDeployHomelabRunOrder(t *testing.T) {
