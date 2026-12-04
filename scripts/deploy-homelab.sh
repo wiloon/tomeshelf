@@ -10,6 +10,7 @@ manifest=infra/homelab/k8s/tomeshelf/deployment.yaml
 source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 config_url=https://github.com/wiloon/w10n-config
 max_delay=${DEPLOY_RETRY_DELAY_MAX:-4}
+edit_tmp=
 
 summary() {
   printf 'Image: %s:%s\n\nOutcome: %s\n\nw10n-config: %s/commit/%s\n' \
@@ -17,6 +18,10 @@ summary() {
 }
 
 fail() {
+  # Best-effort cleanup: it must never suppress the diagnostics below.
+  if [[ -n $edit_tmp ]]; then
+    rm -f -- "$edit_tmp" || true
+  fi
   summary "failed ($1)" "$inspected_tip"
   printf 'Write-back failed: %s\n' "$1" >&2
   exit 1
@@ -24,7 +29,7 @@ fail() {
 
 cd "$config_checkout"
 inspected_tip=$(git rev-parse HEAD)
-trap 'fail "write-back command failed at line $LINENO"' ERR
+trap 'fail "write-back command failed at line $LINENO: $BASH_COMMAND"' ERR
 
 # Match this repository's image and preserve the rest of the line.
 image_line='^([[:blank:]]*image:[[:blank:]]+ghcr\.io/wiloon/tomeshelf:)([^[:space:]#]+)([[:blank:]]*(#.*)?)$'
@@ -58,7 +63,15 @@ for attempt in 1 2 3 4 5; do
     fi
   fi
 
-  sed -i -E "s|$image_line|\\1$tag\\3|" "$manifest"
+  # Portable edit (BSD and GNU sed): build the result in a unique temp file beside
+  # the manifest (cp -p keeps the mode), then rename it over the manifest so the
+  # original is never truncated. Each step is its own simple command so a failure
+  # reaches the ERR trap before git add; fail() removes only this attempt's file.
+  edit_tmp=$(mktemp "$manifest.XXXXXX")
+  cp -p -- "$manifest" "$edit_tmp"
+  sed -E "s|$image_line|\\1$tag\\3|" "$manifest" > "$edit_tmp"
+  mv -f -- "$edit_tmp" "$manifest"
+  edit_tmp=
   git add -- "$manifest"
   git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

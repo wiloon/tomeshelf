@@ -127,6 +127,11 @@ func (f *deploymentFixture) run(sha, beforePush, wantOutcome, wantManifest strin
 			}
 		}
 	}
+	for _, entry := range strings.Split(f.git(f.config, "status", "--porcelain", "--untracked-files=all"), "\n") {
+		if strings.HasPrefix(entry, "?? ") {
+			f.t.Errorf("untracked file left in config checkout: %q", entry)
+		}
+	}
 	if got := f.git(f.remote, "show", "main:"+manifestPath) + "\n"; got != wantManifest {
 		f.t.Errorf("remote manifest = %q, want %q", got, wantManifest)
 	}
@@ -265,6 +270,125 @@ git config remote.origin.pushurl "$TEST_REMOTE"
 			t.Errorf("remote-tracking ref = %s after fetch, want %s", got, want)
 		}
 	})
+}
+
+func TestDeployHomelabEditFailure(t *testing.T) {
+	f := newDeploymentFixture(t)
+	current := manifest("v0.3.0")
+	f.start(current, false)
+	realSed, err := exec.LookPath("sed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The read-only `sed -n` succeeds; any other sed invocation (the edit) fails.
+	shims := t.TempDir()
+	write(t, filepath.Join(shims, "sed"), "#!/bin/sh\ncase \"$1\" in\n  -n*) exec '"+realSed+"' \"$@\" ;;\nesac\necho 'sed shim: edit refused' >&2\nexit 1\n")
+	if err := os.Chmod(filepath.Join(shims, "sed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head := f.git(f.config, "rev-parse", "HEAD")
+	remoteBefore := f.git(f.remote, "rev-list", "main")
+	write(t, f.summary, "")
+	cmd := exec.Command("bash", "deploy-homelab.sh", f.source, f.config, f.newer)
+	cmd.Env = append(os.Environ(), "PATH="+shims+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GITHUB_STEP_SUMMARY="+f.summary, "GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REPOSITORY=wiloon/tomeshelf", "GITHUB_RUN_ID=121", "DEPLOY_RETRY_DELAY_MAX=0")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil {
+		t.Fatal("script succeeded, want failure")
+	}
+	summary, err := os.ReadFile(f.summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"stderr": stderr.String(), "summary": string(summary)} {
+		if !strings.Contains(got, "write-back command failed") || !strings.Contains(got, "sed -E") {
+			t.Errorf("%s = %q, want write-back diagnostic naming the sed edit", name, got)
+		}
+	}
+	if got := f.git(f.config, "diff", "--cached", "--name-only"); got != "" {
+		t.Errorf("index has staged changes: %q", got)
+	}
+	if got := f.git(f.config, "rev-parse", "HEAD"); got != head {
+		t.Errorf("local HEAD = %s, want %s", got, head)
+	}
+	if got := f.git(f.remote, "rev-list", "main"); got != remoteBefore {
+		t.Errorf("remote history = %q, want %q", got, remoteBefore)
+	}
+	if got := f.git(f.config, "status", "--porcelain", "--untracked-files=all"); got != "" {
+		t.Errorf("config checkout not clean: %q", got)
+	}
+}
+
+// runWithShims runs the script with failing tool shims and returns the manifest
+// bytes seen afterwards; it asserts the write-back diagnostic reaches stderr and
+// the step summary.
+func runWithShims(t *testing.T, f *deploymentFixture, shimBody map[string]string, wantInDiag string) {
+	t.Helper()
+	shims := t.TempDir()
+	for name, body := range shimBody {
+		write(t, filepath.Join(shims, name), body)
+		if err := os.Chmod(filepath.Join(shims, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, f.summary, "")
+	cmd := exec.Command("bash", "deploy-homelab.sh", f.source, f.config, f.newer)
+	cmd.Env = append(os.Environ(), "PATH="+shims+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GITHUB_STEP_SUMMARY="+f.summary, "GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REPOSITORY=wiloon/tomeshelf", "GITHUB_RUN_ID=121", "DEPLOY_RETRY_DELAY_MAX=0")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil {
+		t.Fatal("script succeeded, want failure")
+	}
+	summary, err := os.ReadFile(f.summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"stderr": stderr.String(), "summary": string(summary)} {
+		if !strings.Contains(got, "write-back command failed") || !strings.Contains(got, wantInDiag) {
+			t.Errorf("%s = %q, want write-back diagnostic naming %q", name, got, wantInDiag)
+		}
+	}
+}
+
+func TestDeployHomelabReplaceFailureKeepsManifest(t *testing.T) {
+	f := newDeploymentFixture(t)
+	current := manifest("v0.3.0")
+	f.start(current, false)
+	// An unrelated file at the old fixed temp path must survive.
+	stale := filepath.Join(f.config, "infra/homelab/k8s/tomeshelf/deployment.yaml.tmp")
+	write(t, stale, "keep me")
+	runWithShims(t, f, map[string]string{"mv": "#!/bin/sh\necho 'mv shim: refused' >&2\nexit 1\n"}, "mv -f")
+	got, err := os.ReadFile(filepath.Join(f.config, "infra/homelab/k8s/tomeshelf/deployment.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != current {
+		t.Errorf("manifest = %q, want original %q", got, current)
+	}
+	if b, err := os.ReadFile(stale); err != nil || string(b) != "keep me" {
+		t.Errorf("pre-existing .tmp file lost: %q, %v", b, err)
+	}
+	want := "?? infra/homelab/k8s/tomeshelf/deployment.yaml.tmp"
+	if out := strings.TrimSpace(f.git(f.config, "status", "--porcelain", "--untracked-files=all")); out != want {
+		t.Errorf("status = %q, want only %q (temp file leaked?)", out, want)
+	}
+}
+
+func TestDeployHomelabCleanupFailureKeepsDiagnostic(t *testing.T) {
+	f := newDeploymentFixture(t)
+	f.start(manifest("v0.3.0"), false)
+	realSed, err := exec.LookPath("sed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWithShims(t, f, map[string]string{
+		"sed": "#!/bin/sh\ncase \"$1\" in\n  -n*) exec '" + realSed + "' \"$@\" ;;\nesac\nexit 1\n",
+		"rm":  "#!/bin/sh\nexit 1\n",
+	}, "sed -E")
 }
 
 func TestDeployHomelabRunOrder(t *testing.T) {
