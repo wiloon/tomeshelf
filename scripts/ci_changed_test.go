@@ -274,9 +274,13 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	cmd := exec.Command("task", "ci:changed", "BASE=main", "DRY_RUN=1")
 	cmd.Dir = f.root
-	// An inherited BASE (e.g. from an outer ci:changed run) would take
-	// precedence over the command-line value, so pin the environment too.
-	cmd.Env = append(os.Environ(), "BASE=main", "DRY_RUN=1")
+	// Remove inherited BASE and DRY_RUN so only the CLI assignments are
+	// under test; Task must forward them itself.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "BASE=") && !strings.HasPrefix(kv, "DRY_RUN=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
