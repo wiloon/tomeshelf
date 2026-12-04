@@ -274,6 +274,8 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	cmd := exec.Command("task", "ci:changed", "BASE=main", "DRY_RUN=1")
 	cmd.Dir = f.root
+	// Do not let an inherited BASE (e.g. from an outer ci:changed run) leak in.
+	cmd.Env = append(os.Environ(), "BASE=", "DRY_RUN=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
