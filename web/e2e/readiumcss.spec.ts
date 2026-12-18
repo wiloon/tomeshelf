@@ -8,9 +8,7 @@ import {
 
 const asset = "/readiumcss/default.css";
 
-test("the built reader serves scoped defaults that are inactive until explicitly loaded", async ({
-  page,
-}) => {
+test("the built reader serves active scoped defaults", async ({ page }) => {
   await openBook(page);
   const response = await page.request.get(asset);
   expect(response.status()).toBe(200);
@@ -27,14 +25,8 @@ test("the built reader serves scoped defaults that are inactive until explicitly
       "data-reading-layout",
       layout,
     );
-    await expect(article).toHaveCSS("--RS__paraIndent", "");
-    expect(
-      await page.evaluate(() =>
-        [...document.styleSheets].some((sheet) =>
-          sheet.href?.includes("/readiumcss/"),
-        ),
-      ),
-    ).toBe(false);
+    await expect(article).toHaveCSS("--RS__paraIndent", "1em");
+    await expect(article.locator("p").last()).toHaveCSS("text-indent", "18px");
   }
 
   // Use elements with declarations that are otherwise absent from reader CSS.
@@ -69,10 +61,22 @@ test("the built reader serves scoped defaults that are inactive until explicitly
         ];
       }),
     );
+  const enableDefaults = (enabled: boolean) =>
+    page.evaluate(
+      ({ asset, enabled }) => {
+        const sheet = [...document.styleSheets].find((s) =>
+          s.href?.endsWith(asset),
+        );
+        if (!sheet) throw new Error("Missing served stylesheet");
+        sheet.disabled = !enabled;
+      },
+      { asset, enabled },
+    );
+  await enableDefaults(false);
   const before = await sampleOutside();
   const inside = page.locator("#readium-probe-inside");
   await expect(inside).toHaveCSS("text-transform", "none");
-  // Insert into the existing same-origin app sheet before loading the defaults.
+  // Insert into the existing same-origin app sheet while the defaults are disabled.
   await page.evaluate(() => {
     const app = [...document.styleSheets].find((sheet) =>
       sheet.href?.includes("/assets/"),
@@ -83,7 +87,7 @@ test("the built reader serves scoped defaults that are inactive until explicitly
       app.cssRules.length,
     );
   });
-  await page.addStyleTag({ url: asset });
+  await enableDefaults(true);
   await expect(article).toHaveCSS("--RS__paraIndent", "1em");
   await expect(inside).toHaveCSS("text-transform", "lowercase");
   expect(await sampleOutside()).toEqual(before);

@@ -40,14 +40,17 @@ const documents = {
 
 // Typography and scroll-anchor specs use the scroll layout; pages layout is
 // covered in pages.spec.ts.
-async function saveScrollLayout(page: Page) {
+async function saveReaderLayout(
+  page: Page,
+  layout: "scroll" | "pages" = "scroll",
+) {
   const res = await page.request.put("/api/settings", {
     data: {
       fontSize: 18,
       lineHeight: 1.6,
       width: 38,
       theme: "light",
-      layout: "scroll",
+      layout,
       font: "default",
       wheelTurnsPages: true,
       repeatedLines: 1,
@@ -62,7 +65,7 @@ async function importSemantics(page: Page): Promise<string> {
     data: { username: "reader", password: "reader password" },
   });
   expect(setup.status()).toBe(201);
-  await saveScrollLayout(page);
+  await saveReaderLayout(page);
   await page.goto("/");
   await page
     .getByLabel("Import an EPUB")
@@ -131,6 +134,52 @@ async function fontSize(page: Page, selector: string): Promise<number> {
     .locator(selector)
     .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
 }
+
+test("semantic typography remains accessible in the pages layout", async ({
+  page,
+}) => {
+  const id = await importSemantics(page);
+  await saveReaderLayout(page, "pages");
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [doc, selectors] of [
+      [
+        documents.common,
+        [
+          "h1",
+          "#emphasis",
+          "#quote",
+          "#bullets",
+          "#numbers",
+          "#small-figure img",
+          "#wide-table",
+        ],
+      ],
+      [documents.poetry, ["#the-owl-and-the-pussy-cat", "#crossing", "#song"]],
+      [documents.letter, ["#the-letter", "[epub\\:type~='z3998:signature']"]],
+      [documents.epigraph, ["#the-epigraph p", "#the-epigraph cite"]],
+    ] as const) {
+      await openDocument(page, id, doc);
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-layout",
+        "pages",
+      );
+      for (const selector of selectors) {
+        const target = article(page).locator(selector).first();
+        await target.evaluate((el) => el.scrollIntoView());
+        await expect(target).toBeInViewport();
+        const style = await target.evaluate(
+          (el) => getComputedStyle(el).visibility,
+        );
+        expect(style).toBe("visible");
+      }
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow).toBe(0);
+    }
+  }
+});
 
 test("the typography styles headings, emphasis, quotes, lists, tables and figures", async ({
   page,

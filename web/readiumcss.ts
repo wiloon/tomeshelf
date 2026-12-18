@@ -42,27 +42,45 @@ export function scopeDefault(css: string): string {
 }
 
 export function readiumCSS(): Plugin {
+  const css = readFileSync(new URL("ReadiumCSS-default.css", vendor), "utf8");
+  if (createHash("sha256").update(css).digest("hex") !== digest) {
+    throw new Error("ReadiumCSS pin changed: review the scoped adaptation");
+  }
+  const assets = [
+    {
+      fileName: "readiumcss/default.css",
+      source: scopeDefault(css),
+      type: "text/css",
+    },
+    {
+      fileName: "readiumcss/LICENSE.txt",
+      source: readFileSync(new URL("LICENSE.txt", vendor), "utf8"),
+      type: "text/plain",
+    },
+  ];
   return {
     name: "scoped-readiumcss",
-    apply: "build",
+    transformIndexHtml() {
+      return [
+        {
+          tag: "link",
+          attrs: { rel: "stylesheet", href: "/readiumcss/default.css" },
+          injectTo: "head",
+        },
+      ];
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const asset = assets.find(({ fileName }) => req.url === `/${fileName}`);
+        if (!asset) return next();
+        res.setHeader("Content-Type", asset.type);
+        res.end(asset.source);
+      });
+    },
     generateBundle() {
-      const css = readFileSync(
-        new URL("ReadiumCSS-default.css", vendor),
-        "utf8",
-      );
-      if (createHash("sha256").update(css).digest("hex") !== digest) {
-        throw new Error("ReadiumCSS pin changed: review the scoped adaptation");
+      for (const { fileName, source } of assets) {
+        this.emitFile({ type: "asset", fileName, source });
       }
-      this.emitFile({
-        type: "asset",
-        fileName: "readiumcss/default.css",
-        source: scopeDefault(css),
-      });
-      this.emitFile({
-        type: "asset",
-        fileName: "readiumcss/LICENSE.txt",
-        source: readFileSync(new URL("LICENSE.txt", vendor)),
-      });
     },
   };
 }
