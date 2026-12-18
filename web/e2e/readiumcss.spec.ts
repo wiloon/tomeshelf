@@ -58,6 +58,19 @@ test("the built reader serves active scoped defaults", async ({ page }) => {
     await expectTypography(article);
   }
 
+  await article.evaluate((el) => {
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = "Sample code";
+    pre.append(code);
+    el.append(pre);
+  });
+  await expect(article.locator("pre")).toHaveCSS("font-family", /monospace/);
+  await expect(article.locator("pre code")).toHaveCSS(
+    "font-family",
+    /monospace/,
+  );
+
   // Use elements with declarations that are otherwise absent from reader CSS.
   await page.evaluate(() => {
     for (const [parent, id] of [

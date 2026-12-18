@@ -133,6 +133,8 @@
 #tomeshelf-content {
   /* Maintain paragraph gaps for position restoration and stanza separation. */
   --RS__paraSpacing: 1em;
+  /* The scoped default module references the monospace face from Readium’s before module. */
+  --RS__monospaceTf: var(--font-mono);
   font-family: var(
     --reading-font-family,
     "Iowan Old Style",
