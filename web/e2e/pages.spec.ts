@@ -1418,7 +1418,7 @@ async function squashedText(page: Page): Promise<string> {
   );
 }
 
-const squash = (s: string) => s.replace(/\s+|\[img\]/g, "");
+const squash = (s: string) => s.replace(/\s+|\[(?:img|hr)\]/g, "");
 
 for (const [width, pages] of [
   [1280, "two pages"],
@@ -1447,7 +1447,7 @@ for (const [width, pages] of [
           ).toEqual(before.slice(-n).map((l) => l.text));
         } else {
           const seam = squash(before.at(-1)!.text + after[0].text);
-          expect(text.includes(seam), at).toBe(true);
+          expect(text.includes(seam), `${at}: ${seam}`).toBe(true);
         }
       }
     });
@@ -1630,9 +1630,8 @@ test("scrollIntoView on a later block makes the line holding the first visible c
     .evaluate((el) =>
       el.scrollIntoView({ inline: "center", block: "nearest" }),
     );
-  // After alignment the first line sits at the top left of the first page,
-  // and the heading is on the spread.
-  await expect.poll(async () => (await firstLineAtTopLeft(page)).left).toBe(0);
+  // The first visible paragraph keeps its upstream first-line indent.
+  await expect.poll(async () => (await firstLineAtTopLeft(page)).left).toBe(18);
   await expect
     .poll(async () =>
       (await spreadLines(page)).some((l) => l.text === "A Later Heading"),
@@ -1833,82 +1832,120 @@ async function linesOf(page: Page, selector: string) {
   }, selector);
 }
 
-test("a spread start keeps its line's look: no first-line indent mid-paragraph, poem lines keep their hanging indent, list numbers stay", async ({
-  page,
-}) => {
-  await resize(page, { width: 390, height: 800 });
-  const id = await openSpreadBook(page);
-  await openSpreads(page, id);
-  const text = (await article(page).textContent()) ?? "";
-  const pageLeft = async () =>
-    Math.round((await article(page).boundingBox())?.x ?? 0);
-
-  // A wrapped continuation of a long poem line.
-  const poemLine = '[epub\\:type~="z3998:poem"] p > span:nth-of-type(2)';
-  const wrapped = await linesOf(page, poemLine);
-  expect(wrapped.length).toBeGreaterThan(1);
-  const hang = Math.round(wrapped[1].left - wrapped[0].left);
-  expect(hang).toBeGreaterThan(10);
-  await resumeAt(page, id, wrapped[1].offset);
-  await expect
-    .poll(async () => {
-      const first = (await spreadLines(page))[0];
-      return first && Math.round(first.left) - (await pageLeft());
-    })
-    .toBe(hang);
-  await expectIntact(page, text, "poem continuation");
-
-  // A poem line's own first line hangs at the page's left edge.
-  const short = await linesOf(
+for (const width of [390, 1280]) {
+  test(`a spread start keeps its line's look at ${width}px`, async ({
     page,
-    '[epub\\:type~="z3998:poem"] p > span:nth-of-type(3)',
-  );
-  await resumeAt(page, id, short[0].offset);
-  await expect
-    .poll(async () => {
-      const first = (await spreadLines(page))[0];
-      return first && [first.text, Math.round(first.left) - (await pageLeft())];
-    })
-    .toEqual(["The swallows turn,", 0]);
-  const where = await article(page).evaluate((el) => {
-    const m = el.querySelector("[data-tomeshelf-page-start]");
-    return [
-      m?.parentElement?.tagName,
-      m?.previousElementSibling?.tagName,
-      m && getComputedStyle(m.previousElementSibling!).display,
-    ];
+  }) => {
+    await resize(page, { width, height: 800 });
+    const id = await openSpreadBook(page, { layout: "scroll" });
+    await openSpreads(page, id);
+    const poem = '[epub\\:type~="z3998:poem"]';
+    const stanzaGap = () =>
+      article(page).evaluate((el, selector) => {
+        const stanzas = el.querySelectorAll(`${selector} p`);
+        const first = stanzas[0].getBoundingClientRect();
+        const second = stanzas[1].getBoundingClientRect();
+        return second.top - first.bottom;
+      }, poem);
+    const text = (await article(page).textContent()) ?? "";
+    const scrollGap = await stanzaGap();
+    expect(scrollGap).toBeGreaterThanOrEqual(18);
+    const paragraphs = [
+      ["#indented", 18],
+      ["#after-rule", 0],
+      ["#first", 0],
+    ] as const;
+    for (const [selector, indent] of paragraphs) {
+      const lines = await linesOf(page, selector);
+      expect(Math.round(lines[0].left - lines[1].left), selector).toBe(indent);
+    }
+    await saveSettings(page, { layout: "pages" });
+    await openSpreads(page, id);
+    const stanza = await linesOf(page, `${poem} p:first-of-type`);
+    await resumeAt(page, id, stanza[0].offset);
+    await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
+    await expectIntact(page, text, "stanza restore");
+    const roundTrip = async () => {
+      for (const key of ["ArrowRight", "ArrowLeft"] as const) {
+        const saved = page.waitForResponse(
+          (r) =>
+            r.url().endsWith(`/books/${id}/position`) &&
+            r.request().method() === "PUT",
+        );
+        await turnAndSettle(page, key);
+        expect((await saved).status()).toBe(204);
+      }
+    };
+    await roundTrip();
+    await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
+    await expectIntact(page, text, "stanza turn");
+    const firstIndent = async () => (await firstLineAtTopLeft(page)).left;
+
+    // A wrapped continuation of a long poem line.
+    const poemLine = `${poem} p > span:nth-of-type(2)`;
+    const wrapped = await linesOf(page, poemLine);
+    expect(wrapped.length).toBeGreaterThan(1);
+    const hang = Math.round(wrapped[1].left - wrapped[0].left);
+    expect(hang).toBeGreaterThan(10);
+    await resumeAt(page, id, wrapped[1].offset);
+    await expect.poll(firstIndent).toBe(hang);
+    await expectIntact(page, text, "poem continuation");
+
+    // A poem line's own first line hangs at the page's left edge.
+    const short = await linesOf(page, `${poem} p > span:nth-of-type(3)`);
+    await resumeAt(page, id, short[0].offset);
+    await expect
+      .poll(() => firstLineAtTopLeft(page))
+      .toEqual({ text: "The swallows turn,", left: 0 });
+    const where = await article(page).evaluate((el) => {
+      const m = el.querySelector("[data-tomeshelf-page-start]");
+      return [
+        m?.parentElement?.tagName,
+        m?.previousElementSibling?.tagName,
+        m && getComputedStyle(m.previousElementSibling!).display,
+      ];
+    });
+    expect(where).toEqual(["P", "BR", "none"]);
+    await expectIntact(page, text, "poem line");
+
+    // The marker must preserve both ordinary first-line indentation and the
+    // upstream exceptions for a paragraph following a heading or rule.
+    for (const [selector, indent] of paragraphs) {
+      const lines = await linesOf(page, selector);
+      await resumeAt(page, id, lines[0].offset);
+      await expect.poll(firstIndent).toBe(indent);
+      await expectIntact(page, text, selector);
+      await roundTrip();
+      await expectIntact(page, text, `${selector} turn`);
+      await expect.poll(firstIndent).toBe(indent);
+    }
+
+    // A mid-paragraph line starts at the page's left edge.
+    const paragraph = await linesOf(page, "#indented");
+    await resumeAt(page, id, paragraph[3].offset);
+    await expect.poll(firstIndent).toBe(0);
+
+    // A list item's first line: the marker goes before the item, outside it.
+    const item = await linesOf(page, "ol > li:nth-child(3)");
+    await resumeAt(page, id, item[0].offset);
+    await expect
+      .poll(() =>
+        article(page).evaluate((el) => {
+          const m = el.querySelector("[data-tomeshelf-page-start]");
+          return m
+            ? [m.parentElement?.tagName, getComputedStyle(m).display]
+            : null;
+        }),
+      )
+      .toEqual(["OL", "block"]);
+    expect(
+      await article(page).evaluate(
+        (el) => el.querySelectorAll("ol > li").length,
+      ),
+    ).toBe(4);
+    await expectIntact(page, text, "list item");
   });
-  expect(where).toEqual(["P", "BR", "none"]);
-  await expectIntact(page, text, "poem line");
-
-  // A mid-paragraph line starts at the page's left edge.
-  const paragraph = await linesOf(page, "#first");
-  await resumeAt(page, id, paragraph[3].offset);
-  await expect
-    .poll(async () => {
-      const first = (await spreadLines(page))[0];
-      return first && Math.round(first.left) - (await pageLeft());
-    })
-    .toBe(0);
-
-  // A list item's first line: the marker goes before the item, outside it.
-  const item = await linesOf(page, "ol > li:nth-child(3)");
-  await resumeAt(page, id, item[0].offset);
-  await expect
-    .poll(() =>
-      article(page).evaluate((el) => {
-        const m = el.querySelector("[data-tomeshelf-page-start]");
-        return m
-          ? [m.parentElement?.tagName, getComputedStyle(m).display]
-          : null;
-      }),
-    )
-    .toEqual(["OL", "block"]);
-  expect(
-    await article(page).evaluate((el) => el.querySelectorAll("ol > li").length),
-  ).toBe(4);
-  await expectIntact(page, text, "list item");
-});
+}
 
 test("the saved position in the pages layout is the spread start's first character, and reopening starts the spread there", async ({
   page,

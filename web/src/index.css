@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@layer readiumcss;
 
 /* The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */
@@ -128,9 +129,12 @@
     format("woff2");
 }
 
-/* tomeshelf's typography for book text, which keeps none of its own CSS
-   (ADR-0003). */
+/* Reader settings and compatibility overrides above scoped ReadiumCSS (ADR-0016). */
 #tomeshelf-content {
+  /* Maintain paragraph gaps for position restoration and stanza separation. */
+  --RS__paraSpacing: 1em;
+  /* The scoped default module references the monospace face from Readium’s before module. */
+  --RS__monospaceTf: var(--font-mono);
   font-family: var(
     --reading-font-family,
     "Iowan Old Style",
@@ -144,29 +148,15 @@
   overflow-wrap: break-word;
 }
 
-#tomeshelf-content :where(p, ul, ol, dl, blockquote, pre, figure, table, hr) {
-  margin-block: 1em;
-}
-
+/* Keep headings in the reader's configured font, with a compact line height. */
 #tomeshelf-content :where(h1, h2, h3, h4, h5, h6) {
-  margin-block: 1.5em 0.75em;
+  font-family: inherit;
   font-weight: 600;
   line-height: 1.25;
   text-wrap: balance;
 }
 
-#tomeshelf-content h1 {
-  font-size: 1.75em;
-}
-
-#tomeshelf-content h2 {
-  font-size: 1.5em;
-}
-
-#tomeshelf-content h3 {
-  font-size: 1.25em;
-}
-
+/* Tailwind resets list markers and padding. */
 #tomeshelf-content :where(ul, ol) {
   padding-inline-start: 1.5em;
 }
@@ -179,10 +169,12 @@
   list-style: decimal;
 }
 
+/* Keep quotations and definitions visually inset. */
 #tomeshelf-content :where(blockquote, dd) {
   margin-inline: 1.5em;
 }
 
+/* Link and rule colors follow the reader theme. */
 #tomeshelf-content a[href] {
   color: var(--text-link);
   text-decoration: underline;
@@ -192,6 +184,7 @@
   border-top: 1px solid var(--text-rule);
 }
 
+/* Fit media and keep wide tables and preformatted text scrollable. */
 #tomeshelf-content :where(img, svg, video) {
   max-width: 100%;
   height: auto;
@@ -206,6 +199,7 @@
   display: block;
 }
 
+/* Keep cell boundaries legible in every theme and nested text compact. */
 #tomeshelf-content :where(th, td) {
   padding: 0.25em 0.5em;
   border: 1px solid var(--text-rule);
@@ -215,8 +209,10 @@
 
 #tomeshelf-content :where(th, td) > :where(p) {
   margin-block: 0;
+  text-indent: 0;
 }
 
+/* Keep illustrations centered with a distinct caption. */
 #tomeshelf-content figure {
   text-align: center;
 }
@@ -312,6 +308,10 @@
 #tomeshelf-content [epub\:type~="dedication"] {
   margin-block: 3em;
   text-align: center;
+
+  & p {
+    text-indent: 0;
+  }
 }
 
 /* Paginated reading (ADR-0010): the article is a horizontal multicol scroll
@@ -389,6 +389,19 @@
 
 :root[data-reading-layout="pages"] #tomeshelf-content * {
   overscroll-behavior-x: contain;
+}
+
+/* Full-width images must not be pushed beyond their page by paragraph indentation. */
+#tomeshelf-content p:has(> :is(img, svg, video)) {
+  text-indent: 0;
+}
+
+/* Preserve upstream indentation when the marker interrupts adjacency. */
+#tomeshelf-content
+  :is(h1, h2, h3, h4, h5, h6, hr)
+  + [data-tomeshelf-page-start]
+  + p {
+  text-indent: 0;
 }
 
 /* The spread-start marker begins a column at the spread start, and the block

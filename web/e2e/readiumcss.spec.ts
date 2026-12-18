@@ -1,4 +1,5 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
+import { createServer } from "vite";
 import {
   openBook,
   article as readerArticle,
@@ -8,9 +9,34 @@ import {
 
 const asset = "/readiumcss/default.css";
 
-test("the built reader serves scoped defaults that are inactive until explicitly loaded", async ({
+async function expectTypography(article: Locator) {
+  await expect(article.locator("p").last()).toHaveCSS("margin-bottom", "18px");
+  await expect(article.locator("h1")).toHaveCSS("font-size", "25.6289px");
+}
+
+test("the development reader keeps upstream typography", async ({
   page,
+  server,
 }) => {
+  await openBook(page);
+  const pathname = new URL(page.url()).pathname;
+  const dev = await createServer({
+    server: { host: "127.0.0.1", port: 0, proxy: { "/api": server.url } },
+  });
+  try {
+    await dev.listen();
+    const url = dev.resolvedUrls?.local[0];
+    if (!url) throw new Error("Missing development server URL");
+    await page.goto(new URL(pathname, url).href);
+    const article = readerArticle(page);
+    await expect(article).toContainText("Document One");
+    await expectTypography(article);
+  } finally {
+    await dev.close();
+  }
+});
+
+test("the built reader serves active scoped defaults", async ({ page }) => {
   await openBook(page);
   const response = await page.request.get(asset);
   expect(response.status()).toBe(200);
@@ -27,15 +53,23 @@ test("the built reader serves scoped defaults that are inactive until explicitly
       "data-reading-layout",
       layout,
     );
-    await expect(article).toHaveCSS("--RS__paraIndent", "");
-    expect(
-      await page.evaluate(() =>
-        [...document.styleSheets].some((sheet) =>
-          sheet.href?.includes("/readiumcss/"),
-        ),
-      ),
-    ).toBe(false);
+    await expect(article).toHaveCSS("--RS__paraIndent", "1em");
+    await expect(article.locator("p").last()).toHaveCSS("text-indent", "18px");
+    await expectTypography(article);
   }
+
+  await article.evaluate((el) => {
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = "Sample code";
+    pre.append(code);
+    el.append(pre);
+  });
+  await expect(article.locator("pre")).toHaveCSS("font-family", /monospace/);
+  await expect(article.locator("pre code")).toHaveCSS(
+    "font-family",
+    /monospace/,
+  );
 
   // Use elements with declarations that are otherwise absent from reader CSS.
   await page.evaluate(() => {
@@ -69,10 +103,22 @@ test("the built reader serves scoped defaults that are inactive until explicitly
         ];
       }),
     );
+  const enableDefaults = (enabled: boolean) =>
+    page.evaluate(
+      ({ asset, enabled }) => {
+        const sheet = [...document.styleSheets].find((s) =>
+          s.href?.endsWith(asset),
+        );
+        if (!sheet) throw new Error("Missing served stylesheet");
+        sheet.disabled = !enabled;
+      },
+      { asset, enabled },
+    );
+  await enableDefaults(false);
   const before = await sampleOutside();
   const inside = page.locator("#readium-probe-inside");
   await expect(inside).toHaveCSS("text-transform", "none");
-  // Insert into the existing same-origin app sheet before loading the defaults.
+  // Insert into the existing same-origin app sheet while the defaults are disabled.
   await page.evaluate(() => {
     const app = [...document.styleSheets].find((sheet) =>
       sheet.href?.includes("/assets/"),
@@ -83,7 +129,7 @@ test("the built reader serves scoped defaults that are inactive until explicitly
       app.cssRules.length,
     );
   });
-  await page.addStyleTag({ url: asset });
+  await enableDefaults(true);
   await expect(article).toHaveCSS("--RS__paraIndent", "1em");
   await expect(inside).toHaveCSS("text-transform", "lowercase");
   expect(await sampleOutside()).toEqual(before);
