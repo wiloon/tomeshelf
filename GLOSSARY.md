@@ -9,8 +9,12 @@ One EPUB publication imported into the library, identified by the content of its
 _Avoid_: Ebook file, title, publication (except when quoting Readium)
 
 **Library**:
-The books a user has imported: held by the server on a private instance, and by the user's own browser on a public instance.
+The books available to read: the household's shared catalog on a private instance ([ADR-0017](docs/adr/0017-shared-library-and-personal-bookshelves.md)), and the books imported into the user's own browser on a public instance.
 _Avoid_: Collection, shelf
+
+**Bookshelf**:
+A user's personal selection of books from the library ([ADR-0017](docs/adr/0017-shared-library-and-personal-bookshelves.md)).
+_Avoid_: Personal library
 
 **Import**:
 Adding a book to the library from an EPUB file the user supplies, from their computer or their cloud drive.

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (amended by ADR-0017)
 ---
 
 # The original EPUB is the only stored copy
@@ -10,7 +10,7 @@ Import refuses DRM-encrypted books (Adobe ADEPT, Readium LCP) with a message say
 
 An upload is staged under `/data/tmp/` (on the same filesystem as `/data/books/`) and removed there on any failure; `/data/tmp/` is emptied at startup. A book that passes the checks is renamed into `/data/books/` before its metadata row is inserted, and the row is unique per SHA-256, so the database never names a missing file, concurrent imports of one file yield one book, and a failed insert leaves only an original that a retry reuses.
 
-Each user's library has its own metadata row per book, but users who import the same file share one original. Deleting a book deletes the user's row first; the user's reading position for it is deleted too, unless the user chooses to keep it for a later import of the same file (ADR-0015). Only when no row names the SHA-256 any more are the original and its cache files (`cache/covers/<sha256>.jpg` and `.none`) removed. The row is the commit point: a file that cannot be removed afterwards is logged and left behind, unreferenced, where a later import of the same file reuses it. A per-SHA-256 lock in the single process (ADR-0008) serialises an import's rename and insert, a deletion's row delete, reference check and file removal, and a thumbnail's cache write, which rechecks under the lock that a row still names the SHA-256; so a deletion never leaves a row naming a missing original, and no cache file is written for a book that is gone.
+Library availability, bookshelf membership and the effects of removing a book from the library are defined in [ADR-0017](0017-shared-library-and-personal-bookshelves.md). The original and its cache files (`cache/covers/<sha256>.jpg` and `.none`) are removed only after the last durable reference naming the SHA-256 is removed. The row is the commit point: a file that cannot be removed afterwards is logged and left behind, unreferenced, where a later import of the same file reuses it. A per-SHA-256 lock in the single process (ADR-0008) serialises an import's rename and insert, a deletion's row delete, reference check and file removal, and a thumbnail's cache write, which rechecks under the lock that a row still names the SHA-256; so a deletion never leaves a row naming a missing original, and no cache file is written for a book that is gone.
 
 ## Considered Options
 
