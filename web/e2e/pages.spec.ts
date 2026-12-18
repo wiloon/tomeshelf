@@ -1847,6 +1847,7 @@ for (const width of [390, 1280]) {
         const second = stanzas[1].getBoundingClientRect();
         return second.top - first.bottom;
       }, poem);
+    const text = (await article(page).textContent()) ?? "";
     const scrollGap = await stanzaGap();
     expect(scrollGap).toBeGreaterThanOrEqual(18);
     const paragraphs = [
@@ -1863,7 +1864,21 @@ for (const width of [390, 1280]) {
     const stanza = await linesOf(page, `${poem} p:first-of-type`);
     await resumeAt(page, id, stanza[0].offset);
     await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
-    const text = (await article(page).textContent()) ?? "";
+    await expectIntact(page, text, "stanza restore");
+    const roundTrip = async () => {
+      for (const key of ["ArrowRight", "ArrowLeft"] as const) {
+        const saved = page.waitForResponse(
+          (r) =>
+            r.url().endsWith(`/books/${id}/position`) &&
+            r.request().method() === "PUT",
+        );
+        await turnAndSettle(page, key);
+        expect((await saved).status()).toBe(204);
+      }
+    };
+    await roundTrip();
+    await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
+    await expectIntact(page, text, "stanza turn");
     const firstIndent = async () => (await firstLineAtTopLeft(page)).left;
 
     // A wrapped continuation of a long poem line.
@@ -1900,12 +1915,8 @@ for (const width of [390, 1280]) {
       await resumeAt(page, id, lines[0].offset);
       await expect.poll(firstIndent).toBe(indent);
       await expectIntact(page, text, selector);
-      await turnAndSettle(page, "ArrowRight");
-      const saved = page.waitForResponse(
-        (r) => r.url().endsWith("/position") && r.request().method() === "PUT",
-      );
-      await turnAndSettle(page, "ArrowLeft");
-      await saved;
+      await roundTrip();
+      await expectIntact(page, text, `${selector} turn`);
       await expect.poll(firstIndent).toBe(indent);
     }
 
