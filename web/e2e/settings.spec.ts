@@ -10,6 +10,7 @@ import {
   type Request,
   type Route,
 } from "@playwright/test";
+import { saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -38,34 +39,13 @@ const documents = {
   short: { n: 7, text: "Short document paragraph 12." },
 };
 
-// Typography and scroll-anchor specs use the scroll layout; pages layout is
-// covered in pages.spec.ts.
-async function saveReaderLayout(
-  page: Page,
-  layout: "scroll" | "pages" = "scroll",
-) {
-  const res = await page.request.put("/api/settings", {
-    data: {
-      fontSize: 18,
-      lineHeight: 1.6,
-      width: 38,
-      theme: "light",
-      layout,
-      font: "default",
-      wheelTurnsPages: true,
-      repeatedLines: 1,
-    },
-  });
-  expect(res.status()).toBe(204);
-}
-
 // Creates the admin, imports the semantics fixture and returns its book id.
 async function importSemantics(page: Page): Promise<string> {
   const setup = await page.request.post("/api/setup", {
     data: { username: "reader", password: "reader password" },
   });
   expect(setup.status()).toBe(201);
-  await saveReaderLayout(page);
+  await saveSettings(page, { layout: "scroll" });
   await page.goto("/");
   await page
     .getByLabel("Import an EPUB")
@@ -139,7 +119,7 @@ test("semantic typography remains accessible in the pages layout", async ({
   page,
 }) => {
   const id = await importSemantics(page);
-  await saveReaderLayout(page, "pages");
+  await saveSettings(page, { layout: "pages" });
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [doc, selectors] of [
