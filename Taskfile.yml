@@ -108,6 +108,14 @@ tasks:
     env:
       TOMESHELF_BIN: "{{.ROOT_DIR}}/{{.BIN}}"
 
+  e2e:enx:
+    desc: Run the offline ENX compatibility smoke tests with ENX_EXTENSION_DIR.
+    cmds:
+      - task: build
+      - cd web && pnpm run e2e --config playwright.enx.config.ts {{.CLI_ARGS}}
+    env:
+      TOMESHELF_BIN: "{{.ROOT_DIR}}/{{.BIN}}"
+
   shots:
     desc: "Build the binary and run a throwaway screenshot script: task shots -- path/to/script.ts"
     dir: "{{.USER_WORKING_DIR}}"
