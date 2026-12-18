@@ -60,7 +60,8 @@ export function readiumCSS(): Plugin {
   ];
   return {
     name: "scoped-readiumcss",
-    transformIndexHtml() {
+    transformIndexHtml(_html, context) {
+      if (context.server) return;
       return [
         {
           tag: "link",

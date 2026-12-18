@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@layer readiumcss;
 
 /* The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */

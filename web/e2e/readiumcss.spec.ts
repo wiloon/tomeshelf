@@ -1,4 +1,5 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
+import { createServer } from "vite";
 import {
   openBook,
   article as readerArticle,
@@ -7,6 +8,33 @@ import {
 } from "./reader-book";
 
 const asset = "/readiumcss/default.css";
+
+async function expectTypography(article: Locator) {
+  await expect(article.locator("p").last()).toHaveCSS("margin-bottom", "18px");
+  await expect(article.locator("h1")).toHaveCSS("font-size", "25.6289px");
+}
+
+test("the development reader keeps upstream typography", async ({
+  page,
+  server,
+}) => {
+  await openBook(page);
+  const pathname = new URL(page.url()).pathname;
+  const dev = await createServer({
+    server: { host: "127.0.0.1", port: 0, proxy: { "/api": server.url } },
+  });
+  try {
+    await dev.listen();
+    const url = dev.resolvedUrls?.local[0];
+    if (!url) throw new Error("Missing development server URL");
+    await page.goto(new URL(pathname, url).href);
+    const article = readerArticle(page);
+    await expect(article).toContainText("Document One");
+    await expectTypography(article);
+  } finally {
+    await dev.close();
+  }
+});
 
 test("the built reader serves active scoped defaults", async ({ page }) => {
   await openBook(page);
@@ -27,6 +55,7 @@ test("the built reader serves active scoped defaults", async ({ page }) => {
     );
     await expect(article).toHaveCSS("--RS__paraIndent", "1em");
     await expect(article.locator("p").last()).toHaveCSS("text-indent", "18px");
+    await expectTypography(article);
   }
 
   // Use elements with declarations that are otherwise absent from reader CSS.
