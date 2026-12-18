@@ -6,7 +6,8 @@
       "!dist",
       "!test-results",
       "!playwright-report",
-      "!e2e/.auth"
+      "!e2e/.auth",
+      "!vendor/readiumcss/ReadiumCSS-default.css"
     ]
   },
   "formatter": {
