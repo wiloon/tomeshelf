@@ -68,7 +68,7 @@ tasks:
   ci:changed:
     desc: "Run only the checks the committed changes in BASE...HEAD need: task ci:changed BASE=origin/main. DRY_RUN=1 prints the selection."
     cmds:
-      - bash scripts/ci-changed.sh
+      - bash scripts/browser-run.sh bash scripts/ci-changed.sh
     env:
       BASE: '{{.BASE | default "origin/main"}}'
       DRY_RUN: '{{.DRY_RUN | default ""}}'
@@ -103,16 +103,14 @@ tasks:
   e2e:
     desc: Build the binary, start it, and run the Playwright tests against it.
     cmds:
-      - task: build
-      - cd web && pnpm run e2e {{.CLI_ARGS}}
+      - bash scripts/browser-run.sh bash scripts/e2e.sh {{.CLI_ARGS}}
     env:
       TOMESHELF_BIN: "{{.ROOT_DIR}}/{{.BIN}}"
 
   e2e:enx:
     desc: Run the offline ENX compatibility smoke tests with ENX_EXTENSION_DIR.
     cmds:
-      - task: build
-      - cd web && pnpm run e2e --config playwright.enx.config.ts {{.CLI_ARGS}}
+      - bash scripts/browser-run.sh bash scripts/e2e.sh --config playwright.enx.config.ts {{.CLI_ARGS}}
     env:
       TOMESHELF_BIN: "{{.ROOT_DIR}}/{{.BIN}}"
 

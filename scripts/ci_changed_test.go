@@ -258,13 +258,7 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 		t.Skip("task is not installed")
 	}
 	f := newCIFixture(t)
-	for _, name := range []string{"Taskfile.yml", "scripts/ci-changed.sh"} {
-		b, err := os.ReadFile(filepath.Join("..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		write(t, filepath.Join(f.root, name), string(b))
-	}
+	copyBrowserLaunchers(t, f)
 	f.git("add", "-A")
 	f.git("commit", "-m", "taskfile")
 	f.git("branch", "-f", "main", "HEAD")
@@ -276,11 +270,7 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	cmd.Dir = f.root
 	// Remove inherited BASE and DRY_RUN so only the CLI assignments are
 	// under test; Task must forward them itself.
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "BASE=") && !strings.HasPrefix(kv, "DRY_RUN=") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = withoutSelectorEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -292,4 +282,14 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("selection = %q, want %q", got, want)
 	}
+}
+
+func withoutSelectorEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "BASE=") && !strings.HasPrefix(kv, "DRY_RUN=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }

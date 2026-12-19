@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome ci .",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "bash ../scripts/browser-run.sh playwright test"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",
