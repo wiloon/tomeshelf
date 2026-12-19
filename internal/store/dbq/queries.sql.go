@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const accountRole = `-- name: AccountRole :one
+SELECT role FROM users WHERE username = ?
+`
+
+func (q *Queries) AccountRole(ctx context.Context, username string) (string, error) {
+	row := q.db.QueryRowContext(ctx, accountRole, username)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const bookFileNamed = `-- name: BookFileNamed :one
 SELECT EXISTS (SELECT 1 FROM books WHERE id = ?)
 `
@@ -315,6 +326,24 @@ func (q *Queries) InsertFirstUser(ctx context.Context, arg InsertFirstUserParams
 	return id, err
 }
 
+const insertMember = `-- name: InsertMember :one
+INSERT INTO users (username, password_hash) VALUES (?, ?)
+ON CONFLICT (username) DO NOTHING
+RETURNING id
+`
+
+type InsertMemberParams struct {
+	Username     string
+	PasswordHash string
+}
+
+func (q *Queries) InsertMember(ctx context.Context, arg InsertMemberParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertMember, arg.Username, arg.PasswordHash)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)
 `
@@ -355,6 +384,39 @@ func (q *Queries) InsertSessionIfPasswordHash(ctx context.Context, arg InsertSes
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT id, username, role FROM users ORDER BY id
+`
+
+type ListAccountsRow struct {
+	ID       int64
+	Username string
+	Role     string
+}
+
+func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountsRow
+	for rows.Next() {
+		var i ListAccountsRow
+		if err := rows.Scan(&i.ID, &i.Username, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBooks = `-- name: ListBooks :many

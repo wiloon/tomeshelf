@@ -52,10 +52,18 @@ func startWith(t *testing.T, cfg config) (string, func()) {
 	}
 }
 
-func post(t *testing.T, url, username, pw string) *http.Response {
+func post(t *testing.T, url, username, pw string, cookies ...*http.Cookie) *http.Response {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"username": username, "password": pw})
-	res, err := http.Post(url, "application/json", strings.NewReader(string(body)))
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,19 +224,29 @@ func TestResetPasswordSetsANewPasswordAndEndsSessions(t *testing.T) {
 	url, _ := start(t, dataDir)
 	setup := post(t, url+"/api/setup", "admin", "old password")
 	requireStatus(t, setup, http.StatusCreated)
-	if code := getMe(t, url, setup.Cookies()); code != http.StatusOK {
-		t.Fatalf("/api/me before reset = %d, want 200", code)
+	requireStatus(t, post(t, url+"/api/admin/accounts", "member", "old password", setup.Cookies()...), http.StatusCreated)
+	member := post(t, url+"/api/session", "member", "old password")
+	requireStatus(t, member, http.StatusNoContent)
+	sessions := map[string][]*http.Cookie{"admin": setup.Cookies(), "member": member.Cookies()}
+	for _, user := range []string{"admin", "member"} {
+		other := "admin"
+		if user == "admin" {
+			other = "member"
+		}
+		if code := resetPasswordWith(dataDir, user, "new password\n"); code != 0 {
+			t.Fatalf("reset %s: exit %d", user, code)
+		}
+		if code := getMe(t, url, sessions[user]); code != http.StatusUnauthorized {
+			t.Fatalf("reset %s session: %d", user, code)
+		}
+		if code := getMe(t, url, sessions[other]); code != http.StatusOK {
+			t.Fatalf("other session: %d", code)
+		}
+		requireStatus(t, post(t, url+"/api/session", user, "old password"), http.StatusUnauthorized)
+		login := post(t, url+"/api/session", user, "new password")
+		requireStatus(t, login, http.StatusNoContent)
+		sessions[user] = login.Cookies()
 	}
-
-	if code := resetPasswordWith(dataDir, "admin", "new password\n"); code != 0 {
-		t.Fatalf("reset-password exit code = %d, want 0", code)
-	}
-
-	if code := getMe(t, url, setup.Cookies()); code != http.StatusUnauthorized {
-		t.Errorf("/api/me with the session from before the reset = %d, want 401", code)
-	}
-	requireStatus(t, post(t, url+"/api/session", "admin", "old password"), http.StatusUnauthorized)
-	requireStatus(t, post(t, url+"/api/session", "admin", "new password"), http.StatusNoContent)
 }
 
 func TestResetPasswordRefusesUnknownUsersAndEmptyPasswords(t *testing.T) {

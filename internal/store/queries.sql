@@ -148,3 +148,14 @@ JOIN users ON users.id = books.user_id
 LEFT JOIN reading_positions ON reading_positions.user_id = books.user_id AND reading_positions.book_id = books.id
 WHERE users.username = ?
 ORDER BY books.title COLLATE NOCASE, books.id;
+
+-- name: AccountRole :one
+SELECT role FROM users WHERE username = ?;
+
+-- name: ListAccounts :many
+SELECT id, username, role FROM users ORDER BY id;
+
+-- name: InsertMember :one
+INSERT INTO users (username, password_hash) VALUES (?, ?)
+ON CONFLICT (username) DO NOTHING
+RETURNING id;
