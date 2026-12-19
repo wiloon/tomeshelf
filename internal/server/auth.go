@@ -17,6 +17,9 @@ const sessionCookieName = "tomeshelf_session"
 // Accounts is the user and session storage the handler signs users in with.
 // *store.Store implements it.
 type Accounts interface {
+	AccountRole(ctx context.Context, username string) (string, error)
+	ListAccounts(ctx context.Context) ([]store.Account, error)
+	CreateMember(ctx context.Context, username, passwordHash string) (store.Account, error)
 	HasUser(ctx context.Context) (bool, error)
 	CreateAdmin(ctx context.Context, username, passwordHash string) (store.Session, error)
 	PasswordHash(ctx context.Context, username string) (int64, string, error)

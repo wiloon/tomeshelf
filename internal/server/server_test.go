@@ -298,6 +298,11 @@ func TestConcurrentSetupCreatesExactlyOneAdmin(t *testing.T) {
 	if users := e.count(t, "users"); users != 1 {
 		t.Errorf("users = %d, want 1", users)
 	}
+	accounts, err := e.store.ListAccounts(context.Background())
+	if err != nil || len(accounts) != 1 || accounts[0].Role != "administrator" {
+		t.Fatalf("accounts after concurrent setup: %v, %v", accounts, err)
+	}
+
 }
 
 func TestAfterSetupSignedOutPagesLeadToSignIn(t *testing.T) {

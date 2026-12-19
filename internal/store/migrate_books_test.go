@@ -23,6 +23,11 @@ const (
 // foreign keys enforced as the server does.
 func openAtVersion8(t *testing.T) (string, *sql.DB) {
 	t.Helper()
+	return openAtVersion(t, 8)
+}
+
+func openAtVersion(t *testing.T, version int64) (string, *sql.DB) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "tomeshelf.db")
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
@@ -35,7 +40,7 @@ func openAtVersion8(t *testing.T) (string, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 8); err != nil {
+	if _, err := provider.UpTo(context.Background(), version); err != nil {
 		t.Fatal(err)
 	}
 	return path, db

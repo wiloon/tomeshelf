@@ -225,7 +225,8 @@ func TestInvalidSettingsAreRefusedAndStoreNothing(t *testing.T) {
 func TestOneUsersSettingsNeverShowForAnother(t *testing.T) {
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
-	other := e.otherUser(t, "other")
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("other", "pw"), admin), http.StatusCreated)
+	other := sessionCookie(t, signIn(t, e, "other", "pw"))
 	adminSettings := `{"fontSize":26,"lineHeight":1.4,"width":32,"theme":"dark","layout":"scroll","wheelTurnsPages":false,"font":"charter","repeatedLines":1}`
 	requireStatus(t, e.putSettings(t, admin, adminSettings), http.StatusNoContent)
 	requireSettings(t, e, other, defaultSettings)
@@ -234,4 +235,10 @@ func TestOneUsersSettingsNeverShowForAnother(t *testing.T) {
 	requireStatus(t, e.putSettings(t, other, otherSettings), http.StatusNoContent)
 	requireSettings(t, e, admin, adminSettings)
 	requireSettings(t, e, other, otherSettings)
+	logout := httptest.NewRequest(http.MethodDelete, "/api/session", nil)
+	logout.AddCookie(other)
+	requireStatus(t, e.do(t, logout), http.StatusNoContent)
+	requireJSONError(t, e.get(t, "/api/settings", other), http.StatusUnauthorized)
+	requireSettings(t, e, admin, adminSettings)
+
 }
