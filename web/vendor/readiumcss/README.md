@@ -17,12 +17,12 @@ four reviewed declarations. The adapter requires the exact source selector and
 declaration, then emits only the explicitly listed adapted selectors inside the
 same layer and content scope as the default module.
 
-| Upstream selector and declaration | Adapted selector | Rendering benefit |
-| --- | --- | --- |
-| `pre { white-space: pre-wrap }` | `pre` | Long lines with spaces wrap while preserving whitespace, avoiding horizontal scrolling for typical preformatted text. |
-| `body { hyphenate-character: "\002D" }` | `[lang]:lang(de)` | Consistent hyphen glyph for explicitly marked German text with discretionary hyphens. German is the tested language; document-level language metadata is currently lost during rendering. |
-| `h1, h2, h3, h4, h5, h6, dt, figcaption, pre, caption, address, center, code, var { hyphens: none }` | `h1, h2, h3, h4, h5, h6` | Keep discretionary hyphens out of headings. |
-| `h1, h2, h3, h4, h5, h6, dt, figure, tr { break-inside: avoid }` | `h1, h2, h3, h4, h5, h6` | Keep a heading that fits within one page together. |
+| Upstream selector and declaration                                                                    | Adapted selector         | Rendering benefit                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pre { white-space: pre-wrap }`                                                                      | `pre`                    | Long lines with spaces wrap while preserving whitespace, avoiding horizontal scrolling for typical preformatted text.                                                                     |
+| `body { hyphenate-character: "\002D" }`                                                              | `[lang]:lang(de)`        | Consistent hyphen glyph for explicitly marked German text with discretionary hyphens. German is the tested language; document-level language metadata is currently lost during rendering. |
+| `h1, h2, h3, h4, h5, h6, dt, figcaption, pre, caption, address, center, code, var { hyphens: none }` | `h1, h2, h3, h4, h5, h6` | Keep discretionary hyphens out of headings.                                                                                                                                               |
+| `h1, h2, h3, h4, h5, h6, dt, figure, tr { break-inside: avoid }`                                     | `h1, h2, h3, h4, h5, h6` | Keep a heading that fits within one page together.                                                                                                                                        |
 
 The local article's overflow wrapping remains necessary for unbroken words
 in general prose. The selected pre rule complements the retained maximum
