@@ -2,6 +2,8 @@
 
 Assessment for #218, at Tomeshelf base `528b583`. These are proposals for owner review. No experiment, browser result, new setting or issue authorization is implied by this assessment.
 
+Owner follow-up (#219): horizontal writing only; vertical writing is out of scope. The optional capabilities are now tracked at P3 in #248. See the [pagination investigation](readiumcss-pagination.md) for the decision to retain existing pagination and the remaining horizontal RTL geometry question.
+
 ## Sources
 
 Downloaded the [v2.0.5 tag archive](https://github.com/readium/css/archive/refs/tags/v2.0.5.tar.gz) into temporary storage. SHA-256: `4f5e4b7a83869e1937d870e0556408a789c260cdfbd0523a71a415f0c062f4bd`. All upstream paths below refer to the extracted [v2.0.5 tree](https://github.com/readium/css/tree/v2.0.5). No source-access gaps.
@@ -43,7 +45,7 @@ Paths D, B and A refer to the exact files in the digest table. CSS documentation
 | Inline RTL | B Arabic ligatures and language stacks; RTL D has justify/right alignment; RTL A supports alignment and ligatures but omits letter-spacing and hyphens. CSS16/17 direction, joining, mixed directions. | Descendant markup passes sanitizer; no RTL-specific integration. Experiment M for explicitly marked embedded Arabic/Hebrew runs inside LTR documents, leave article direction and page progression alone. |
 | RTL document direction | RTL D/B/A plus CSS16's OPF page-progression-direction and `dir` guidance. | `spread-layout.ts` uses left-relative geometry and `article.scrollLeft = col * colStep`; `pages-controller.ts` and `position.ts` derive progression from positive horizontal offsets. Article RTL can reverse columns and invalidate these. Defer to #219; no document direction switch here. |
 | Horizontal CJK | B `:lang(ja/zh/ko)` strict line break, ruby features and language stacks; cjk-horizontal D justified text and dot emphasis; A `--USER__letterSpacing`, `readium-noRuby-on` hides rt/rp. CSS12/16/17 distinguish language restrictions. | No specialized variants; existing `overflow-wrap`, font alias and marker geometry need testing. F then experiment N for strict line breaking only, followed by separate ruby/emphasis experiment O. Keep ruby text/DOM; hiding annotations is a distinct future preference. |
-| Vertical CJK | cjk-vertical D sesame emphasis, vertical defaults; A sets vertical-rl/lr and changes layout; B ruby and glyph rules. CSS16/17 writing mode guidance; CSS12 disables column count and several horizontal controls. | Article pages and scroll use horizontal writing assumptions, including line rectangles, marker insertion and progress. Defer writing modes to #219 with RTL progression; do not infer readiness from horizontal CJK. |
+| Vertical CJK | cjk-vertical D sesame emphasis, vertical defaults; A sets vertical-rl/lr and changes layout; B ruby and glyph rules. CSS16/17 writing mode guidance; CSS12 disables column count and several horizontal controls. | Article pages and scroll use horizontal writing assumptions, including line rectangles, marker insertion and progress. The owner excluded vertical writing from product scope (#219). |
 
 The pinned settings matrix disables hyphenation, a11y normalization and letter spacing in RTL, and disables alignment, hyphenation, normalization, ligatures, indent and word spacing for CJK (vertical also disables column count). It adds ruby visibility in CJK. Where CSS12 prose and generated modules differ, use the stricter restriction until verified.
 
@@ -340,7 +342,7 @@ Select B's strict line-break declaration for marked Japanese, Chinese and Korean
 ## Acceptance
 
 - [ ] Measure browser range line membership on CC0 samples with opening and closing punctuation; proceed only if candidate eliminates prohibited start/end breaks in all targeted samples at both widths without overflow or changing Latin line-break rules.
-- [ ] Run full experiment contract, with review words in adjacent Latin text. No persistent setting; vertical CJK remains deferred to #219.
+- [ ] Run full experiment contract, with review words in adjacent Latin text. No persistent setting; vertical writing is out of scope.
 
 ## Touches
 
@@ -384,8 +386,8 @@ These are conditional experiment plans, not implementation drafts. Each uses the
 | Ruby visibility (CJK A) | After O succeeds, trial hiding only rt/rp with `readium-noRuby-on`; verify annotation text remains in DOM and number/offsets unchanged, accessible speech and selection still coherent, no false ENX ranges. Default shows ruby. |
 | RTL ligatures (RTL A, B) | After M, try a common-ligature preference on Arabic/Persian text with joiners/nonjoiners, compare glyph joining and punctuation screenshots. Proceed only if obligatory shaping and range hits survive all examples. Default preserves current shaping. |
 | CJK-specific controls (CJK A, CSS12) | After N/O, trial Japanese letter spacing alone, compare glyph gaps and prohibited punctuation breaks; defer Chinese/Korean spacing independently until similar fixtures pass. Default preserves normal spacing. |
-| Document-level RTL and vertical CJK (RTL and cjk-vertical D/B/A) | Hand off prerequisites to #219. Only after its geometry investigation, an isolated direction or writing-mode switch on an explicitly marked CC0 document can test forward/back progression, first/last spread, fragment and Locator restoration at both widths. Require all text reachable once in forward order, correct reading mark and no negative/incorrect progression, with the full gate. Defer if any geometry assumption fails. No direction or writing-mode implementation is proposed here. |
+| Horizontal document-level RTL (RTL D/B/A) | Hand off prerequisites to #219. Only after its geometry investigation, an isolated direction switch on an explicitly marked CC0 document can test forward/back progression, first/last spread, fragment and Locator restoration at both widths. Require all text reachable once in forward order, correct reading mark and no negative/incorrect progression, with the full gate. Defer if any geometry assumption fails. No direction implementation is proposed here. |
 
 ## Owner sequencing
 
-Review A–C as the first independently releasable settings increments. Review D–O as separate experiments with the specified dependencies; a successful experiment informs a later implementation issue. Language metadata is a prerequisite for document-wide language features. #219 owns investigation of direction-dependent pagination, vertical writing and any change to position geometry; its outcome must be reviewed before drafting such implementations. No deploy, runtime tests or browser experiments were performed for this documentation assessment.
+Review A–C as the first independently releasable settings increments. Review D–O as separate experiments with the specified dependencies; a successful experiment informs a later implementation issue. Language metadata is a prerequisite for document-wide language features. The #219 pagination investigation found horizontal RTL requires direction-aware position geometry. Vertical writing is outside scope. Review that outcome before drafting a horizontal RTL implementation. No deploy, runtime tests or browser experiments were performed for this documentation assessment.
