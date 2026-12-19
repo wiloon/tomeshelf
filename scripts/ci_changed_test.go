@@ -270,11 +270,7 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	cmd.Dir = f.root
 	// Remove inherited BASE and DRY_RUN so only the CLI assignments are
 	// under test; Task must forward them itself.
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "BASE=") && !strings.HasPrefix(kv, "DRY_RUN=") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = withoutSelectorEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -286,4 +282,14 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("selection = %q, want %q", got, want)
 	}
+}
+
+func withoutSelectorEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "BASE=") && !strings.HasPrefix(kv, "DRY_RUN=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }

@@ -104,7 +104,7 @@ exit "${BROWSER_EXIT:-0}"
 				if args[0] == "pnpm" {
 					cmd.Dir = filepath.Join(f.root, "web")
 				}
-				cmd.Env = os.Environ()
+				cmd.Env = withoutSelectorEnv()
 				if hold {
 					cmd.Env = append(cmd.Env, "HOLD=1")
 				}
