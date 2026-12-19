@@ -70,9 +70,8 @@ func (s *site) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid account id")
+	id, ok := accountID(w, r)
+	if !ok {
 		return
 	}
 	var payload struct {
@@ -112,5 +111,37 @@ func (s *site) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, err)
 	} else {
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func accountID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid account id")
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *site) setAccountEnabled(enabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.requireAdministrator(w, r); !ok {
+			return
+		}
+		id, ok := accountID(w, r)
+		if !ok {
+			return
+		}
+		err := s.accounts.SetAccountEnabled(r.Context(), id, enabled)
+		switch {
+		case errors.Is(err, store.ErrUnknownUser):
+			writeError(w, http.StatusNotFound, "account not found")
+		case errors.Is(err, store.ErrLastAdministrator):
+			writeError(w, http.StatusConflict, err.Error())
+		case err != nil:
+			s.apiError(w, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}
 }

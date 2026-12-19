@@ -35,7 +35,7 @@ func TestAdministratorAccounts(t *testing.T) {
 	}
 	res := e.get(t, accountsPath, admin)
 	requireStatus(t, res, http.StatusOK)
-	if got := body(t, res); got != "[{\"id\":1,\"username\":\"admin\",\"role\":\"administrator\"}]\n" {
+	if got := body(t, res); got != "[{\"id\":1,\"username\":\"admin\",\"role\":\"administrator\",\"enabled\":true}]\n" {
 		t.Fatalf("initial accounts: %s", got)
 	}
 	req := jsonRequest(http.MethodPost, accountsPath, credentials("aardvark", "pw"))
@@ -48,7 +48,7 @@ func TestAdministratorAccounts(t *testing.T) {
 	res = e.accountRequest(t, http.MethodPost, `{"username":"aardvark","password":"pw","role":"administrator"}`, admin)
 	requireStatus(t, res, http.StatusCreated)
 	requireNoCookie(t, res)
-	if got := body(t, res); got != "{\"id\":2,\"username\":\"aardvark\",\"role\":\"member\"}\n" {
+	if got := body(t, res); got != "{\"id\":2,\"username\":\"aardvark\",\"role\":\"member\",\"enabled\":true}\n" {
 		t.Fatalf("created account: %s", got)
 	}
 	if n := e.count(t, "sessions"); n != 1 {
@@ -57,7 +57,7 @@ func TestAdministratorAccounts(t *testing.T) {
 	requireJSONError(t, e.accountRequest(t, http.MethodPost, credentials("aardvark", "pw"), admin), http.StatusConflict)
 	res = e.get(t, accountsPath, admin)
 	requireStatus(t, res, http.StatusOK)
-	if got := body(t, res); got != "[{\"id\":1,\"username\":\"admin\",\"role\":\"administrator\"},{\"id\":2,\"username\":\"aardvark\",\"role\":\"member\"}]\n" {
+	if got := body(t, res); got != "[{\"id\":1,\"username\":\"admin\",\"role\":\"administrator\",\"enabled\":true},{\"id\":2,\"username\":\"aardvark\",\"role\":\"member\",\"enabled\":true}]\n" {
 		t.Fatalf("accounts: %s", got)
 	}
 	member := sessionCookie(t, signIn(t, e, "aardvark", "pw"))
@@ -150,6 +150,9 @@ func TestAdministratorPasswordResetPreservesPersonalData(t *testing.T) {
 		requireStatus(t, res, http.StatusOK)
 		positions[i] = body(t, res)
 	}
+	for _, action := range []string{"disable", "enable"} {
+		requireStatus(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/2/"+action, "", admin), http.StatusNoContent)
+	}
 	res := e.resetAccountRequest(t, "2", `{"password":"replacement"}`, admin)
 	requireStatus(t, res, http.StatusNoContent)
 	requireNoCookie(t, res)
@@ -168,5 +171,46 @@ func TestAdministratorPasswordResetPreservesPersonalData(t *testing.T) {
 		if got := body(t, res); got != positions[i] {
 			t.Fatalf("reading position = %s, want %s", got, positions[i])
 		}
+	}
+}
+
+func TestAccountLifecycle(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("target", "old"), admin), http.StatusCreated)
+	target := sessionCookie(t, signIn(t, e, "target", "old"))
+	for _, action := range []string{"disable", "enable"} {
+		path := accountsPath + "/2/" + action
+		requireJSONError(t, e.accountRequestAt(t, http.MethodPost, path, "", nil), http.StatusUnauthorized)
+		requireJSONError(t, e.accountRequestAt(t, http.MethodPost, path, "", target), http.StatusForbidden)
+		requireJSONError(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/0/"+action, "", admin), http.StatusBadRequest)
+		requireJSONError(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/999/"+action, "", admin), http.StatusNotFound)
+		req := jsonRequest(http.MethodPost, path, "")
+		req.AddCookie(admin)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		requireStatus(t, e.do(t, req), http.StatusForbidden)
+	}
+	requireJSONError(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/1/disable", "", admin), http.StatusConflict)
+	for _, action := range []string{"disable", "enable"} {
+		for i := 0; i < 2; i++ {
+			requireStatus(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/2/"+action, "", admin), http.StatusNoContent)
+		}
+		requireJSONError(t, e.get(t, "/api/me", target), http.StatusUnauthorized)
+		if action == "disable" {
+			requireStatus(t, e.resetAccountRequest(t, "2", `{"password":"replacement"}`, admin), http.StatusNoContent)
+			res := signIn(t, e, "target", "replacement")
+			requireWrongCredentials(t, res)
+		}
+	}
+	requireStatus(t, signIn(t, e, "target", "replacement"), http.StatusNoContent)
+	requireStatus(t, e.get(t, "/api/me", admin), http.StatusOK)
+}
+
+func requireWrongCredentials(t *testing.T, res *http.Response) {
+	t.Helper()
+	requireStatus(t, res, http.StatusUnauthorized)
+	requireNoCookie(t, res)
+	if got := body(t, res); got != "{\"error\":\"wrong username or password\"}\n" {
+		t.Fatalf("sign-in error: %s", got)
 	}
 }

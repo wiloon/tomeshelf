@@ -65,4 +65,5 @@ type User struct {
 	Username     string
 	PasswordHash string
 	Role         string
+	Enabled      bool
 }
