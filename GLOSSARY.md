@@ -9,11 +9,11 @@ One EPUB publication imported into the library, identified by the content of its
 _Avoid_: Ebook file, title, publication (except when quoting Readium)
 
 **Library**:
-The books available to read: the household's shared catalog on a private instance ([ADR-0017](docs/adr/0017-shared-library-and-personal-bookshelves.md)), and the books imported into the user's own browser on a public instance.
+The books available to read: the household's shared catalog on a private instance ([ADR-0018](docs/adr/0018-shared-library-fresh-data-rollout.md)), and the books imported into the user's own browser on a public instance.
 _Avoid_: Collection, shelf
 
 **Bookshelf**:
-A user's personal selection of books from the library ([ADR-0017](docs/adr/0017-shared-library-and-personal-bookshelves.md)).
+A user's personal selection of books from the library ([ADR-0018](docs/adr/0018-shared-library-fresh-data-rollout.md)).
 _Avoid_: Personal library
 
 **Import**:
