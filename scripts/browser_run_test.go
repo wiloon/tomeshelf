@@ -110,12 +110,21 @@ exit "${BROWSER_EXIT:-0}"
 				}
 				return cmd
 			}
-			first := launch([]string{"pnpm", "run", "e2e"}, true)
+			firstArgs := []string{"pnpm", "run", "e2e"}
+			if args[1] == "e2e:enx" {
+				firstArgs = []string{"task", "e2e"}
+			}
+			first := launch(firstArgs, true)
 			first.Stdout, first.Stderr = os.Stdout, os.Stderr
 			if err := first.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { write(t, filepath.Join(f.root, "release"), ""); _ = first.Wait() }()
+			defer func() {
+				if first.ProcessState == nil {
+					write(t, filepath.Join(f.root, "release"), "")
+					_ = first.Wait()
+				}
+			}()
 			waitForFile(t, filepath.Join(f.root, "active"))
 			second := launch(args, false)
 			log := filepath.Join(f.root, "second.log")
@@ -129,7 +138,12 @@ exit "${BROWSER_EXIT:-0}"
 			if err := second.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = second.Process.Kill(); _ = second.Wait() }()
+			defer func() {
+				if second.ProcessState == nil {
+					_ = syscall.Kill(-second.Process.Pid, syscall.SIGTERM)
+					_ = second.Wait()
+				}
+			}()
 			waiting := false
 			deadline := time.Now().Add(20 * time.Second)
 			for time.Now().Before(deadline) {
@@ -148,32 +162,43 @@ exit "${BROWSER_EXIT:-0}"
 				t.Fatalf("second never waited: %s", b)
 			}
 			// A separate worktree can launch while both commands are blocked.
-			other := browserFixture(t)
+			other := t.TempDir()
+			f.git("worktree", "add", "--detach", other, "HEAD")
 			fake, err := os.ReadFile(filepath.Join(f.root, "web/node_modules/.bin/playwright"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			otherPath := filepath.Join(other.root, "web/node_modules/.bin/playwright")
+			otherPath := filepath.Join(other, "web/node_modules/.bin/playwright")
 			write(t, otherPath, string(fake))
 			if err := os.Chmod(otherPath, 0755); err != nil {
 				t.Fatal(err)
 			}
 			independent := launch([]string{"pnpm", "run", "e2e"}, false)
-			independent.Dir = filepath.Join(other.root, "web")
-			independent.Env = append(independent.Env, "BROWSER_FIXTURE="+other.root)
+			independent.Dir = filepath.Join(other, "web")
+			independent.Env = append(independent.Env, "BROWSER_FIXTURE="+other)
 			if b, err := independent.CombinedOutput(); err != nil {
 				t.Fatalf("independent launch: %v %s", err, b)
 			}
-			// Interrupt the first launch, then the blocked launch must finish.
-			if err := syscall.Kill(-first.Process.Pid, syscall.SIGTERM); err != nil {
-				t.Fatal(err)
-			}
-			if err := first.Wait(); err == nil {
-				t.Fatal("interrupted launch succeeded")
+			// Exercise both normal release and interruption through the public launchers.
+			if args[1] == "e2e" {
+				write(t, filepath.Join(f.root, "release"), "")
+				if err := first.Wait(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := syscall.Kill(-first.Process.Pid, syscall.SIGTERM); err != nil {
+					t.Fatal(err)
+				}
+				if err := first.Wait(); err == nil {
+					t.Fatal("interrupted launch succeeded")
+				}
 			}
 			if err := second.Wait(); err != nil {
 				b, _ := os.ReadFile(log)
 				t.Fatalf("second launch: %v\n%s", err, b)
+			}
+			if _, err := os.Stat(filepath.Join(f.root, "collision")); err == nil {
+				t.Fatal("overlapping launch touched shared resources")
 			}
 			got := recorded(t, filepath.Join(f.root, "args"))
 			want := "test"
