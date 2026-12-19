@@ -238,7 +238,7 @@ func (q *Queries) GetReadingSettings(ctx context.Context, username string) (GetR
 const getSessionUsername = `-- name: GetSessionUsername :one
 SELECT users.username
 FROM sessions JOIN users ON users.id = sessions.user_id
-WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.enabled = TRUE
 `
 
 type GetSessionUsernameParams struct {
@@ -374,7 +374,7 @@ const insertSessionIfPasswordHash = `-- name: InsertSessionIfPasswordHash :execr
 INSERT INTO sessions (token_hash, user_id, expires_at)
 SELECT CAST(?1 AS BLOB), id, CAST(?2 AS INTEGER)
 FROM users
-WHERE id = ?3 AND password_hash = ?4
+WHERE id = ?3 AND password_hash = ?4 AND enabled = TRUE
 `
 
 type InsertSessionIfPasswordHashParams struct {
@@ -398,13 +398,14 @@ func (q *Queries) InsertSessionIfPasswordHash(ctx context.Context, arg InsertSes
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT id, username, role FROM users ORDER BY id
+SELECT id, username, role, enabled FROM users ORDER BY id
 `
 
 type ListAccountsRow struct {
 	ID       int64
 	Username string
 	Role     string
+	Enabled  bool
 }
 
 func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
@@ -416,7 +417,12 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 	var items []ListAccountsRow
 	for rows.Next() {
 		var i ListAccountsRow
-		if err := rows.Scan(&i.ID, &i.Username, &i.Role); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Role,
+			&i.Enabled,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -557,6 +563,27 @@ func (q *Queries) PutReadingSettings(ctx context.Context, arg PutReadingSettings
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setAccountEnabled = `-- name: SetAccountEnabled :one
+UPDATE users SET enabled = ?1
+WHERE users.id = ?2 AND (
+    ?1 = TRUE OR users.enabled = FALSE OR users.role != 'administrator'
+    OR EXISTS (SELECT 1 FROM users AS other WHERE other.id != users.id AND other.role = 'administrator' AND other.enabled = TRUE)
+)
+RETURNING id
+`
+
+type SetAccountEnabledParams struct {
+	Enabled bool
+	ID      int64
+}
+
+func (q *Queries) SetAccountEnabled(ctx context.Context, arg SetAccountEnabledParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, setAccountEnabled, arg.Enabled, arg.ID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updatePasswordHash = `-- name: UpdatePasswordHash :one

@@ -18,6 +18,7 @@ const credentialBodyLimit = 64 << 10
 // Accounts is the user and session storage the handler signs users in with.
 // *store.Store implements it.
 type Accounts interface {
+	SetAccountEnabled(ctx context.Context, id int64, enabled bool) error
 	AccountUsername(ctx context.Context, id int64) (string, error)
 	ResetPassword(ctx context.Context, username, passwordHash string) error
 	AccountRole(ctx context.Context, username string) (string, error)

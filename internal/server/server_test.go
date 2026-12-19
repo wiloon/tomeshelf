@@ -615,3 +615,30 @@ func TestShellResponsesCarryCSP(t *testing.T) {
 		}
 	}
 }
+
+type disableBeforeSessionInsert struct {
+	*store.Store
+	disable func()
+}
+
+func (d disableBeforeSessionInsert) CreateSession(ctx context.Context, userID int64, passwordHash string) (store.Session, error) {
+	d.disable()
+	return d.Store.CreateSession(ctx, userID, passwordHash)
+}
+
+func TestSignInRacingDisableAnswers401WithoutCookie(t *testing.T) {
+	var e env
+	var admin *http.Cookie
+	e = newEnvWith(t, buildFS(), func(st *store.Store) server.Accounts {
+		return disableBeforeSessionInsert{Store: st, disable: func() {
+			requireStatus(t, e.accountRequestAt(t, http.MethodPost, accountsPath+"/2/disable", "", admin), http.StatusNoContent)
+		}}
+	})
+	admin = e.setup(t)
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("target", "old"), admin), http.StatusCreated)
+	res := signIn(t, e, "target", "old")
+	requireWrongCredentials(t, res)
+	if n := e.count(t, "sessions"); n != 1 {
+		t.Fatalf("sessions = %d, want 1", n)
+	}
+}

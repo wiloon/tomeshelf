@@ -47,6 +47,8 @@ func New(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings,
 	mux.HandleFunc("GET /api/admin/accounts", s.listAccounts)
 	mux.HandleFunc("POST /api/admin/accounts", s.createAccount)
 	mux.HandleFunc("PUT /api/admin/accounts/{id}/password", s.resetAccountPassword)
+	mux.HandleFunc("POST /api/admin/accounts/{id}/disable", s.setAccountEnabled(false))
+	mux.HandleFunc("POST /api/admin/accounts/{id}/enable", s.setAccountEnabled(true))
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/books", s.listBooks)

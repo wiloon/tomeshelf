@@ -29,7 +29,7 @@ const SessionLifetime = 30 * 24 * time.Hour
 var (
 	ErrUserExists      = errors.New("a user already exists")
 	ErrUnknownUser     = errors.New("unknown user")
-	ErrPasswordChanged = errors.New("the password changed after it was read")
+	ErrPasswordChanged = errors.New("the password changed or the account was disabled")
 	ErrNoSession       = errors.New("no valid session")
 	ErrBookExists      = errors.New("the book is already in the library")
 	ErrUnknownBook     = errors.New("no such book in the library")
@@ -140,7 +140,7 @@ func (s *Store) PasswordHash(ctx context.Context, username string) (int64, strin
 
 // CreateSession starts a session for the user whose password was verified
 // against passwordHash. The insert happens only while the stored hash still
-// equals passwordHash; when a reset changed it in between, CreateSession
+// equals passwordHash and the account is enabled. Otherwise CreateSession
 // returns ErrPasswordChanged and creates nothing.
 func (s *Store) CreateSession(ctx context.Context, userID int64, passwordHash string) (Session, error) {
 	sess, tokenHash, err := s.newSession()

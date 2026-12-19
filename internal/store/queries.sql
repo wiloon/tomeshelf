@@ -17,12 +17,12 @@ INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?);
 INSERT INTO sessions (token_hash, user_id, expires_at)
 SELECT CAST(sqlc.arg(token_hash) AS BLOB), id, CAST(sqlc.arg(expires_at) AS INTEGER)
 FROM users
-WHERE id = sqlc.arg(user_id) AND password_hash = sqlc.arg(password_hash);
+WHERE id = sqlc.arg(user_id) AND password_hash = sqlc.arg(password_hash) AND enabled = TRUE;
 
 -- name: GetSessionUsername :one
 SELECT users.username
 FROM sessions JOIN users ON users.id = sessions.user_id
-WHERE sessions.token_hash = ? AND sessions.expires_at > ?;
+WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.enabled = TRUE;
 
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = ?;
@@ -153,7 +153,7 @@ ORDER BY books.title COLLATE NOCASE, books.id;
 SELECT role FROM users WHERE username = ?;
 
 -- name: ListAccounts :many
-SELECT id, username, role FROM users ORDER BY id;
+SELECT id, username, role, enabled FROM users ORDER BY id;
 
 -- name: InsertMember :one
 INSERT INTO users (username, password_hash) VALUES (?, ?)
@@ -162,3 +162,11 @@ RETURNING id;
 
 -- name: AccountUsername :one
 SELECT username FROM users WHERE id = ?;
+
+-- name: SetAccountEnabled :one
+UPDATE users SET enabled = sqlc.arg(enabled)
+WHERE users.id = sqlc.arg(id) AND (
+    sqlc.arg(enabled) = TRUE OR users.enabled = FALSE OR users.role != 'administrator'
+    OR EXISTS (SELECT 1 FROM users AS other WHERE other.id != users.id AND other.role = 'administrator' AND other.enabled = TRUE)
+)
+RETURNING id;
