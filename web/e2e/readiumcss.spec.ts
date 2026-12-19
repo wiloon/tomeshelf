@@ -202,17 +202,22 @@ for (const layout of ["scroll", "pages"] as const) {
       );
     });
 
-    test("preformatted text wraps without horizontal overflow", async ({
+    test("preformatted text fits the layout's overflow policy", async ({
       page,
     }) => {
       const pre = readerArticle(page).locator("pre");
-      await expect(pre).toHaveCSS("white-space", "pre-wrap");
-      expect(await pre.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
-        true,
+      await expect(pre).toHaveCSS(
+        "white-space",
+        layout === "scroll" ? "pre-wrap" : "pre",
       );
-      expect(
-        await pre.evaluate((el) => el.getClientRects()[0].height),
-      ).toBeGreaterThan(60);
+      expect(await pre.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+        layout === "scroll",
+      );
+      if (layout === "scroll") {
+        expect(
+          await pre.evaluate((el) => el.getClientRects()[0].height),
+        ).toBeGreaterThan(60);
+      }
     });
 
     test("explicit German text retains language and uses a hyphenation character", async ({

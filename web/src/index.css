@@ -393,6 +393,12 @@
   scrollbar-width: none;
 }
 
+/* A wide preformatted line scrolls within its page. Wrapping would change
+   the page count and prevent keeping the source line intact. */
+:root[data-reading-layout="pages"] #tomeshelf-content pre {
+  white-space: pre;
+}
+
 :root[data-reading-layout="pages"] #tomeshelf-content * {
   overscroll-behavior-x: contain;
 }

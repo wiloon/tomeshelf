@@ -19,15 +19,17 @@ same layer and content scope as the default module.
 
 | Upstream selector and declaration                                                                    | Adapted selector         | Rendering benefit                                                                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pre { white-space: pre-wrap }`                                                                      | `pre`                    | Long lines with spaces wrap while preserving whitespace, avoiding horizontal scrolling for typical preformatted text.                                                                     |
+| `pre { white-space: pre-wrap }`                                                                      | `pre`                    | In scroll layout, long lines with spaces wrap while preserving whitespace, avoiding horizontal scrolling for typical preformatted text.                                                   |
 | `body { hyphenate-character: "\002D" }`                                                              | `[lang]:lang(de)`        | Consistent hyphen glyph for explicitly marked German text with discretionary hyphens. German is the tested language; document-level language metadata is currently lost during rendering. |
 | `h1, h2, h3, h4, h5, h6, dt, figcaption, pre, caption, address, center, code, var { hyphens: none }` | `h1, h2, h3, h4, h5, h6` | Keep discretionary hyphens out of headings.                                                                                                                                               |
 | `h1, h2, h3, h4, h5, h6, dt, figure, tr { break-inside: avoid }`                                     | `h1, h2, h3, h4, h5, h6` | Keep a heading that fits within one page together.                                                                                                                                        |
 
 The local article's overflow wrapping remains necessary for unbroken words
-in general prose. The selected pre rule complements the retained maximum
+in general prose. In scroll layout, the selected pre rule complements the retained maximum
 width and horizontal scrolling fallback for unusually wide preformatted
-content. Local heading sizing, compact line height, balancing and
+content. In pages, an unlayered override preserves source lines and
+in-page horizontal scrolling, as required by the existing page-count
+regression test for a wide pre at the end of a document. Local heading sizing, compact line height, balancing and
 break-after avoidance remain in force. Media sizing, page-height limits and
 figure fragmentation stay local because the upstream important maximum
 height would override the page-height limit even inside a layer. Table
