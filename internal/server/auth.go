@@ -13,10 +13,13 @@ import (
 )
 
 const sessionCookieName = "tomeshelf_session"
+const credentialBodyLimit = 64 << 10
 
 // Accounts is the user and session storage the handler signs users in with.
 // *store.Store implements it.
 type Accounts interface {
+	AccountUsername(ctx context.Context, id int64) (string, error)
+	ResetPassword(ctx context.Context, username, passwordHash string) error
 	AccountRole(ctx context.Context, username string) (string, error)
 	ListAccounts(ctx context.Context) ([]store.Account, error)
 	CreateMember(ctx context.Context, username, passwordHash string) (store.Account, error)
@@ -180,7 +183,7 @@ func (s *site) apiError(w http.ResponseWriter, err error) {
 
 func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, bool) {
 	var creds credentials
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&creds); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, credentialBodyLimit)).Decode(&creds); err != nil {
 		writeError(w, http.StatusBadRequest, "the body must be a JSON object with username and password")
 		return creds, false
 	}

@@ -159,3 +159,6 @@ SELECT id, username, role FROM users ORDER BY id;
 INSERT INTO users (username, password_hash) VALUES (?, ?)
 ON CONFLICT (username) DO NOTHING
 RETURNING id;
+
+-- name: AccountUsername :one
+SELECT username FROM users WHERE id = ?;
