@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { test } from "./enx-fixture";
+import { reviewWords, test } from "./enx-fixture";
 import { article, openBook, saveSettings } from "./reader-book";
 
 test("the network guard blocks an unexpected worker request", async ({
@@ -82,6 +82,21 @@ for (const layout of ["scroll", "pages"] as const) {
                 key: `${block.getAttribute("data-tomeshelf-block")}:${prefix.toString().length}`,
                 x,
                 y,
+                lineHeight: Number.parseFloat(
+                  getComputedStyle(block).lineHeight,
+                ),
+                top: rect.top,
+                bottom: rect.bottom,
+                hit: (() => {
+                  const caret = document.caretRangeFromPoint(x, y);
+                  return (
+                    caret !== null &&
+                    range.isPointInRange(
+                      caret.startContainer,
+                      caret.startOffset,
+                    )
+                  );
+                })(),
               },
             ];
           });
@@ -95,10 +110,36 @@ for (const layout of ["scroll", "pages"] as const) {
       const words = await visible();
       const target = words.find((w) => !excluded.includes(w.key));
       if (!target) throw new Error("No newly visible review word");
+      expect(
+        words.every((word) => word.hit && reviewWords.includes(word.word)),
+      ).toBe(true);
       await page.mouse.click(target.x, target.y);
-      await expect(page.locator("#enx-anchored-overlay")).toContainText(
+      const overlay = page.locator("#enx-anchored-overlay");
+      await expect(overlay).toContainText(
         `Fixture definition for ${target.word}`,
       );
+      await expect
+        .poll(async () => {
+          const box = await overlay.boundingBox();
+          const viewport = page.viewportSize();
+          if (!box || !viewport) return false;
+          const gap = Math.max(
+            target.top - box.y - box.height,
+            box.y - target.bottom,
+          );
+          return (
+            box.x >= 0 &&
+            box.y >= 0 &&
+            box.x + box.width <= viewport.width + 1 &&
+            box.y + box.height <= viewport.height + 1 &&
+            target.x >= box.x - 1 &&
+            target.x <= box.x + box.width + 1 &&
+            Math.abs(
+              gap - Math.max(target.lineHeight, target.bottom - target.top),
+            ) <= 2
+          );
+        })
+        .toBe(true);
       await page.keyboard.press("Escape");
       await expect(page.locator("#enx-anchored-overlay")).toHaveCount(0);
       return words.map((w) => w.key);
@@ -110,6 +151,28 @@ for (const layout of ["scroll", "pages"] as const) {
         .getByRole("button", { name: "Next" })
         .click();
       await lookup(first);
+    }
+    for (const [role, name, property, expected] of [
+      ["radio", "Literata", "font-family", /Literata/],
+      ["button", "Increase font size", "font-size", "21px"],
+      ["button", "Increase line height", "line-height", "37.8px"],
+      ["button", "Increase text width", "width", "544px"],
+      ["radio", "Dark", "color", "oklch(0.923 0.003 48.717)"],
+    ] as const) {
+      await page.getByRole("button", { name: "Settings" }).click();
+      const panel = page.getByRole("dialog", { name: "Reading settings" });
+      const control = panel.getByRole(role, { name, exact: true });
+      if (role === "radio") await control.check();
+      else await control.click();
+      await panel.getByRole("button", { name: "Close" }).click();
+      await expect(article(page)).toHaveCSS(property, expected);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+      });
+      await lookup();
     }
     for (const type of [
       "learningAccess",
