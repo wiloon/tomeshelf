@@ -7,7 +7,8 @@
       "!test-results",
       "!playwright-report",
       "!e2e/.auth",
-      "!vendor/readiumcss/ReadiumCSS-default.css"
+      "!vendor/readiumcss/ReadiumCSS-default.css",
+      "!vendor/readiumcss/ReadiumCSS-before.css"
     ]
   },
   "formatter": {

@@ -46,7 +46,10 @@ export async function saveSettings(
   expect(res.status()).toBe(204);
 }
 
-export async function openBook(page: Page): Promise<string> {
+export async function openBook(
+  page: Page,
+  book = { file: "reader.epub", title },
+): Promise<string> {
   const setup = await page.request.post("/api/setup", {
     data: { username: "reader", password: "reader password" },
   });
@@ -55,9 +58,9 @@ export async function openBook(page: Page): Promise<string> {
   await page.goto("/");
   await page
     .getByLabel("Import an EPUB")
-    .setInputFiles(path.join(books, "reader.epub"));
-  await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+    .setInputFiles(path.join(books, book.file));
+  await expect(page.getByRole("status")).toHaveText(`Imported ${book.title}.`);
+  await page.getByRole("link", { name: new RegExp(book.title) }).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("Document One");
   return new URL(page.url()).pathname.split("/")[2];
