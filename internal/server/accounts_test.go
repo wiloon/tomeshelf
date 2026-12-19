@@ -71,6 +71,26 @@ func TestAdministratorAccounts(t *testing.T) {
 	}
 }
 
+func TestMeAccountRole(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("member", "pw"), admin), http.StatusCreated)
+	member := sessionCookie(t, signIn(t, e, "member", "pw"))
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		want   string
+	}{
+		{admin, `{"username":"admin","role":"administrator"}`},
+		{member, `{"username":"member","role":"member"}`},
+	} {
+		res := e.get(t, "/api/me", tc.cookie)
+		requireStatus(t, res, http.StatusOK)
+		if got := strings.TrimSpace(body(t, res)); got != tc.want {
+			t.Errorf("/api/me = %s, want %s", got, tc.want)
+		}
+	}
+}
+
 func (e env) resetAccountRequest(t *testing.T, id, payload string, cookie *http.Cookie) *http.Response {
 	t.Helper()
 	return e.accountRequestAt(t, http.MethodPut, accountsPath+"/"+id+"/password", payload, cookie)
