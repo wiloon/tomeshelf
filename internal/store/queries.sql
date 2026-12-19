@@ -34,26 +34,32 @@ RETURNING id;
 -- name: DeleteUserSessions :exec
 DELETE FROM sessions WHERE user_id = ?;
 
+-- name: InsertCatalogBook :exec
+INSERT INTO catalog_books (id, title, authors) VALUES (?, ?, ?)
+ON CONFLICT (id) DO NOTHING;
+
 -- name: InsertBook :one
-INSERT INTO books (user_id, id, title, authors, imported_at)
-VALUES ((SELECT id FROM users WHERE username = sqlc.arg(username)), sqlc.arg(id), sqlc.arg(title), sqlc.arg(authors), sqlc.arg(imported_at))
+INSERT INTO bookshelf_memberships (user_id, id, imported_at)
+VALUES ((SELECT id FROM users WHERE username = sqlc.arg(username)), sqlc.arg(id), sqlc.arg(imported_at))
 ON CONFLICT (user_id, id) DO NOTHING
 RETURNING id;
 
 -- name: ListBooks :many
-SELECT books.id, books.title, books.authors
-FROM books JOIN users ON users.id = books.user_id
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
 WHERE users.username = ?
-ORDER BY books.title COLLATE NOCASE, books.id;
+ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id;
 
 -- name: GetBook :one
-SELECT books.id, books.title, books.authors, books.imported_at
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = sqlc.arg(username) AND books.id = sqlc.arg(id);
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
+WHERE users.username = sqlc.arg(username) AND bookshelf_memberships.id = sqlc.arg(id);
 
 -- name: DeleteBook :one
-DELETE FROM books
-WHERE books.id = sqlc.arg(id) AND books.user_id = (SELECT users.id FROM users WHERE users.username = sqlc.arg(username))
+DELETE FROM bookshelf_memberships
+WHERE bookshelf_memberships.id = sqlc.arg(id) AND bookshelf_memberships.user_id = (SELECT users.id FROM users WHERE users.username = sqlc.arg(username))
 RETURNING user_id;
 
 -- name: DeleteReadingPosition :exec
@@ -63,7 +69,11 @@ DELETE FROM reading_positions WHERE user_id = ? AND book_id = ?;
 DELETE FROM reading_position_tabs WHERE user_id = ? AND book_id = ?;
 
 -- name: BookFileNamed :one
-SELECT EXISTS (SELECT 1 FROM books WHERE id = ?);
+SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?);
+
+-- name: DeleteUnreferencedCatalogBook :exec
+DELETE FROM catalog_books WHERE catalog_books.id = sqlc.arg(id)
+AND NOT EXISTS (SELECT 1 FROM bookshelf_memberships WHERE bookshelf_memberships.id = sqlc.arg(id));
 
 -- name: GetReadingSettings :one
 SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines
@@ -92,7 +102,7 @@ SELECT reading_positions.href, reading_positions.progression, reading_positions.
        reading_positions.clicked_text_before, reading_positions.clicked_text_highlight, reading_positions.clicked_text_after
 FROM reading_positions
 JOIN users ON users.id = reading_positions.user_id
-JOIN books ON books.user_id = reading_positions.user_id AND books.id = reading_positions.book_id
+JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_positions.user_id AND bookshelf_memberships.id = reading_positions.book_id
 WHERE users.username = sqlc.arg(username) AND reading_positions.book_id = sqlc.arg(book_id);
 
 -- name: UpsertReadingPosition :execrows
@@ -102,14 +112,14 @@ INSERT INTO reading_positions (
     clicked_css_selector, clicked_character_offset,
     clicked_text_before, clicked_text_highlight, clicked_text_after, saved_at
 )
-SELECT books.user_id, books.id, sqlc.arg(href), sqlc.arg(progression), sqlc.arg(total_progression),
+SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, sqlc.arg(href), sqlc.arg(progression), sqlc.arg(total_progression),
        sqlc.arg(css_selector), sqlc.arg(character_offset),
        sqlc.arg(text_before), sqlc.arg(text_highlight), sqlc.arg(text_after),
        sqlc.arg(clicked_css_selector), sqlc.arg(clicked_character_offset),
        sqlc.arg(clicked_text_before), sqlc.arg(clicked_text_highlight), sqlc.arg(clicked_text_after),
        sqlc.arg(saved_at)
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = sqlc.arg(username) AND books.id = sqlc.arg(book_id)
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+WHERE users.username = sqlc.arg(username) AND bookshelf_memberships.id = sqlc.arg(book_id)
 ON CONFLICT (user_id, book_id) DO UPDATE SET
     href = excluded.href,
     progression = excluded.progression,
@@ -130,24 +140,25 @@ ON CONFLICT (user_id, book_id) DO UPDATE SET
 SELECT reading_position_tabs.highest_sequence
 FROM reading_position_tabs
 JOIN users ON users.id = reading_position_tabs.user_id
-JOIN books ON books.user_id = reading_position_tabs.user_id AND books.id = reading_position_tabs.book_id
+JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_position_tabs.user_id AND bookshelf_memberships.id = reading_position_tabs.book_id
 WHERE users.username = sqlc.arg(username) AND reading_position_tabs.book_id = sqlc.arg(book_id) AND reading_position_tabs.tab_id = sqlc.arg(tab_id);
 
 -- name: UpsertTabHighestSequence :execrows
 INSERT INTO reading_position_tabs (user_id, book_id, tab_id, highest_sequence)
-SELECT books.user_id, books.id, sqlc.arg(tab_id), sqlc.arg(highest_sequence)
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = sqlc.arg(username) AND books.id = sqlc.arg(book_id)
+SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, sqlc.arg(tab_id), sqlc.arg(highest_sequence)
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+WHERE users.username = sqlc.arg(username) AND bookshelf_memberships.id = sqlc.arg(book_id)
 ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
     highest_sequence = excluded.highest_sequence;
 
 -- name: ListBooksWithProgress :many
-SELECT books.id, books.title, books.authors, books.imported_at, reading_positions.total_progression, reading_positions.saved_at
-FROM books
-JOIN users ON users.id = books.user_id
-LEFT JOIN reading_positions ON reading_positions.user_id = books.user_id AND reading_positions.book_id = books.id
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at, reading_positions.total_progression, reading_positions.saved_at
+FROM bookshelf_memberships
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
+JOIN users ON users.id = bookshelf_memberships.user_id
+LEFT JOIN reading_positions ON reading_positions.user_id = bookshelf_memberships.user_id AND reading_positions.book_id = bookshelf_memberships.id
 WHERE users.username = ?
-ORDER BY books.title COLLATE NOCASE, books.id;
+ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id;
 
 -- name: AccountRole :one
 SELECT role FROM users WHERE username = ?;

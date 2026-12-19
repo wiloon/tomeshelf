@@ -223,20 +223,19 @@ func (s *Store) AddBook(ctx context.Context, username string, b Book) (Book, err
 		return Book{}, err
 	}
 	b.ImportedAt = s.Now().Unix()
-	id, err := s.q.InsertBook(ctx, dbq.InsertBookParams{
-		Username:   username,
-		ID:         b.ID,
-		Title:      b.Title,
-		Authors:    string(authors),
-		ImportedAt: b.ImportedAt,
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := q.InsertCatalogBook(ctx, dbq.InsertCatalogBookParams{ID: b.ID, Title: b.Title, Authors: string(authors)}); err != nil {
+			return err
+		}
+		_, err := q.InsertBook(ctx, dbq.InsertBookParams{Username: username, ID: b.ID, ImportedAt: b.ImportedAt})
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrBookExists
+		}
+		return err
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return Book{}, ErrBookExists
-	}
 	if err != nil {
 		return Book{}, err
 	}
-	b.ID = id
 	return b, nil
 }
 
@@ -283,7 +282,8 @@ func (s *Store) Book(ctx context.Context, username string, id string) (Book, err
 	return b, nil
 }
 
-// DeleteBook deletes the book from the user's library in one transaction.
+// DeleteBook removes the bookshelf membership and any now-unreferenced
+// catalog entry in one transaction.
 // Unless keepPosition is true, it also deletes the user's reading position
 // and tab sequences. It returns ErrUnknownBook, and changes nothing, when
 // the user's library has no such book.
@@ -296,6 +296,9 @@ func (s *Store) DeleteBook(ctx context.Context, username string, id string, keep
 		if err != nil {
 			return err
 		}
+		if err := q.DeleteUnreferencedCatalogBook(ctx, id); err != nil {
+			return err
+		}
 		if keepPosition {
 			return nil
 		}
@@ -306,8 +309,7 @@ func (s *Store) DeleteBook(ctx context.Context, username string, id string, keep
 	})
 }
 
-// BookFileNamed reports whether any user's library has a book whose original
-// has the SHA256.
+// BookFileNamed reports whether the shared catalog names the original.
 func (s *Store) BookFileNamed(ctx context.Context, id string) (bool, error) {
 	return s.q.BookFileNamed(ctx, id)
 }

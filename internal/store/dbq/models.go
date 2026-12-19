@@ -8,12 +8,16 @@ import (
 	"database/sql"
 )
 
-type Book struct {
+type BookshelfMembership struct {
 	UserID     int64
 	ID         string
-	Title      string
-	Authors    string
 	ImportedAt int64
+}
+
+type CatalogBook struct {
+	ID      string
+	Title   string
+	Authors string
 }
 
 type ReadingPosition struct {

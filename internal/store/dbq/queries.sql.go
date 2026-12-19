@@ -33,7 +33,7 @@ func (q *Queries) AccountUsername(ctx context.Context, id int64) (string, error)
 }
 
 const bookFileNamed = `-- name: BookFileNamed :one
-SELECT EXISTS (SELECT 1 FROM books WHERE id = ?)
+SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?)
 `
 
 func (q *Queries) BookFileNamed(ctx context.Context, id string) (bool, error) {
@@ -55,8 +55,8 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 }
 
 const deleteBook = `-- name: DeleteBook :one
-DELETE FROM books
-WHERE books.id = ?1 AND books.user_id = (SELECT users.id FROM users WHERE users.username = ?2)
+DELETE FROM bookshelf_memberships
+WHERE bookshelf_memberships.id = ?1 AND bookshelf_memberships.user_id = (SELECT users.id FROM users WHERE users.username = ?2)
 RETURNING user_id
 `
 
@@ -109,6 +109,16 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	return err
 }
 
+const deleteUnreferencedCatalogBook = `-- name: DeleteUnreferencedCatalogBook :exec
+DELETE FROM catalog_books WHERE catalog_books.id = ?1
+AND NOT EXISTS (SELECT 1 FROM bookshelf_memberships WHERE bookshelf_memberships.id = ?1)
+`
+
+func (q *Queries) DeleteUnreferencedCatalogBook(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteUnreferencedCatalogBook, id)
+	return err
+}
+
 const deleteUserSessions = `-- name: DeleteUserSessions :exec
 DELETE FROM sessions WHERE user_id = ?
 `
@@ -119,9 +129,10 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 }
 
 const getBook = `-- name: GetBook :one
-SELECT books.id, books.title, books.authors, books.imported_at
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = ?1 AND books.id = ?2
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
+WHERE users.username = ?1 AND bookshelf_memberships.id = ?2
 `
 
 type GetBookParams struct {
@@ -156,7 +167,7 @@ SELECT reading_positions.href, reading_positions.progression, reading_positions.
        reading_positions.clicked_text_before, reading_positions.clicked_text_highlight, reading_positions.clicked_text_after
 FROM reading_positions
 JOIN users ON users.id = reading_positions.user_id
-JOIN books ON books.user_id = reading_positions.user_id AND books.id = reading_positions.book_id
+JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_positions.user_id AND bookshelf_memberships.id = reading_positions.book_id
 WHERE users.username = ?1 AND reading_positions.book_id = ?2
 `
 
@@ -257,7 +268,7 @@ const getTabHighestSequence = `-- name: GetTabHighestSequence :one
 SELECT reading_position_tabs.highest_sequence
 FROM reading_position_tabs
 JOIN users ON users.id = reading_position_tabs.user_id
-JOIN books ON books.user_id = reading_position_tabs.user_id AND books.id = reading_position_tabs.book_id
+JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_position_tabs.user_id AND bookshelf_memberships.id = reading_position_tabs.book_id
 WHERE users.username = ?1 AND reading_position_tabs.book_id = ?2 AND reading_position_tabs.tab_id = ?3
 `
 
@@ -291,8 +302,8 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUs
 }
 
 const insertBook = `-- name: InsertBook :one
-INSERT INTO books (user_id, id, title, authors, imported_at)
-VALUES ((SELECT id FROM users WHERE username = ?1), ?2, ?3, ?4, ?5)
+INSERT INTO bookshelf_memberships (user_id, id, imported_at)
+VALUES ((SELECT id FROM users WHERE username = ?1), ?2, ?3)
 ON CONFLICT (user_id, id) DO NOTHING
 RETURNING id
 `
@@ -300,22 +311,30 @@ RETURNING id
 type InsertBookParams struct {
 	Username   string
 	ID         string
-	Title      string
-	Authors    string
 	ImportedAt int64
 }
 
 func (q *Queries) InsertBook(ctx context.Context, arg InsertBookParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, insertBook,
-		arg.Username,
-		arg.ID,
-		arg.Title,
-		arg.Authors,
-		arg.ImportedAt,
-	)
+	row := q.db.QueryRowContext(ctx, insertBook, arg.Username, arg.ID, arg.ImportedAt)
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertCatalogBook = `-- name: InsertCatalogBook :exec
+INSERT INTO catalog_books (id, title, authors) VALUES (?, ?, ?)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertCatalogBookParams struct {
+	ID      string
+	Title   string
+	Authors string
+}
+
+func (q *Queries) InsertCatalogBook(ctx context.Context, arg InsertCatalogBookParams) error {
+	_, err := q.db.ExecContext(ctx, insertCatalogBook, arg.ID, arg.Title, arg.Authors)
+	return err
 }
 
 const insertFirstUser = `-- name: InsertFirstUser :one
@@ -437,10 +456,11 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 }
 
 const listBooks = `-- name: ListBooks :many
-SELECT books.id, books.title, books.authors
-FROM books JOIN users ON users.id = books.user_id
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
 WHERE users.username = ?
-ORDER BY books.title COLLATE NOCASE, books.id
+ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id
 `
 
 type ListBooksRow struct {
@@ -473,12 +493,13 @@ func (q *Queries) ListBooks(ctx context.Context, username string) ([]ListBooksRo
 }
 
 const listBooksWithProgress = `-- name: ListBooksWithProgress :many
-SELECT books.id, books.title, books.authors, books.imported_at, reading_positions.total_progression, reading_positions.saved_at
-FROM books
-JOIN users ON users.id = books.user_id
-LEFT JOIN reading_positions ON reading_positions.user_id = books.user_id AND reading_positions.book_id = books.id
+SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at, reading_positions.total_progression, reading_positions.saved_at
+FROM bookshelf_memberships
+JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
+JOIN users ON users.id = bookshelf_memberships.user_id
+LEFT JOIN reading_positions ON reading_positions.user_id = bookshelf_memberships.user_id AND reading_positions.book_id = bookshelf_memberships.id
 WHERE users.username = ?
-ORDER BY books.title COLLATE NOCASE, books.id
+ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id
 `
 
 type ListBooksWithProgressRow struct {
@@ -610,14 +631,14 @@ INSERT INTO reading_positions (
     clicked_css_selector, clicked_character_offset,
     clicked_text_before, clicked_text_highlight, clicked_text_after, saved_at
 )
-SELECT books.user_id, books.id, ?1, ?2, ?3,
+SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, ?1, ?2, ?3,
        ?4, ?5,
        ?6, ?7, ?8,
        ?9, ?10,
        ?11, ?12, ?13,
        ?14
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = ?15 AND books.id = ?16
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+WHERE users.username = ?15 AND bookshelf_memberships.id = ?16
 ON CONFLICT (user_id, book_id) DO UPDATE SET
     href = excluded.href,
     progression = excluded.progression,
@@ -681,9 +702,9 @@ func (q *Queries) UpsertReadingPosition(ctx context.Context, arg UpsertReadingPo
 
 const upsertTabHighestSequence = `-- name: UpsertTabHighestSequence :execrows
 INSERT INTO reading_position_tabs (user_id, book_id, tab_id, highest_sequence)
-SELECT books.user_id, books.id, ?1, ?2
-FROM books JOIN users ON users.id = books.user_id
-WHERE users.username = ?3 AND books.id = ?4
+SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, ?1, ?2
+FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
+WHERE users.username = ?3 AND bookshelf_memberships.id = ?4
 ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
     highest_sequence = excluded.highest_sequence
 `
