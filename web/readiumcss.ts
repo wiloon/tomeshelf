@@ -41,15 +41,63 @@ export function scopeDefault(css: string): string {
   return `${header}\n${namespaces.join("\n")}\n@layer readiumcss {\n@scope (#tomeshelf-content) {\n${rules.join("\n\n")}\n}\n}\n`;
 }
 
-export function readiumCSS(): Plugin {
-  const css = readFileSync(new URL("ReadiumCSS-default.css", vendor), "utf8");
-  if (createHash("sha256").update(css).digest("hex") !== digest) {
+// The full pin includes document layout and unsupported nested rules. Only
+// these reviewed declarations are admitted, even if the pin is later updated.
+export function scopeBefore(css: string): string {
+  verifyPin(
+    css,
+    "4781b2559735847dcf8a57c771e21c276137b1b9f6ceca919d41e8e06fbd6a39",
+  );
+  const selections = [
+    ["pre", "white-space:pre-wrap;", "pre"],
+    ["body", 'hyphenate-character:"\\002D";', "[lang]:lang(de)"],
+    [
+      "h1, h2, h3, h4, h5, h6, dt,\nfigcaption, pre, caption, address,\ncenter, code, var",
+      "hyphens:none;",
+      "h1, h2, h3, h4, h5, h6",
+    ],
+    [
+      "h1, h2, h3, h4, h5, h6, dt,\nfigure, tr",
+      "break-inside:avoid;",
+      "h1, h2, h3, h4, h5, h6",
+    ],
+  ];
+  const rules = selections.map(([selector, declaration, adapted]) => {
+    const blocks = css.split(`\n${selector}{\n`).slice(1);
+    if (
+      !blocks.some((block) =>
+        block.split("}")[0].split("\n").includes(`  ${declaration}`),
+      )
+    ) {
+      throw new Error(
+        `Unexpected ReadiumCSS before declaration: ${selector} ${declaration}`,
+      );
+    }
+    return `${adapted}{${declaration}}`;
+  });
+  return `@layer readiumcss {\n@scope (#tomeshelf-content) {\n${rules.join("\n")}\n}\n}\n`;
+}
+
+function verifyPin(css: string, expected: string) {
+  if (createHash("sha256").update(css).digest("hex") !== expected) {
     throw new Error("ReadiumCSS pin changed: review the scoped adaptation");
   }
+}
+
+export function readiumCSS(): Plugin {
+  const css = readFileSync(new URL("ReadiumCSS-default.css", vendor), "utf8");
+  verifyPin(css, digest);
   const assets = [
     {
       fileName: "readiumcss/default.css",
       source: scopeDefault(css),
+      type: "text/css",
+    },
+    {
+      fileName: "readiumcss/before.css",
+      source: scopeBefore(
+        readFileSync(new URL("ReadiumCSS-before.css", vendor), "utf8"),
+      ),
       type: "text/css",
     },
     {
@@ -62,13 +110,13 @@ export function readiumCSS(): Plugin {
     name: "scoped-readiumcss",
     transformIndexHtml(_html, context) {
       if (context.server) return;
-      return [
-        {
+      return assets
+        .filter((asset) => asset.type === "text/css")
+        .map((asset) => ({
           tag: "link",
-          attrs: { rel: "stylesheet", href: "/readiumcss/default.css" },
-          injectTo: "head",
-        },
-      ];
+          attrs: { rel: "stylesheet", href: `/${asset.fileName}` },
+          injectTo: "head" as const,
+        }));
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

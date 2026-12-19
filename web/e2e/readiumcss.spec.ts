@@ -8,6 +8,10 @@ import {
 } from "./reader-book";
 
 const asset = "/readiumcss/default.css";
+const normalizationBook = {
+  file: "normalization.epub",
+  title: "A Hand-Made Normalization Book",
+};
 
 async function expectTypography(article: Locator) {
   await expect(article.locator("p").last()).toHaveCSS("margin-bottom", "18px");
@@ -31,6 +35,7 @@ test("the development reader keeps upstream typography", async ({
     const article = readerArticle(page);
     await expect(article).toContainText("Document One");
     await expectTypography(article);
+    await expect(article.locator("h1")).toHaveCSS("hyphens", "none");
   } finally {
     await dev.close();
   }
@@ -172,4 +177,143 @@ test("the built reader serves active scoped defaults", async ({ page }) => {
   }, asset);
   await expect(inside).toHaveCSS("font-variant", "small-caps");
   expect(await sampleOutside()).toEqual(before);
+  await expect(inside).toHaveCSS("hyphens", "none");
+  await expect(page.locator("#readium-probe-outside")).toHaveCSS(
+    "hyphens",
+    "manual",
+  );
+  await expect(page.locator("#readium-probe-outside")).toHaveCSS(
+    "break-inside",
+    "auto",
+  );
+});
+
+for (const layout of ["scroll", "pages"] as const) {
+  test.describe(`normalization in ${layout}`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 800 });
+      await openBook(page, normalizationBook);
+      await saveSettings(page, { layout });
+      await page.reload();
+      await expect(readerArticle(page)).toContainText("Document One");
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-layout",
+        layout,
+      );
+    });
+
+    test("preformatted text fits the layout's overflow policy", async ({
+      page,
+    }) => {
+      const pre = readerArticle(page).locator("pre");
+      await expect(pre).toHaveCSS(
+        "white-space",
+        layout === "scroll" ? "pre-wrap" : "pre",
+      );
+      expect(await pre.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+        layout === "scroll",
+      );
+      if (layout === "scroll") {
+        expect(
+          await pre.evaluate((el) => el.getClientRects()[0].height),
+        ).toBeGreaterThan(60);
+      }
+    });
+
+    test("explicit German text retains language and uses a hyphenation character", async ({
+      page,
+    }) => {
+      const german = readerArticle(page).locator("p[lang]");
+      await expect(german).toHaveAttribute("lang", "de");
+      await expect(german).toHaveCSS("hyphenate-character", '"-"');
+      await expect(german).toContainText("Donaudampf");
+      expect(
+        await german.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length;
+        }),
+      ).toBeGreaterThan(1);
+    });
+
+    test("headings suppress discretionary hyphens", async ({ page }) => {
+      const article = readerArticle(page);
+      const heading = article.locator("h2");
+      await expect(heading).toHaveCSS("hyphens", "none");
+    });
+
+    test("headings stay together and local semantics remain effective", async ({
+      page,
+    }) => {
+      const article = readerArticle(page);
+      const heading = article.locator("h2");
+      await expect(heading).toHaveCSS("break-inside", "avoid");
+      expect(await heading.evaluate((el) => el.getClientRects().length)).toBe(
+        1,
+      );
+      await expect(article.locator("img")).toHaveCSS("max-width", "100%");
+      await expect(article.locator("table")).toHaveCSS("overflow-x", "auto");
+      for (const selector of ["img", "table"]) {
+        expect(
+          await article
+            .locator(selector)
+            .evaluate(
+              (el) =>
+                el.getBoundingClientRect().width <=
+                (el.closest("article")?.clientWidth ?? 0) + 1,
+            ),
+        ).toBe(true);
+      }
+      await expect(article.locator('[epub\\:type="z3998:poem"] p')).toHaveCSS(
+        "text-indent",
+        "0px",
+      );
+      expect(
+        await article
+          .locator("[data-tomeshelf-block]")
+          .evaluateAll((els) =>
+            els.map((el) => el.getAttribute("data-tomeshelf-block")),
+          ),
+      ).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    });
+  });
+}
+
+test("normalized pages preserve text and restore the spread start", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const id = await openBook(page, normalizationBook);
+  const article = readerArticle(page);
+  const text = await article.textContent();
+  const marker = article.locator("[data-tomeshelf-page-start]");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith(`/books/${id}/position`),
+  );
+  await page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByRole("button", { name: "Next" })
+    .click();
+  expect((await saved).status()).toBe(204);
+  await expect(marker).toHaveCount(1);
+  await expect(marker).toHaveText("");
+  expect(await marker.getAttribute("data-tomeshelf-block")).toBeNull();
+  const offset = () =>
+    article.evaluate((el) => {
+      const marker = el.querySelector("[data-tomeshelf-page-start]");
+      if (!marker) return -1;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.setEndBefore(marker);
+      return range.toString().length;
+    });
+  const start = await offset();
+  expect(start).toBeGreaterThan(0);
+  expect(await article.textContent()).toBe(text);
+  await page.goto(`/books/${id}/read`);
+  await expect(article).toContainText("Document One");
+  await expect.poll(offset).toBe(start);
+  expect(await article.textContent()).toBe(text);
 });
