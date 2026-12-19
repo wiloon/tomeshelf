@@ -430,6 +430,14 @@ test("each setting changes the reading page through its control, and other pages
         header: style(query("header"))?.borderBottomColor,
         text: style(query("#tomeshelf-content"))?.color,
         link: style(query("#tomeshelf-content a[href]"))?.color,
+        decoration: style(query("#tomeshelf-content a[href]"))
+          ?.textDecorationLine,
+        visited: style(query("#tomeshelf-content"))?.getPropertyValue(
+          "--RS__visitedColor",
+        ),
+        themeLink: style(query("#tomeshelf-content"))?.getPropertyValue(
+          "--text-link",
+        ),
         panel: style(query("dialog[aria-label='Reading settings']"))
           ?.backgroundColor,
       };
@@ -437,11 +445,18 @@ test("each setting changes the reading page through its control, and other pages
   const panel = await openSettings(page);
   const value = (name: string) => panel.getByRole("status", { name });
   const light = await looks();
+  await expect(article(page)).toHaveCSS("--RS__baseFontSize", "18px");
+  await expect(article(page).locator("h1")).toHaveCSS(
+    "font-family",
+    /Palatino/,
+  );
   expect(light).toMatchObject({
     fontSize: "18px",
     lineHeight: "28.8px",
     width: 608,
     controls: 608,
+    link: "oklch(0.424 0.199 265.638)",
+    decoration: "underline",
   });
 
   await panel.getByRole("button", { name: "Increase font size" }).click();
@@ -466,10 +481,34 @@ test("each setting changes the reading page through its control, and other pages
     l.link,
     l.panel,
   ];
+  for (const font of ["Literata", "Charter", "Source Serif 4", "Default"]) {
+    await panel.getByRole("radio", { name: font, exact: true }).check();
+    const family = font === "Default" ? /Iowan Old Style/ : new RegExp(font);
+    await expect(article(page)).toHaveCSS("font-family", family);
+    await expect(article(page).locator("h1")).toHaveCSS("font-family", family);
+  }
+  await expect(article(page)).toHaveCSS("--RS__baseFontSize", "20px");
+  const scopedInputs = [
+    "--RS__baseFontSize",
+    "--RS__baseFontFamily",
+    "--RS__compFontFamily",
+    "--RS__linkColor",
+    "--RS__visitedColor",
+  ];
+  for (const property of scopedInputs) {
+    await expect(page.locator("html")).toHaveCSS(property, "");
+    await expect(panel).toHaveCSS(property, "");
+  }
   await panel.getByRole("radio", { name: "Dark" }).check();
   const dark = await looks();
   await panel.getByRole("radio", { name: "Sepia" }).check();
   const sepia = await looks();
+  expect(dark.link).toBe("oklch(0.828 0.111 230.318)");
+  expect(sepia.link).toBe("rgb(124, 58, 18)");
+  for (const theme of [light, dark, sepia]) {
+    expect(theme.decoration).toBe("underline");
+    expect(theme.visited).toBe(theme.themeLink);
+  }
   for (const [i, part] of [
     "page",
     "header",
@@ -483,6 +522,15 @@ test("each setting changes the reading page through its control, and other pages
 
   await page.getByRole("link", { name: "Library" }).click();
   await expect(page).toHaveURL(/\/$/);
+  for (const property of [
+    "--reading-font-size",
+    "--reading-font-family",
+    "--reading-width",
+    "--reading-line-height",
+    ...scopedInputs,
+  ]) {
+    await expect(page.locator("html")).toHaveCSS(property, "");
+  }
   expect(
     await page
       .locator("header")
@@ -865,6 +913,11 @@ test("a change survives a reload and opens on another device, while another user
   await page.reload();
   await expect(article(page)).toContainText(documents.common.text);
   await expect(article(page)).toHaveCSS("font-size", "20px");
+  await expect(article(page)).toHaveCSS("font-family", /Literata/);
+  await expect(article(page).locator("h1")).toHaveCSS(
+    "font-family",
+    /Literata/,
+  );
   await expect(page.locator("html")).toHaveAttribute(
     "data-reading-theme",
     "dark",

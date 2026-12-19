@@ -5,9 +5,21 @@ import path from "node:path";
 import { chromium, expect, type Page, type Worker } from "@playwright/test";
 import { test as readerTest } from "./reader-book";
 
+export const reviewWords = [
+  "document",
+  "one",
+  "public",
+  "domain",
+  "filler",
+  "paragraph",
+  "target",
+  "scroll",
+  "enough",
+];
+
 // Executed in the isolated world before the extension's loader. Replies use
 // the pinned ENX revision's BackgroundResponse contract.
-function installMessageFixtures() {
+function installMessageFixtures(words: string[]) {
   const runtime = (
     globalThis as unknown as {
       chrome: {
@@ -20,17 +32,6 @@ function installMessageFixtures() {
       };
     }
   ).chrome.runtime;
-  const words = [
-    "document",
-    "one",
-    "public",
-    "domain",
-    "filler",
-    "paragraph",
-    "target",
-    "scroll",
-    "enough",
-  ];
   const preference = { value: false, effective: false, editable: true };
   const counts = new Map<string, number>();
   const original = runtime.sendMessage.bind(runtime);
@@ -166,7 +167,7 @@ async function copyExtension(destination: string) {
       resource.matches.push(match);
     await writeFile(
       path.join(destination, "tomeshelf-fixtures.js"),
-      `(${installMessageFixtures.toString()})();`,
+      `(${installMessageFixtures.toString()})(${JSON.stringify(reviewWords)});`,
     );
     // ENX warms its Clerk client during onInstalled. Answer that two service
     // endpoints before the real worker starts; the network guard still denies

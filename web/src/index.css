@@ -1,7 +1,8 @@
 @import "tailwindcss";
 @layer readiumcss;
 
-/* The page colours. Only the reading page sets a theme on the root element;
+/* The default module has no page text or background theme rules.
+   The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */
 :root {
   --action-accent: #1d4ed8;
@@ -32,7 +33,8 @@
   --text-link: #7c3a12;
 }
 
-/* The text column. The article and the reading controls share its width and
+/* The default module has no reader width or control geometry rules.
+   The text column. The article and the reading controls share its width and
    left edge on every document, however short its text. */
 #tomeshelf-content,
 .reading-column {
@@ -135,7 +137,8 @@
   --RS__paraSpacing: 1em;
   /* The scoped default module references the monospace face from Readium’s before module. */
   --RS__monospaceTf: var(--font-mono);
-  font-family: var(
+  --RS__baseFontSize: var(--reading-font-size, 1.125rem);
+  --RS__baseFontFamily: var(
     --reading-font-family,
     "Iowan Old Style",
     "Palatino Linotype",
@@ -143,14 +146,18 @@
     Georgia,
     serif
   );
-  font-size: var(--reading-font-size, 1.125rem);
+  --RS__compFontFamily: var(--RS__baseFontFamily);
+  --RS__linkColor: var(--text-link);
+  --RS__visitedColor: var(--text-link);
+  /* The default module sets heading families but has no body family rule. */
+  font-family: var(--RS__baseFontFamily);
+  /* General line height is not provided by the default module. */
   line-height: var(--reading-line-height, 1.6);
   overflow-wrap: break-word;
 }
 
-/* Keep headings in the reader's configured font, with a compact line height. */
+/* The default module has no compact heading line height. */
 #tomeshelf-content :where(h1, h2, h3, h4, h5, h6) {
-  font-family: inherit;
   font-weight: 600;
   line-height: 1.25;
   text-wrap: balance;
@@ -174,9 +181,8 @@
   margin-inline: 1.5em;
 }
 
-/* Link and rule colors follow the reader theme. */
+/* Keep explicit link underlining and themed horizontal rules. */
 #tomeshelf-content a[href] {
-  color: var(--text-link);
   text-decoration: underline;
 }
 

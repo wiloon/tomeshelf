@@ -512,8 +512,8 @@ async function firstVisibleCharacterOnSpread(page: Page) {
         return (
           b.right > a.left &&
           b.left < a.right &&
-          b.bottom > a.top &&
-          b.top < a.bottom
+          b.bottom > Math.max(0, a.top) &&
+          b.top < Math.min(window.innerHeight, a.bottom)
         );
       }
       left -= node.length;
@@ -556,6 +556,83 @@ test("changing the font keeps the first visible character on the spread", async 
     .toBe(true);
   expect(await firstVisibleCharacterOnSpread(page)).toBe(true);
 });
+
+for (const [
+  viewport,
+  fontSize,
+  lineHeight,
+  width,
+  font,
+  theme,
+  pageWidth,
+  spreadWidth,
+  changedPageWidth,
+  changedSpreadWidth,
+] of [
+  [375, 14, 1.2, 28, "charter", "dark", 343, 343, 343, 343],
+  [1280, 28, 2, 48, "source-serif-4", "sepia", 768, 768, 736, 736],
+  [1280, 14, 1.2, 28, "literata", "light", 448, 920, 480, 984],
+] as const) {
+  test(`settings at ${viewport}px, ${fontSize}px and ${width}rem preserve the spread`, async ({
+    page,
+  }) => {
+    await openBook(page);
+    await saveSettings(page, { fontSize, lineHeight, width, font, theme });
+    await resize(page, { width: viewport, height: 800 });
+    await page.reload();
+    await expect(article(page)).toHaveCSS("font-size", `${fontSize}px`);
+    await expect(article(page)).toHaveCSS(
+      "line-height",
+      `${Number((fontSize * lineHeight).toFixed(1))}px`,
+    );
+    await expect
+      .poll(() => pagesGeometry(page))
+      .toMatchObject({
+        articleWidth: spreadWidth,
+        columnWidth: pageWidth,
+        windowOverflowX: 0,
+        windowOverflowY: 0,
+      });
+    await control(page, "Next").click();
+    await markFirstVisibleCharacter(page);
+    await page.getByRole("button", { name: "Settings" }).click();
+    const panel = page.getByRole("dialog", { name: "Reading settings" });
+    const direction = fontSize === 14 ? "Increase" : "Decrease";
+    const limit = fontSize === 14 ? "Decrease" : "Increase";
+    for (const setting of ["font size", "line height", "text width"]) {
+      await expect(
+        panel.getByRole("button", { name: `${limit} ${setting}` }),
+      ).toBeDisabled();
+      await panel
+        .getByRole("button", { name: `${direction} ${setting}` })
+        .click();
+      await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    }
+    await expect
+      .poll(() => pagesGeometry(page))
+      .toMatchObject({
+        articleWidth: changedSpreadWidth,
+        columnWidth: changedPageWidth,
+      });
+    await panel.getByRole("radio", { name: "Default" }).check();
+    await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    await panel.getByRole("radio", { name: "Scroll" }).check();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-layout",
+      "scroll",
+    );
+    await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    await expect(article(page)).toHaveCSS("width", `${changedPageWidth}px`);
+    await panel.getByRole("radio", { name: "Pages" }).check();
+    await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    expect(await pagesGeometry(page)).toMatchObject({
+      articleWidth: changedSpreadWidth,
+      columnWidth: changedPageWidth,
+      windowOverflowX: 0,
+      windowOverflowY: 0,
+    });
+  });
+}
 
 test("a late-loading font keeps the first visible character on the spread", async ({
   page,
