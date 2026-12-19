@@ -46,3 +46,11 @@ func (s *Store) CreateMember(ctx context.Context, username, passwordHash string)
 	}
 	return Account{ID: id, Username: username, Role: MemberRole}, nil
 }
+
+func (s *Store) AccountUsername(ctx context.Context, id int64) (string, error) {
+	username, err := s.q.AccountUsername(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrUnknownUser
+	}
+	return username, err
+}

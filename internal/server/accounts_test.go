@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -10,7 +11,12 @@ const accountsPath = "/api/admin/accounts"
 
 func (e env) accountRequest(t *testing.T, method, payload string, cookie *http.Cookie) *http.Response {
 	t.Helper()
-	req := jsonRequest(method, accountsPath, payload)
+	return e.accountRequestAt(t, method, accountsPath, payload, cookie)
+}
+
+func (e env) accountRequestAt(t *testing.T, method, path, payload string, cookie *http.Cookie) *http.Response {
+	t.Helper()
+	req := jsonRequest(method, path, payload)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -62,5 +68,105 @@ func TestAdministratorAccounts(t *testing.T) {
 	now = now.Add(31 * 24 * time.Hour)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		requireJSONError(t, e.accountRequest(t, method, credentials("third", "pw"), admin), http.StatusUnauthorized)
+	}
+}
+
+func (e env) resetAccountRequest(t *testing.T, id, payload string, cookie *http.Cookie) *http.Response {
+	t.Helper()
+	return e.accountRequestAt(t, http.MethodPut, accountsPath+"/"+id+"/password", payload, cookie)
+}
+
+func TestAdministratorPasswordResetRejectsInvalidRequests(t *testing.T) {
+	e := newEnv(t, buildFS())
+	now := time.Now()
+	e.store.Now = func() time.Time { return now }
+	expired := e.setup(t)
+	now = now.Add(31 * 24 * time.Hour)
+	admin := sessionCookie(t, signIn(t, e, adminName, adminPassword))
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("target", "old"), admin), http.StatusCreated)
+	target := sessionCookie(t, signIn(t, e, "target", "old"))
+	const replacement = `{"password":"replacement"}`
+	for _, tc := range []struct {
+		name, id, payload string
+		cookie            *http.Cookie
+		status            int
+	}{
+		{"missing session", "2", replacement, nil, http.StatusUnauthorized},
+		{"forged session", "2", replacement, &http.Cookie{Name: admin.Name, Value: "forged"}, http.StatusUnauthorized},
+		{"expired session", "2", replacement, expired, http.StatusUnauthorized},
+		{"member", "2", replacement, target, http.StatusForbidden},
+		{"invalid id", "abc", replacement, admin, http.StatusBadRequest},
+		{"zero id", "0", replacement, admin, http.StatusBadRequest},
+		{"negative id", "-1", replacement, admin, http.StatusBadRequest},
+		{"overflow id", "9223372036854775808", replacement, admin, http.StatusBadRequest},
+		{"unknown account", "999", replacement, admin, http.StatusNotFound},
+		{"self reset", "1", replacement, admin, http.StatusConflict},
+		{"malformed JSON", "2", "{", admin, http.StatusBadRequest},
+		{"missing password", "2", `{}`, admin, http.StatusBadRequest},
+		{"empty password", "2", `{"password":""}`, admin, http.StatusBadRequest},
+		{"incompatible password", "2", `{"password":123}`, admin, http.StatusBadRequest},
+		{"null password", "2", `{"password":null}`, admin, http.StatusBadRequest},
+		{"oversized body", "2", `{"password":"` + strings.Repeat("a", 64<<10) + `"}`, admin, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := e.resetAccountRequest(t, tc.id, tc.payload, tc.cookie)
+			requireJSONError(t, res, tc.status)
+			requireNoCookie(t, res)
+		})
+	}
+	req := jsonRequest(http.MethodPut, accountsPath+"/2/password", replacement)
+	req.AddCookie(admin)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	requireStatus(t, e.do(t, req), http.StatusForbidden)
+	for _, c := range []*http.Cookie{admin, target} {
+		requireStatus(t, e.get(t, "/api/me", c), http.StatusOK)
+	}
+	requireStatus(t, signIn(t, e, "target", "old"), http.StatusNoContent)
+	requireJSONError(t, signIn(t, e, "target", "replacement"), http.StatusUnauthorized)
+	requireStatus(t, signIn(t, e, adminName, adminPassword), http.StatusNoContent)
+}
+
+func TestAdministratorPasswordResetPreservesPersonalData(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("target", "old"), admin), http.StatusCreated)
+	target := sessionCookie(t, signIn(t, e, "target", "old"))
+	second := sessionCookie(t, signIn(t, e, "target", "old"))
+	other := e.otherUser(t, "other")
+	book := fixture(t, "chapters.epub")
+	settings := []string{
+		strings.Replace(defaultSettings, `"theme":"light"`, `"theme":"dark"`, 1),
+		strings.Replace(defaultSettings, `"fontSize":18`, `"fontSize":24`, 1),
+	}
+	users := []*http.Cookie{target, other}
+	positions := make([]string, len(users))
+	var id string
+	for i, c := range users {
+		requireStatus(t, e.putSettings(t, c, settings[i]), http.StatusNoContent)
+		id = e.importedID(t, c, book)
+		href := readingOrderHref(t, e, id, c, i)
+		requireStatus(t, e.putPosition(t, id, c, saveBody("tab", 1, href, 0.3+float64(i)*0.4, "")), http.StatusNoContent)
+		res := e.getPosition(t, id, c)
+		requireStatus(t, res, http.StatusOK)
+		positions[i] = body(t, res)
+	}
+	res := e.resetAccountRequest(t, "2", `{"password":"replacement"}`, admin)
+	requireStatus(t, res, http.StatusNoContent)
+	requireNoCookie(t, res)
+	for _, c := range []*http.Cookie{target, second} {
+		requireJSONError(t, e.get(t, "/api/me", c), http.StatusUnauthorized)
+	}
+	requireJSONError(t, signIn(t, e, "target", "old"), http.StatusUnauthorized)
+	users[0] = sessionCookie(t, signIn(t, e, "target", "replacement"))
+	if me(t, e, admin) != adminName || me(t, e, other) != "other" || me(t, e, users[0]) != "target" {
+		t.Fatal("unexpected signed-in user")
+	}
+	for i, c := range users {
+		requireSettings(t, e, c, settings[i])
+		res := e.getPosition(t, id, c)
+		requireStatus(t, res, http.StatusOK)
+		if got := body(t, res); got != positions[i] {
+			t.Fatalf("reading position = %s, want %s", got, positions[i])
+		}
 	}
 }

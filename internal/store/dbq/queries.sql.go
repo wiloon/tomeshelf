@@ -21,6 +21,17 @@ func (q *Queries) AccountRole(ctx context.Context, username string) (string, err
 	return role, err
 }
 
+const accountUsername = `-- name: AccountUsername :one
+SELECT username FROM users WHERE id = ?
+`
+
+func (q *Queries) AccountUsername(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, accountUsername, id)
+	var username string
+	err := row.Scan(&username)
+	return username, err
+}
+
 const bookFileNamed = `-- name: BookFileNamed :one
 SELECT EXISTS (SELECT 1 FROM books WHERE id = ?)
 `
