@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { AccountManagement } from "./account-management";
 import { usePositionQueue } from "./position-queue";
 import { useReadingSettings } from "./settings";
 
@@ -33,7 +34,7 @@ async function postCredentials(
   );
 }
 
-async function fetchMe(): Promise<{ username: string }> {
+async function fetchMe(): Promise<{ username: string; role?: string }> {
   const res = await fetch("/api/me");
   if (!res.ok) {
     throw new Error(`/api/me answered ${res.status}`);
@@ -148,6 +149,8 @@ export function AccountMenu() {
 
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const manageItem = useRef<HTMLButtonElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const item = useRef<HTMLButtonElement>(null);
@@ -189,6 +192,7 @@ export function AccountMenu() {
   }
 
   if (!me.data) return null;
+  const administrator = !me.isError && me.data.role === "administrator";
 
   return (
     <div ref={container} className="relative min-w-0">
@@ -219,6 +223,16 @@ export function AccountMenu() {
               setOpen(false);
           }}
           onKeyDown={(event) => {
+            if (
+              administrator &&
+              (event.key === "ArrowUp" || event.key === "ArrowDown")
+            ) {
+              event.preventDefault();
+              (document.activeElement === item.current
+                ? manageItem
+                : item
+              ).current?.focus();
+            }
             if (event.key === "Escape") {
               event.preventDefault();
               setOpen(false);
@@ -228,6 +242,20 @@ export function AccountMenu() {
           aria-label="Account"
           className="absolute right-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded border border-(--page-rule) bg-(--page-bg) p-2 shadow-lg"
         >
+          {administrator && (
+            <button
+              ref={manageItem}
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-3 py-1.5 text-left hover:bg-(--page-rule)"
+              onClick={() => {
+                setOpen(false);
+                setManaging(true);
+              }}
+            >
+              Manage accounts
+            </button>
+          )}
           <button
             ref={item}
             role="menuitem"
@@ -243,6 +271,15 @@ export function AccountMenu() {
             </p>
           )}
         </div>
+      )}
+      {administrator && managing && (
+        <AccountManagement
+          username={me.data.username}
+          onClose={() => {
+            setManaging(false);
+            button.current?.focus();
+          }}
+        />
       )}
     </div>
   );

@@ -49,6 +49,7 @@ type credentials struct {
 
 type userJSON struct {
 	Username string `json:"username"`
+	Role     string `json:"role,omitempty"`
 }
 
 // setup creates the admin and signs it in, while no user exists.
@@ -146,7 +147,12 @@ func (s *site) me(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}
-	writeJSON(w, http.StatusOK, userJSON{Username: user})
+	role, err := s.accounts.AccountRole(r.Context(), user)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, userJSON{Username: user, Role: role})
 }
 
 // apiNotFound answers API paths no route handles: 401 when signed out, so
