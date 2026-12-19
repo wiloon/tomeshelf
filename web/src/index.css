@@ -381,8 +381,13 @@
   height: auto;
   min-height: 0;
   flex: 1;
-  column-width: var(--reading-page-width, var(--reading-width, 38rem));
-  column-gap: var(--reading-column-gap, 24px);
+  /* THROWAWAY #219: ReadiumCSS-after v2.0.5 multicol declarations,
+     adapted from :root to the article; Tomeshelf still supplies geometry. */
+  --RS__colWidth: var(--reading-page-width, var(--reading-width, 38rem));
+  --RS__colGap: var(--reading-column-gap, 24px);
+  column-width: var(--RS__colWidth);
+  column-count: var(--RS__colCount, 1);
+  column-gap: var(--RS__colGap);
   column-fill: auto;
   position: relative;
   /* Still a scroll container, but the browser never scrolls it by itself:

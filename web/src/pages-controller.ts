@@ -101,6 +101,8 @@ function applyMetrics(
     textWidthRem * remPx(),
     columnGapPx,
   );
+  // THROWAWAY #219: upstream count receives the existing spread decision.
+  article.style.setProperty("--RS__colCount", String(metrics.pagesPerSpread));
   article.style.setProperty("--reading-page-width", `${metrics.pageWidth}px`);
   article.parentElement?.style.setProperty(
     "--reading-spread-width",
@@ -1181,6 +1183,7 @@ export function attachPagesController(
       cancelAnimationFrame(loadFrame);
       window.clearTimeout(alignTimer);
       layout.removeMarker();
+      article.style.removeProperty("--RS__colCount");
       article.style.removeProperty("--reading-page-width");
       article.parentElement?.style.removeProperty("--reading-spread-width");
       article.style.removeProperty("--reading-column-gap");

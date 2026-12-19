@@ -79,6 +79,21 @@ function installMessageFixtures(words: string[]) {
       case "shouldAutoEnable":
         response = { success: true, autoEnable: false };
         break;
+      case "openReadingPosition":
+        response = {
+          ok: true,
+          position: {
+            sentence: "Document One",
+            before: "",
+            after: "",
+            offset: 0,
+            articleLength: 100,
+            sourceUrl: location.href,
+            title: document.title,
+            occurredAt: 1,
+          },
+        };
+        break;
       case "learningModeStatus":
       case "prefetchDefinitions":
       case "recordPageWordLookup":

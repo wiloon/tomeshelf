@@ -194,3 +194,75 @@ for (const layout of ["scroll", "pages"] as const) {
     }
   });
 }
+
+// #219: the pinned ENX intentionally delegates Tomeshelf resume to the reader.
+for (const width of [375, 1280]) {
+  test(`Tomeshelf restores its spread with real ENX at ${width}px`, async ({
+    page,
+    enx,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const id = await openBook(page);
+    await saveSettings(page, { layout: "pages", width: 28 });
+    await page.reload();
+    await expect(article(page)).toContainText("Document One");
+    const save = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().endsWith(`/books/${id}/position`) &&
+        response.ok(),
+    );
+    await page
+      .getByRole("navigation", { name: "Reading order" })
+      .getByRole("button", { name: "Next" })
+      .click();
+    const locator = (await save).request().postDataJSON();
+    const selector = locator.locations.cssSelector as string;
+    await page.goto(`/books/${id}/read`);
+    await expect(article(page)).toContainText("Document One");
+    await expect
+      .poll(() =>
+        article(page).evaluate((el, selector) => {
+          const box = el.getBoundingClientRect();
+          return [...(el.querySelector(selector)?.getClientRects() ?? [])].some(
+            (rect) => rect.right > box.left && rect.left < box.right,
+          );
+        }, selector),
+      )
+      .toBe(true);
+    await enx.enable(page);
+    await expect
+      .poll(() =>
+        page
+          .locator("html")
+          .getAttribute("data-enx-fixture-openreadingposition"),
+      )
+      .toMatch(/^[1-9]\d*$/);
+    await expect(page.locator(".enx-reading-position-prompt")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        article(page).evaluate((el) => {
+          const highlights = CSS.highlights as unknown as Map<
+            string,
+            Set<Range>
+          >;
+          return [...highlights]
+            .filter(([name]) => name.startsWith("enx-hl-"))
+            .flatMap(([, ranges]) => [...ranges])
+            .some((range) => {
+              const rect = range.getBoundingClientRect();
+              return (
+                el.contains(range.startContainer) &&
+                el.contains(
+                  window.document.elementFromPoint(
+                    rect.x + rect.width / 2,
+                    rect.y + rect.height / 2,
+                  ),
+                )
+              );
+            });
+        }),
+      )
+      .toBe(true);
+  });
+}
