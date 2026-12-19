@@ -258,13 +258,7 @@ func TestTaskTargetForwardsBaseAndDryRun(t *testing.T) {
 		t.Skip("task is not installed")
 	}
 	f := newCIFixture(t)
-	for _, name := range []string{"Taskfile.yml", "scripts/ci-changed.sh"} {
-		b, err := os.ReadFile(filepath.Join("..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		write(t, filepath.Join(f.root, name), string(b))
-	}
+	copyBrowserLaunchers(t, f)
 	f.git("add", "-A")
 	f.git("commit", "-m", "taskfile")
 	f.git("branch", "-f", "main", "HEAD")

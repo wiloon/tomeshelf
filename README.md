@@ -50,6 +50,23 @@ task build
 ./bin/tomeshelf
 ```
 
+### Browser tests
+
+Run `task e2e` to build and test the application. Pass Playwright arguments with
+`task e2e -- <args>`. The optional ENX suite uses `task e2e:enx` (see
+[ENX compatibility tests](docs/agents/enx-e2e.md)). With dependencies installed
+and the binary already built, `cd web && pnpm run e2e --config <config>` also
+supports alternate Playwright configurations.
+
+These commands and `task ci:changed` wait for exclusive access to the current
+worktree, including the build steps in changed CI. They share `web/dist`,
+`bin/tomeshelf`, `web/e2e/.auth/admin.json`, `web/test-results`, and
+`web/playwright-report`. The test servers still use fresh data directories and
+free ports. Different worktrees can run concurrently. Avoid running bare
+`task build`, `task shots`, or raw `playwright test` during these checks.
+Run each needed check once and read its traces or report before the next browser
+run replaces them.
+
 ## Configuration
 
 Each setting is a command-line flag, or the environment variable when the flag is not given:
