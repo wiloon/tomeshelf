@@ -239,6 +239,42 @@ func (s *Store) AddBook(ctx context.Context, username string, b Book) (Book, err
 	return b, nil
 }
 
+// AddMembership adds an available book to the user's bookshelf.
+func (s *Store) AddMembership(ctx context.Context, username, id string) error {
+	return s.changeMembership(ctx, username, id, true)
+}
+
+// RemoveMembership removes only the user's bookshelf membership.
+func (s *Store) RemoveMembership(ctx context.Context, username, id string) error {
+	return s.changeMembership(ctx, username, id, false)
+}
+
+func (s *Store) changeMembership(ctx context.Context, username, id string, add bool) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := requireAvailableBook(ctx, q, username, id); err != nil {
+			return err
+		}
+		var err error
+		if add {
+			_, err = q.InsertBook(ctx, dbq.InsertBookParams{Username: username, ID: id, ImportedAt: s.Now().Unix()})
+		} else {
+			_, err = q.DeleteBook(ctx, dbq.DeleteBookParams{Username: username, ID: id})
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+}
+
+func requireAvailableBook(ctx context.Context, q *dbq.Queries, username, id string) error {
+	_, err := q.GetAvailableBookForUser(ctx, dbq.GetAvailableBookForUserParams{Username: username, BookID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnknownBook
+	}
+	return err
+}
+
 // Books returns the user's library, ordered by title, with each book's
 // stored total progression when the user has one.
 func (s *Store) Books(ctx context.Context, username string) ([]Book, error) {
@@ -506,10 +542,7 @@ func (s *Store) SaveReadingPosition(ctx context.Context, username string, bookID
 		clicked = *p.Clicked
 	}
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		if _, err := q.GetAvailableBookForUser(ctx, dbq.GetAvailableBookForUserParams{Username: username, BookID: bookID}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrUnknownBook
-			}
+		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
 			return err
 		}
 		highest, err := q.GetTabHighestSequence(ctx, dbq.GetTabHighestSequenceParams{

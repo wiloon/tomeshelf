@@ -124,6 +124,31 @@ func (s *site) importBook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// changeMembership changes only the signed-in user's bookshelf.
+func (s *site) changeMembership(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := bookID(w, r)
+	if !ok {
+		return
+	}
+	change := s.books.AddMembership
+	if r.Method == http.MethodDelete {
+		change = s.books.RemoveMembership
+	}
+	err := change(r.Context(), user, id)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, store.ErrUnknownBook):
+		writeError(w, http.StatusNotFound, "not found")
+	default:
+		s.apiError(w, err)
+	}
+}
+
 // deleteBook deletes a book from the signed-in user's library. Another
 // user's book answers 404, as an unknown one does. Once the row is gone the
 // deletion has happened: files that could not be removed are logged and

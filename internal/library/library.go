@@ -54,6 +54,8 @@ func (e *ParseError) Unwrap() error { return e.Err }
 
 // Store keeps the library's metadata. *store.Store implements it.
 type Store interface {
+	AddMembership(ctx context.Context, username, id string) error
+	RemoveMembership(ctx context.Context, username, id string) error
 	Catalog(ctx context.Context, username string) ([]store.CatalogBook, error)
 	AddBook(ctx context.Context, username string, b store.Book) (store.Book, error)
 	Books(ctx context.Context, username string) ([]store.Book, error)
@@ -193,6 +195,16 @@ func (l *Library) requireAvailable(ctx context.Context, id string) error {
 // Book returns a book only while it is in the user's library.
 func (l *Library) Book(ctx context.Context, username, id string) (store.Book, error) {
 	return l.store.Book(ctx, username, id)
+}
+
+// AddMembership adds an available book to the user's bookshelf.
+func (l *Library) AddMembership(ctx context.Context, username, id string) error {
+	return l.store.AddMembership(ctx, username, id)
+}
+
+// RemoveMembership removes an available book from the user's bookshelf.
+func (l *Library) RemoveMembership(ctx context.Context, username, id string) error {
+	return l.store.RemoveMembership(ctx, username, id)
 }
 
 // Delete deletes the book with the id from the user's library. Once no row
