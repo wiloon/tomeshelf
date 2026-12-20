@@ -153,6 +153,57 @@ test("a failed delete keeps the book listed and says so", async ({ page }) => {
   await expect(entry(page)).toHaveCount(1);
 });
 
+test("Library removal confirms membership changes and preserves the catalog", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await importTimeMachine(page);
+  const id = await entry(page)
+    .getByRole("link")
+    .evaluate((a: HTMLAnchorElement) => /\/books\/([^/]+)\//.exec(a.href)?.[1]);
+  const endpoint = `**/api/bookshelf/${id}`;
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.route(endpoint, (route) =>
+    route.fulfill({ status: 500, json: { error: "internal server error" } }),
+  );
+
+  for (const status of [500, 204]) {
+    const dialog = await askToDelete(page);
+    const answered = page.waitForResponse(
+      (res) =>
+        res.url().endsWith(`/api/bookshelf/${id}`) &&
+        res.request().method() === "DELETE",
+    );
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    expect((await answered).status()).toBe(status);
+    await expect(dialog).toBeHidden();
+    await expect(entry(page)).toHaveCount(1);
+    if (status === 500) {
+      await expect(page.getByRole("alert")).toHaveText(
+        `${title} could not be removed from My Bookshelf (500). Please try again.`,
+      );
+      await page.unroute(endpoint);
+    } else {
+      await expect(page.getByRole("status")).toHaveText(
+        `Removed ${title} from My Bookshelf.`,
+      );
+    }
+    await entry(page)
+      .getByRole("button", { name: /More actions/ })
+      .click();
+    await expect(
+      page.getByRole("menuitem", {
+        name:
+          status === 500 ? "Remove from My Bookshelf" : "Add to My Bookshelf",
+      }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+    await expect(entry(page)).toHaveCount(status === 500 ? 1 : 0);
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+  }
+});
+
 test("a book the server no longer has leaves the library", async ({ page }) => {
   await signedIn(page);
   await importTimeMachine(page);
