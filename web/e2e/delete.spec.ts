@@ -118,7 +118,9 @@ test("a book is deleted after confirming, and cancelling keeps it", async ({
   await expect(dialog).toBeHidden();
   await expect(entry(page)).toHaveCount(0);
   await expect(
-    page.getByText("No books yet. Import an EPUB to start reading."),
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
   ).toBeVisible();
   await expect(page.getByRole("status")).toHaveText(
     `Removed ${title} from My Bookshelf.`,
@@ -127,7 +129,9 @@ test("a book is deleted after confirming, and cancelling keeps it", async ({
 
   await page.reload();
   await expect(
-    page.getByText("No books yet. Import an EPUB to start reading."),
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
   ).toBeVisible();
 
   await importTimeMachine(page);

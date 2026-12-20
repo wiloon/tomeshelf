@@ -79,7 +79,9 @@ test.describe("library layout", () => {
     );
     await page.reload();
     await expect(
-      page.getByText("No books yet. Import an EPUB to start reading."),
+      page.getByText(
+        "No books yet. Browse Library or import an EPUB to start reading.",
+      ),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "All books" })).toHaveCount(
       0,

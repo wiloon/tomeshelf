@@ -473,7 +473,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
           <p>
             {shared
               ? "No books in Library yet."
-              : "No books yet. Import an EPUB to start reading."}
+              : "No books yet. Browse Library or import an EPUB to start reading."}
           </p>
         )}
         {continuing && (
