@@ -229,7 +229,14 @@ func TestAFailedInsertLeavesTheOriginalWhichARetryReuses(t *testing.T) {
 		t.Fatal("the original was removed after the failed insert")
 	}
 
+	original, err := os.Stat(tl.path(sha(book), ".epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := tl.importBook(t, reader, book)
+	if after, err := os.Stat(tl.path(b.ID, ".epub")); err != nil || !os.SameFile(original, after) {
+		t.Fatalf("retry replaced original: %v", err)
+	}
 	if b.ID != sha(book) {
 		t.Errorf("SHA256 = %s, want %s", b.ID, sha(book))
 	}
@@ -237,6 +244,39 @@ func TestAFailedInsertLeavesTheOriginalWhichARetryReuses(t *testing.T) {
 		t.Errorf("the original differs from the imported file: %v", err)
 	}
 	tl.requireThumbnail(t, reader, b)
+}
+
+func TestConcurrentImportsJoinBothBookshelves(t *testing.T) {
+	tl := newLibrary(t, nil)
+	tl.addUser(t, "other")
+	book := coverEPUB(t, 60, 90)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for _, user := range []string{reader, "other"} {
+		wg.Go(func() {
+			b, err := tl.Import(ctx, user, bytes.NewReader(book))
+			if err != nil || b.ID != sha(book) {
+				t.Errorf("import for %s = %+v, %v", user, b, err)
+			}
+		})
+	}
+	wg.Wait()
+	for _, user := range []string{reader, "other"} {
+		books, err := tl.Books(ctx, user)
+		if err != nil || len(books) != 1 || books[0].ID != sha(book) {
+			t.Fatalf("bookshelf for %s = %+v, %v", user, books, err)
+		}
+		catalog, err := tl.st.Catalog(ctx, user)
+		if err != nil || len(catalog) != 1 || catalog[0].ID != sha(book) || !catalog[0].InBookshelf {
+			t.Fatalf("catalog for %s = %+v, %v", user, catalog, err)
+		}
+	}
+	if files, err := os.ReadDir(tl.booksDir); err != nil || len(files) != 1 {
+		t.Fatalf("originals = %v, %v", files, err)
+	}
+	if got, err := os.ReadFile(tl.path(sha(book), ".epub")); err != nil || !bytes.Equal(got, book) {
+		t.Fatalf("original differs from imported bytes: %v", err)
+	}
 }
 
 func TestAnUnreadableOriginalCachesNothingUntilItIsReadable(t *testing.T) {
@@ -464,6 +504,7 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 	}
 	tl.st.Now = func() time.Time { return time.Unix(200, 0) }
 	theirs := tl.importBook(t, "other", book)
+	tl.st.Now = func() time.Time { return time.Unix(300, 0) }
 	if _, err := tl.Import(ctx, "other", bytes.NewReader(book)); !errors.Is(err, store.ErrBookExists) {
 		t.Fatalf("duplicate import: %v", err)
 	}

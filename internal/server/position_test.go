@@ -261,18 +261,7 @@ func TestNonmembersSaveIndependentPositions(t *testing.T) {
 	stranger := e.otherUser(t, "stranger")
 	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
 	href := readingOrderHref(t, e, id, admin, 0)
-	// Seed the zero-membership catalog state without removing the original.
-	raw, err := sql.Open("sqlite", e.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = raw.Exec("DELETE FROM bookshelf_memberships WHERE id = ?", id)
-	if closeErr := raw.Close(); closeErr != nil {
-		t.Fatal(closeErr)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	e.seedZeroMembership(t, id)
 	for i, reader := range []*http.Cookie{other, stranger} {
 		requireJSONError(t, e.getPosition(t, id, reader), http.StatusNotFound)
 		requireStatus(t, e.putPosition(t, id, reader, saveBody("same-tab", 2, href, 0.3+float64(i)*0.6, "")), http.StatusNoContent)
@@ -552,5 +541,21 @@ func TestMigratedReadingPositionHasNoSaveTimeUntilAcceptedSave(t *testing.T) {
 	requireStatus(t, e.putPosition(t, id, c, saveBody("tab", 2, href, 0.6, "")), http.StatusNoContent)
 	if e.books(t, c)[0].SavedAt == nil {
 		t.Fatal("accepted save has no time")
+	}
+}
+
+func (e env) seedZeroMembership(t *testing.T, id string) {
+	t.Helper()
+	// Seed the zero-membership catalog state without removing the original.
+	raw, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = raw.Exec("DELETE FROM bookshelf_memberships WHERE id = ?", id)
+	if closeErr := raw.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
