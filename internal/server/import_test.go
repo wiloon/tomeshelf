@@ -104,8 +104,10 @@ func (e env) original(t *testing.T, book []byte) []byte {
 // with its original and nothing else in books/, and that tmp/ is empty.
 func (e env) requireOnly(t *testing.T, books ...[]byte) {
 	t.Helper()
-	if n := e.count(t, "books"); n != len(books) {
-		t.Errorf("books rows = %d, want %d", n, len(books))
+	for _, table := range []string{"catalog_books", "bookshelf_memberships"} {
+		if n := e.count(t, table); n != len(books) {
+			t.Errorf("%s rows = %d, want %d", table, n, len(books))
+		}
 	}
 	var want []string
 	for _, b := range books {
@@ -438,8 +440,8 @@ func TestAFailedInsertLeavesAtMostTheOrphanOriginalAndARetrySucceeds(t *testing.
 
 	fail.Store(true)
 	requireStatus(t, e.importBook(t, cookie, book), http.StatusInternalServerError)
-	if n := e.count(t, "books"); n != 1 {
-		t.Errorf("books rows = %d, want 1", n)
+	if n := e.count(t, "catalog_books"); n != 1 {
+		t.Errorf("catalog_books rows = %d, want 1", n)
 	}
 	if got := e.files(t, "tmp"); len(got) != 0 {
 		t.Errorf("tmp/ = %v, want empty", got)

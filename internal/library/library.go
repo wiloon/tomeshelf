@@ -153,10 +153,14 @@ func (l *Library) Import(ctx context.Context, username string, r io.Reader) (sto
 	}
 	unlock := l.locks.lock(sum)
 	defer unlock()
-	if err := os.Rename(staged, filepath.Join(l.booksDir, sum+".epub")); err != nil {
-		return store.Book{}, err
+	original := filepath.Join(l.booksDir, sum+".epub")
+	info, err := os.Lstat(original)
+	if err != nil || !info.Mode().IsRegular() {
+		if err := os.Rename(staged, original); err != nil {
+			return store.Book{}, err
+		}
+		renamed = true
 	}
-	renamed = true
 	return l.store.AddBook(ctx, username, book)
 }
 

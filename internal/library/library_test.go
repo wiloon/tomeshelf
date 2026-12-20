@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/wiloon/tomeshelf/internal/store"
 )
@@ -445,21 +446,71 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 	tl := newLibrary(t, nil)
 	tl.addUser(t, "other")
 	book := coverEPUB(t, 600, 900)
+	ctx := context.Background()
+	tl.st.Now = func() time.Time { return time.Unix(100, 0) }
 	mine := tl.importBook(t, reader, book)
+	original, err := os.Stat(tl.path(mine.ID, ".epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tl.Book(ctx, "other", mine.ID); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("other user's Book: %v", err)
+	}
+	if books, err := tl.Books(ctx, "other"); err != nil || len(books) != 0 {
+		t.Fatalf("other user's Books = %v, %v", books, err)
+	}
 	if err := tl.Delete(context.Background(), "other", mine.ID, false); !errors.Is(err, store.ErrUnknownBook) {
 		t.Fatalf("Delete of another user's book err = %v, want ErrUnknownBook", err)
 	}
+	tl.st.Now = func() time.Time { return time.Unix(200, 0) }
 	theirs := tl.importBook(t, "other", book)
+	if _, err := tl.Import(ctx, "other", bytes.NewReader(book)); !errors.Is(err, store.ErrBookExists) {
+		t.Fatalf("duplicate import: %v", err)
+	}
+	after, err := os.Stat(tl.path(mine.ID, ".epub"))
+	if err != nil || !os.SameFile(original, after) {
+		t.Fatalf("shared original was replaced: %v", err)
+	}
+	if files, err := os.ReadDir(tl.booksDir); err != nil || len(files) != 1 {
+		t.Fatalf("originals = %v, %v", files, err)
+	}
+	for i, user := range []string{reader, "other"} {
+		progress := float64(i+1) / 4
+		if _, err := tl.SaveReadingPosition(ctx, user, mine.ID, "tab", 1, store.ReadingPosition{Href: "one.xhtml", TotalProgression: progress}); err != nil {
+			t.Fatal(err)
+		}
+		books, err := tl.Books(ctx, user)
+		wantTime := int64(100 * (i + 1))
+		if err != nil || len(books) != 1 || books[0].ID != mine.ID || books[0].ImportedAt != wantTime || books[0].TotalProgression == nil || *books[0].TotalProgression != progress {
+			t.Fatalf("%s Books = %+v, %v", user, books, err)
+		}
+		b, err := tl.Book(ctx, user, mine.ID)
+		if err != nil || b.ImportedAt != wantTime || b.ID != mine.ID {
+			t.Fatalf("%s Book = %+v, %v", user, b, err)
+		}
+	}
 	tl.requireThumbnail(t, reader, mine)
 
 	if err := tl.Delete(context.Background(), reader, mine.ID, false); err != nil {
 		t.Fatal(err)
+	}
+	if named, err := tl.st.BookFileNamed(ctx, mine.ID); err != nil || !named {
+		t.Fatalf("partial deletion reference = %v, %v", named, err)
+	}
+	if _, err := tl.Book(ctx, reader, mine.ID); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("deleted membership: %v", err)
+	}
+	if pos, err := tl.ReadingPosition(ctx, "other", mine.ID); err != nil || pos.TotalProgression != 0.5 {
+		t.Fatalf("surviving position = %+v, %v", pos, err)
 	}
 	if !tl.exists(t, mine.ID, ".epub") || !tl.exists(t, mine.ID, ".jpg") {
 		t.Fatal("the shared original or cache was removed while a row names it")
 	}
 	if err := tl.Delete(context.Background(), "other", theirs.ID, false); err != nil {
 		t.Fatal(err)
+	}
+	if named, err := tl.st.BookFileNamed(ctx, mine.ID); err != nil || named {
+		t.Fatalf("final deletion reference = %v, %v", named, err)
 	}
 	for _, ext := range []string{".epub", ".jpg", ".none"} {
 		if tl.exists(t, mine.ID, ext) {

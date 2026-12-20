@@ -247,8 +247,8 @@ func TestAFailedFileRemovalStillDeletesAndAReimportReusesTheLeftovers(t *testing
 
 			requireStatus(t, e.deleteBook(t, id, cookie), http.StatusNoContent)
 			e.requireGone(t, id, cookie)
-			if n := e.count(t, "books"); n != 0 {
-				t.Errorf("books rows = %d, want 0", n)
+			if n := e.count(t, "catalog_books"); n != 0 {
+				t.Errorf("catalog_books rows = %d, want 0", n)
 			}
 			if !e.exists(t, tc.cache(tc.book)) {
 				t.Fatalf("%s was removed although its directory is read-only", tc.cache(tc.book))
@@ -312,7 +312,7 @@ func TestDeleteKeepPositionValidationAndErrorOrder(t *testing.T) {
 			requireJSONError(t, e.deleteBook(t, id+"?"+query, c), http.StatusBadRequest)
 			e.requireOnly(t, book)
 			requireStatus(t, e.getPosition(t, id, c), http.StatusOK)
-			for _, table := range []string{"books", "reading_positions", "reading_position_tabs"} {
+			for _, table := range []string{"catalog_books", "bookshelf_memberships", "reading_positions", "reading_position_tabs"} {
 				if n := e.count(t, table); n != 1 {
 					t.Errorf("%s rows = %d, want 1", table, n)
 				}

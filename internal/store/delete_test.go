@@ -41,7 +41,7 @@ func TestDeleteBookRemovesPositionAndTabsAtomically(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[bool]int{false: 0, true: 1}[fail]
-			for _, table := range []string{"books", "reading_positions", "reading_position_tabs"} {
+			for _, table := range []string{"catalog_books", "bookshelf_memberships", "reading_positions", "reading_position_tabs"} {
 				var count int
 				if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil {
 					t.Fatal(err)
