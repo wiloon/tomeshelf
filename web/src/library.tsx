@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryFilters,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type ChangeEvent,
@@ -9,7 +14,7 @@ import {
   useState,
 } from "react";
 
-import { unreachableMessage } from "./auth";
+import { isAdministrator, unreachableMessage, useIdentity } from "./auth";
 import { continueReadingBook } from "./continue-reading";
 import { formatProgressLine } from "./progress-line";
 
@@ -51,15 +56,19 @@ async function importBook(file: File): Promise<Outcome> {
   };
 }
 
-// Changes a bookshelf membership. A removal 404 means the book is unavailable.
-async function changeMembership(
+// Changes a bookshelf membership or removes a book from Library. A removal 404 means the book is unavailable.
+async function changeBook(
   book: Book,
   add: boolean,
   shared: boolean,
+  global = false,
 ): Promise<Outcome> {
-  const res = await fetch(`/api/${shared ? "bookshelf" : "books"}/${book.id}`, {
-    method: add ? "PUT" : "DELETE",
-  });
+  const res = await fetch(
+    `/api/${global ? "library/books" : shared ? "bookshelf" : "books"}/${book.id}`,
+    {
+      method: add ? "PUT" : "DELETE",
+    },
+  );
   if (add) {
     return res.ok
       ? { ok: true, text: `Added ${book.title} to My Bookshelf.` }
@@ -68,23 +77,41 @@ async function changeMembership(
           text: `${book.title} could not be added to My Bookshelf (${res.status}). Please try again.`,
         };
   }
+  const destination = global ? "Library" : "My Bookshelf";
   if (res.ok || res.status === 404) {
-    return { ok: true, text: `Removed ${book.title} from My Bookshelf.` };
+    return { ok: true, text: `Removed ${book.title} from ${destination}.` };
   }
   return {
     ok: false,
-    text: `${book.title} could not be removed from My Bookshelf (${res.status}). Please try again.`,
+    text: `${book.title} could not be removed from ${destination} (${res.status}). Please try again.`,
   };
 }
 
-// Asks to confirm removing a book from the bookshelf. Cancel, Escape and a
+async function reconcileRemoval(queryClient: QueryClient, id: string) {
+  const filters = {
+    predicate: ({ queryKey }) =>
+      (queryKey[0] === "manifest" || queryKey[0] === "document") &&
+      queryKey[1] === id,
+  } satisfies QueryFilters;
+  await queryClient.cancelQueries(filters);
+  // A disabled query may still have a reader observing it.
+  queryClient.removeQueries({
+    predicate: (query) =>
+      filters.predicate(query) && query.getObserversCount() === 0,
+  });
+  await queryClient.resetQueries(filters);
+}
+
+// Asks to confirm removing a book. Cancel, Escape and a
 // click outside dismiss the dialog.
 function DeleteDialog({
   book,
+  global,
   onClose,
   onConfirm,
 }: {
   book: Book | null;
+  global: boolean;
   onClose: () => void;
   onConfirm: (book: Book) => void;
 }) {
@@ -116,11 +143,13 @@ function DeleteDialog({
       {book && (
         <div className="flex flex-col gap-4">
           <h2 id={`${id}-heading`} className="text-lg font-semibold">
-            Remove from My Bookshelf
+            {global ? "Remove from Library" : "Remove from My Bookshelf"}
           </h2>
           <p className="wrap-anywhere">
-            Remove <strong>{book.title}</strong> from My Bookshelf? The book
-            remains available in Library. Your reading position is kept.
+            Remove <strong>{book.title}</strong>{" "}
+            {global
+              ? "from Library for everyone? All saved reading positions are kept."
+              : "from My Bookshelf? The book remains available in Library. Your reading position is kept."}
           </p>
           <div className="flex justify-end gap-2">
             <button
@@ -148,11 +177,13 @@ function DeleteDialog({
 function CardMenu({
   book,
   onAction,
+  onGlobalRemove,
   add,
 }: {
   book: Book;
   add: boolean;
   onAction: (button: HTMLButtonElement) => void;
+  onGlobalRemove?: (button: HTMLButtonElement) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -225,6 +256,19 @@ function CardMenu({
           >
             {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>
+          {onGlobalRemove && (
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                if (button.current) onGlobalRemove(button.current);
+              }}
+              className="mt-1 w-full rounded bg-red-700 px-3 py-2 text-left text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)]"
+            >
+              Remove from Library
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -284,6 +328,8 @@ export function SharedLibraryPage() {
 
 function LibraryPage({ shared }: { shared: boolean }) {
   const queryClient = useQueryClient();
+  const me = useIdentity();
+  const administrator = shared && isAdministrator(me);
   const shelf = useQuery({
     queryKey: ["books"],
     queryFn: () => fetchBooks("/api/books"),
@@ -348,12 +394,14 @@ function LibraryPage({ shared }: { shared: boolean }) {
   const deleteTrigger = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState<Book | null>(null);
 
-  async function updateMembership(book: Book, add = false) {
+  const [globalRemoval, setGlobalRemoval] = useState(false);
+
+  async function updateBook(book: Book, add = false, global = false) {
     setConfirming(null);
     setOutcome(null);
     let result: Outcome;
     try {
-      result = await changeMembership(book, add, shared);
+      result = await changeBook(book, add, shared, global);
     } catch {
       result = {
         ok: false,
@@ -364,7 +412,11 @@ function LibraryPage({ shared }: { shared: boolean }) {
     if (result.ok) {
       // Invalidation reads the current session even if this response belongs to
       // a user who has already signed out.
-      await queryClient.invalidateQueries({ queryKey: ["books"] });
+      if (global) await queryClient.cancelQueries({ queryKey: ["books"] });
+      await Promise.all([
+        global ? reconcileRemoval(queryClient, book.id) : undefined,
+        queryClient.invalidateQueries({ queryKey: ["books"] }),
+      ]);
     }
   }
 
@@ -569,13 +621,23 @@ function LibraryPage({ shared }: { shared: boolean }) {
                   <CardMenu
                     book={book}
                     add={shared && !book.inBookshelf}
+                    onGlobalRemove={
+                      administrator
+                        ? (button) => {
+                            deleteTrigger.current = button;
+                            setGlobalRemoval(true);
+                            setConfirming(book);
+                          }
+                        : undefined
+                    }
                     onAction={(button) => {
                       if (shared && !book.inBookshelf) {
                         button.focus();
-                        void updateMembership(book, true);
+                        void updateBook(book, true);
                         return;
                       }
                       deleteTrigger.current = button;
+                      setGlobalRemoval(false);
                       setConfirming(book);
                     }}
                   />
@@ -586,12 +648,13 @@ function LibraryPage({ shared }: { shared: boolean }) {
         )}
       </section>
       <DeleteDialog
-        book={confirming}
+        book={globalRemoval && !administrator ? null : confirming}
+        global={globalRemoval}
         onClose={() => {
           setConfirming(null);
           deleteTrigger.current?.focus();
         }}
-        onConfirm={(book) => void updateMembership(book)}
+        onConfirm={(book) => void updateBook(book, false, globalRemoval)}
       />
     </div>
   );

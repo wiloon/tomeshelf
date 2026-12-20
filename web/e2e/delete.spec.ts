@@ -58,6 +58,7 @@ async function askToDelete(
   page: Page,
   keyboard = false,
   bookTitle = title,
+  action = "Remove from My Bookshelf",
 ): Promise<Locator> {
   const button = entry(page, bookTitle).getByRole("button", {
     name: `More actions for ${bookTitle}`,
@@ -69,11 +70,9 @@ async function askToDelete(
   } else {
     await entry(page, bookTitle).hover();
     await button.click();
-    await page
-      .getByRole("menuitem", { name: "Remove from My Bookshelf", exact: true })
-      .click();
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
   }
-  const dialog = page.getByRole("dialog", { name: "Remove from My Bookshelf" });
+  const dialog = page.getByRole("dialog", { name: action });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(bookTitle);
   return dialog;
@@ -358,3 +357,146 @@ test("removing from My Bookshelf keeps catalog discovery, progress and resume", 
     }, position.locations.cssSelector);
   expect(visible).toBe(true);
 });
+
+test("administrator removes a book outside My Bookshelf for everyone", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await importTimeMachine(page);
+  const dialog = await askToDelete(page);
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(entry(page)).toHaveCount(0);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  const globalDelete = () =>
+    askToDelete(page, false, title, "Remove from Library");
+  const endpoint = "**/api/library/books/*";
+  const requests: Request[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "DELETE" && req.url().includes("/api/library/books/"))
+      requests.push(req);
+  });
+  const confirmation = await globalDelete();
+  await expect(confirmation).toContainText("everyone");
+  await expect(confirmation).toContainText("reading positions");
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  expect(requests).toHaveLength(0);
+  await page.route(endpoint, (route) => route.fulfill({ status: 500 }));
+  await (await globalDelete())
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    "could not be removed from Library",
+  );
+  await expect(entry(page)).toBeVisible();
+  await page.unroute(endpoint);
+  await (await globalDelete())
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(entry(page)).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("Removed");
+});
+
+for (const status of [204, 404]) {
+  test(`global removal ${status} discards warm reader resources`, async ({
+    page,
+  }) => {
+    await signedIn(page);
+    const bookTitle = "A Hand-Made Reading Book";
+    await page
+      .getByLabel("Import an EPUB")
+      .setInputFiles(path.join(books, "reader.epub"));
+    const book = entry(page, bookTitle).getByRole("link");
+    const resume = await book.getAttribute("href");
+    const article = page.locator("article#tomeshelf-content");
+    await book.click();
+    await expect(article).toContainText("Document One");
+    const first = page.url();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("radio", { name: "Scroll" }).check();
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("navigation", { name: "Reading order" })
+      .getByRole("link", { name: "Next" })
+      .click();
+    await expect(article).toContainText("Document Two");
+    const second = page.url();
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+    const id = new URL(first).pathname.split("/")[2];
+    const endpoint = `**/api/library/books/${id}`;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(endpoint, async (route) => {
+      await released;
+      if (status === 404) {
+        expect(
+          (await page.request.delete(`/api/library/books/${id}`)).status(),
+        ).toBe(204);
+      }
+      await route.continue();
+    });
+    const dialog = await askToDelete(
+      page,
+      false,
+      bookTitle,
+      "Remove from Library",
+    );
+    const requested = page.waitForRequest(endpoint);
+    const answered = page.waitForResponse(endpoint);
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await requested;
+    if (status === 204) {
+      await book.click();
+      await expect(article).toBeVisible();
+    }
+    release();
+    expect((await answered).status()).toBe(status);
+    const unavailable = page.getByText(
+      "This book or document was not found in your library.",
+    );
+    if (status === 204) {
+      await expect(unavailable).toBeVisible();
+      await expect(article).toHaveCount(0);
+    } else {
+      await expect(entry(page, bookTitle)).toHaveCount(0);
+    }
+    for (const url of [first, second, resume ?? ""]) {
+      // Popstate exercises the router within the same document.
+      await page.evaluate((address) => {
+        history.pushState(null, "", address);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, url);
+      await expect(page).toHaveURL(new URL(url, first).href);
+      await expect(unavailable).toBeVisible();
+      await expect(article).toHaveCount(0);
+    }
+  });
+}
+
+for (const status of [200, 500]) {
+  test(`Library hides administrator actions with identity response ${status} lacking a known role`, async ({
+    page,
+  }) => {
+    await signedIn(page);
+    await importTimeMachine(page);
+    await page.route("**/api/me", (route) =>
+      route.fulfill({ status, json: { username: "reader" } }),
+    );
+    const identity = page.waitForResponse("**/api/me");
+    await page.reload();
+    await identity;
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+    await entry(page).hover();
+    await entry(page)
+      .getByRole("button", { name: /More actions/ })
+      .click();
+    await expect(
+      page.getByRole("menuitem", { name: "Remove from My Bookshelf" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "Remove from Library" }),
+    ).toHaveCount(0);
+  });
+}

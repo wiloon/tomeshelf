@@ -140,12 +140,20 @@ export function SignInPage() {
   );
 }
 
+export function useIdentity() {
+  return useQuery({ queryKey: ["me"], queryFn: fetchMe });
+}
+
+export function isAdministrator(me: ReturnType<typeof useIdentity>) {
+  return me.isSuccess && me.data.role === "administrator";
+}
+
 export function AccountMenu() {
   const queryClient = useQueryClient();
   const positions = usePositionQueue();
   const { reset } = useReadingSettings();
   const navigate = useNavigate();
-  const me = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const me = useIdentity();
 
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -192,7 +200,7 @@ export function AccountMenu() {
   }
 
   if (!me.data) return null;
-  const administrator = !me.isError && me.data.role === "administrator";
+  const administrator = isAdministrator(me);
 
   return (
     <div ref={container} className="relative min-w-0">
