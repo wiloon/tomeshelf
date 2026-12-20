@@ -58,7 +58,7 @@ function Problem({ text }: { text: string }) {
         {text}
       </p>
       <Link to="/" className="underline">
-        Back to the library
+        Back to My Bookshelf
       </Link>
     </div>
   );
@@ -773,7 +773,7 @@ export function ReaderPage() {
       <div className={`flex flex-col gap-1 ${pages ? "reading-chrome" : ""}`}>
         <div className="flex justify-between gap-4 text-sm">
           <Link to="/" className="underline" onClick={() => flushDeparting()}>
-            Library
+            My Bookshelf
           </Link>
           <div className="flex gap-4">
             <button

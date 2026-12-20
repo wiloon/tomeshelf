@@ -28,6 +28,13 @@ describe("continueReadingBook", () => {
     expect(continueReadingBook([lower, higher])).toBe(higher);
     expect(continueReadingBook([higher, lower])).toBe(higher);
   });
+  it("treats catalog entries without membership import times as zero", () => {
+    const absent = { id: "z", savedAt: 100 };
+    const zero = book("a", 100);
+    const imported = book("b", 100, 1);
+    expect(continueReadingBook([zero, absent])).toBe(absent);
+    expect(continueReadingBook([absent, imported])).toBe(imported);
+  });
   it("has no card without save times, including an empty library", () => {
     expect(continueReadingBook([])).toBeUndefined();
     expect(continueReadingBook([book("1"), book("2")])).toBeUndefined();

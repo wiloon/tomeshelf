@@ -86,7 +86,7 @@ function control(page: Page, name: "Previous" | "Next") {
 async function expectNotFound(page: Page) {
   await expect(page.getByRole("alert")).toHaveText(/not found/i);
   await expect(
-    page.getByRole("link", { name: "Back to the library" }),
+    page.getByRole("link", { name: "Back to My Bookshelf" }),
   ).toHaveAttribute("href", "/");
   await expect(article(page)).toHaveCount(0);
 }
@@ -210,7 +210,7 @@ test("a failed fetch shows an error, and a late response is discarded", async ({
   await expect(page).toHaveURL(/\/read\/2$/);
   await expect(page.getByRole("alert")).toContainText("could not be loaded");
   await expect(
-    page.getByRole("link", { name: "Back to the library" }),
+    page.getByRole("link", { name: "Back to My Bookshelf" }),
   ).toHaveAttribute("href", "/");
   await expect(article(page)).toHaveCount(0);
   await expect(page.getByText("Document One")).toHaveCount(0);

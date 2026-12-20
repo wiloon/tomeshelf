@@ -118,7 +118,9 @@ test("a book is deleted after confirming, and cancelling keeps it", async ({
   await expect(dialog).toBeHidden();
   await expect(entry(page)).toHaveCount(0);
   await expect(
-    page.getByText("No books yet. Import an EPUB to start reading."),
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
   ).toBeVisible();
   await expect(page.getByRole("status")).toHaveText(
     `Removed ${title} from My Bookshelf.`,
@@ -127,7 +129,9 @@ test("a book is deleted after confirming, and cancelling keeps it", async ({
 
   await page.reload();
   await expect(
-    page.getByText("No books yet. Import an EPUB to start reading."),
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
   ).toBeVisible();
 
   await importTimeMachine(page);
@@ -151,6 +155,57 @@ test("a failed delete keeps the book listed and says so", async ({ page }) => {
   await expect(entry(page)).toHaveCount(1);
   await page.reload();
   await expect(entry(page)).toHaveCount(1);
+});
+
+test("Library removal confirms membership changes and preserves the catalog", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await importTimeMachine(page);
+  const id = await entry(page)
+    .getByRole("link")
+    .evaluate((a: HTMLAnchorElement) => /\/books\/([^/]+)\//.exec(a.href)?.[1]);
+  const endpoint = `**/api/bookshelf/${id}`;
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.route(endpoint, (route) =>
+    route.fulfill({ status: 500, json: { error: "internal server error" } }),
+  );
+
+  for (const status of [500, 204]) {
+    const dialog = await askToDelete(page);
+    const answered = page.waitForResponse(
+      (res) =>
+        res.url().endsWith(`/api/bookshelf/${id}`) &&
+        res.request().method() === "DELETE",
+    );
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    expect((await answered).status()).toBe(status);
+    await expect(dialog).toBeHidden();
+    await expect(entry(page)).toHaveCount(1);
+    if (status === 500) {
+      await expect(page.getByRole("alert")).toHaveText(
+        `${title} could not be removed from My Bookshelf (500). Please try again.`,
+      );
+      await page.unroute(endpoint);
+    } else {
+      await expect(page.getByRole("status")).toHaveText(
+        `Removed ${title} from My Bookshelf.`,
+      );
+    }
+    await entry(page)
+      .getByRole("button", { name: /More actions/ })
+      .click();
+    await expect(
+      page.getByRole("menuitem", {
+        name:
+          status === 500 ? "Remove from My Bookshelf" : "Add to My Bookshelf",
+      }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+    await expect(entry(page)).toHaveCount(status === 500 ? 1 : 0);
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+  }
 });
 
 test("a book the server no longer has leaves the library", async ({ page }) => {
@@ -195,7 +250,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   await page.getByRole("link", { name: new RegExp(a.title) }).click();
   await expect(article).toContainText("CHAPTER I.");
   const idA = new URL(page.url()).pathname.split("/")[2];
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
 
   await item(a.title).hover();
   await item(a.title)
@@ -218,7 +273,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   expect(idB).not.toBe(idA);
 });
 
-test("removing from My Bookshelf keeps progress and resume after reimport", async ({
+test("removing from My Bookshelf keeps catalog discovery, progress and resume", async ({
   page,
 }) => {
   await signedIn(page);
@@ -246,7 +301,7 @@ test("removing from My Bookshelf keeps progress and resume after reimport", asyn
     await page.request.get(`/api/books/${id}/position`)
   ).json();
   expect(position.locations.progression).toBeGreaterThan(0);
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   const progress = entry(page, bookTitle).getByRole("progressbar");
   const value = await progress.getAttribute("aria-valuenow");
   await expect(
@@ -271,13 +326,23 @@ test("removing from My Bookshelf keeps progress and resume after reimport", asyn
   await expect(entry(page, bookTitle)).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
-  ).toHaveCount(0);
-  await importBook();
-  await expect(progress).toHaveAttribute("aria-valuenow", value ?? "");
-  await expect(
-    page.getByRole("region", { name: "Continue reading" }),
   ).toBeVisible();
-  await entry(page, bookTitle).getByRole("link").click();
+  const activity = page.getByRole("region", { name: "Continue reading" });
+  await expect(activity.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    value ?? "",
+  );
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(entry(page, bookTitle)).toBeVisible();
+  await entry(page, bookTitle)
+    .getByRole("button", { name: /More actions/ })
+    .click();
+  await expect(
+    page.getByRole("menuitem", { name: "Add to My Bookshelf" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await expect(entry(page, bookTitle)).toHaveCount(0);
+  await activity.getByRole("link", { name: "Resume", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   const offset = () =>
     page.locator("#tomeshelf-content").evaluate((el) => el.scrollLeft);

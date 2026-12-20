@@ -29,7 +29,7 @@ for (const width of [390, 1280]) {
       const signOut = page.getByRole("menuitem", { name: "Sign out" });
       await expect(
         page.locator("main").getByRole("heading").first(),
-      ).toHaveText("Library");
+      ).toHaveText("My Bookshelf");
       await expect(page.getByText(/Signed in as/)).toHaveCount(0);
       await expect(button).toHaveAttribute("aria-haspopup", "menu");
       await button.click();
@@ -320,7 +320,7 @@ test("switching members on one page keeps reading state personal", async ({
     .click();
   await expect(article).toContainText("Document Two");
   await page.evaluate(() => window.scrollTo(0, 500));
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(activity).toBeVisible();
   const resume = await activity
     .getByRole("link", { name: "Resume", exact: true })
@@ -371,7 +371,9 @@ test("switching members on one page keeps reading state personal", async ({
       staleWrites.push(request.url());
   });
   await expect(activity).toHaveCount(0);
-  await importBook();
+  await expect(book).toHaveCount(0);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(book).toBeVisible();
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent("pagehide")),
   );
@@ -394,10 +396,70 @@ test("switching members on one page keeps reading state personal", async ({
   await page.keyboard.press("Escape");
   await expect(article).toContainText("Document One");
   await page.evaluate(() => window.scrollTo(0, 500));
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(activity).toBeVisible();
   await expect.poll(savedPosition).toBe("OEBPS/text/one.xhtml");
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page
+    .getByRole("button", { name: /More actions for A Hand-Made/ })
+    .click();
+  await page.route("**/api/bookshelf/*", (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await page.getByRole("menuitem", { name: "Add to My Bookshelf" }).click();
+  await expect(page.getByRole("alert")).toContainText("could not be added");
+  await page.unroute("**/api/bookshelf/*");
+  await page
+    .getByRole("button", { name: /More actions for A Hand-Made/ })
+    .click();
+  await page.getByRole("menuitem", { name: "Add to My Bookshelf" }).click();
+  await expect(page.getByRole("status")).toContainText("Added");
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await expect(book).toBeVisible();
+  await page
+    .getByRole("button", { name: /More actions for A Hand-Made/ })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Remove from My Bookshelf" })
+    .click();
+  // Hold Bob's successful response after the server removes his membership.
+  let hold = () => {};
+  const held = new Promise<void>((resolve) => {
+    hold = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/books/*", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    const response = await route.fetch();
+    expect(response.status()).toBe(204);
+    hold();
+    await released;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await held;
   await switchTo("bob", "alice");
+  await expect(book).toBeVisible();
+  let finishRefresh = () => {};
+  const refreshHeld = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const refreshing = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/api/books") && request.method() === "GET",
+  );
+  await page.route("**/api/books", async (route) => {
+    await refreshHeld;
+    await route.continue();
+  });
+  release();
+  await refreshing;
+  await expect(book).toBeVisible();
+  finishRefresh();
+  await page.unroute("**/api/books");
   await expect(
     activity.getByRole("link", { name: "Resume", exact: true }),
   ).toHaveAttribute("href", resume ?? "missing");

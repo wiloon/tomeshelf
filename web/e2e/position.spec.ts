@@ -161,7 +161,7 @@ test("turning a spread saves a debounced position and the library resumes there"
   }, savedBlock);
   expect(visible).toBe(true);
 
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(gridCard).toBeVisible();
   const response = await page.request.get(`/api/books/${id}/position`);
   expect(response.status()).toBe(200);
@@ -208,7 +208,7 @@ test("scroll layout saves and restores to the stored text", async ({
   await page.evaluate(() => window.scrollTo(0, 800));
   await expect.poll(() => puts.length).toBeGreaterThan(0);
 
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   const other = await browser.newContext({
     baseURL: server.url,
     storageState: await page.context().storageState(),
@@ -400,7 +400,7 @@ test("a failed position save cannot follow a different user into their session",
   );
   await page.evaluate(() => window.scrollTo(0, 500));
   await failedSave;
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.locator("header [aria-haspopup=menu]").click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -705,7 +705,7 @@ test("a position 404 opens document 1 with no message; a 5xx shows the message",
     page.getByText("The reading position could not be loaded."),
   ).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await page.unroute("**/api/books/*/position");
   await page.route("**/api/books/*/position", async (route) => {
     if (route.request().method() === "GET") {

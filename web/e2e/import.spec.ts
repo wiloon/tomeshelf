@@ -34,7 +34,9 @@ test("import EPUBs into the library and see the refusals", async ({ page }) => {
   };
 
   await expect(
-    page.getByText("No books yet. Import an EPUB to start reading."),
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
   ).toBeVisible();
   await importControl.setInputFiles(path.join(books, "epub3.epub"));
   await expect(page.getByRole("status")).toHaveText(
@@ -178,7 +180,7 @@ test("library heading has an accessible primary action without mobile overflow",
       ),
     ).toBe(true);
     const heading = await page
-      .getByRole("heading", { name: "Library", exact: true })
+      .getByRole("heading", { name: "My Bookshelf", exact: true })
       .boundingBox();
     const action = await button.boundingBox();
     expect(heading).not.toBeNull();
