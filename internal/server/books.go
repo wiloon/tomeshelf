@@ -38,18 +38,16 @@ func bookID(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func toBookJSON(b store.Book) bookJSON {
-	out := bookJSON{ImportedAt: b.ImportedAt, ID: b.ID, Title: b.Title, Authors: b.Authors, SavedAt: b.SavedAt}
-	if b.TotalProgression != nil {
-		p := int(math.Floor(*b.TotalProgression * 100))
-		if p > 100 {
-			p = 100
-		}
-		if p < 0 {
-			p = 0
-		}
-		out.Progress = &p
+	return bookJSON{ImportedAt: b.ImportedAt, ID: b.ID, Title: b.Title, Authors: b.Authors, SavedAt: b.SavedAt, Progress: progressPercent(b.TotalProgression)}
+}
+
+func progressPercent(total *float64) *int {
+	if total == nil {
+		return nil
 	}
-	return out
+	p := int(math.Floor(*total * 100))
+	p = max(0, min(100, p))
+	return &p
 }
 
 // listBooks answers the signed-in user's library.
@@ -81,7 +79,15 @@ func (s *site) listCatalog(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, books)
+	type catalogBookJSON struct {
+		store.CatalogBook
+		Progress *int `json:"progress,omitempty"`
+	}
+	list := make([]catalogBookJSON, 0, len(books))
+	for _, b := range books {
+		list = append(list, catalogBookJSON{CatalogBook: b, Progress: progressPercent(b.TotalProgression)})
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // importBook adds the EPUB in the request body to the signed-in user's

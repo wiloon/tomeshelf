@@ -52,10 +52,11 @@ WHERE users.username = ?
 ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id;
 
 -- name: ListCatalogBooks :many
-SELECT catalog_books.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
+SELECT catalog_books.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at, reading_positions.total_progression, reading_positions.saved_at
 FROM catalog_books
-LEFT JOIN bookshelf_memberships ON bookshelf_memberships.id = catalog_books.id
-AND bookshelf_memberships.user_id = (SELECT id FROM users WHERE username = ?)
+LEFT JOIN users ON users.username = ?
+LEFT JOIN bookshelf_memberships ON bookshelf_memberships.id = catalog_books.id AND bookshelf_memberships.user_id = users.id
+LEFT JOIN reading_positions ON reading_positions.book_id = catalog_books.id AND reading_positions.user_id = users.id
 ORDER BY catalog_books.id;
 
 -- name: GetBook :one
@@ -101,6 +102,10 @@ ON CONFLICT (user_id) DO UPDATE SET
     wheel_turns_pages = excluded.wheel_turns_pages,
     repeated_lines = excluded.repeated_lines;
 
+-- name: GetAvailableBookForUser :one
+SELECT catalog_books.id FROM users CROSS JOIN catalog_books
+WHERE users.username = sqlc.arg(username) AND catalog_books.id = sqlc.arg(book_id);
+
 -- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,
@@ -109,7 +114,7 @@ SELECT reading_positions.href, reading_positions.progression, reading_positions.
        reading_positions.clicked_text_before, reading_positions.clicked_text_highlight, reading_positions.clicked_text_after
 FROM reading_positions
 JOIN users ON users.id = reading_positions.user_id
-JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_positions.user_id AND bookshelf_memberships.id = reading_positions.book_id
+JOIN catalog_books ON catalog_books.id = reading_positions.book_id
 WHERE users.username = sqlc.arg(username) AND reading_positions.book_id = sqlc.arg(book_id);
 
 -- name: UpsertReadingPosition :execrows
@@ -119,14 +124,14 @@ INSERT INTO reading_positions (
     clicked_css_selector, clicked_character_offset,
     clicked_text_before, clicked_text_highlight, clicked_text_after, saved_at
 )
-SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, sqlc.arg(href), sqlc.arg(progression), sqlc.arg(total_progression),
+SELECT users.id, catalog_books.id, sqlc.arg(href), sqlc.arg(progression), sqlc.arg(total_progression),
        sqlc.arg(css_selector), sqlc.arg(character_offset),
        sqlc.arg(text_before), sqlc.arg(text_highlight), sqlc.arg(text_after),
        sqlc.arg(clicked_css_selector), sqlc.arg(clicked_character_offset),
        sqlc.arg(clicked_text_before), sqlc.arg(clicked_text_highlight), sqlc.arg(clicked_text_after),
        sqlc.arg(saved_at)
-FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
-WHERE users.username = sqlc.arg(username) AND bookshelf_memberships.id = sqlc.arg(book_id)
+FROM users CROSS JOIN catalog_books
+WHERE users.username = sqlc.arg(username) AND catalog_books.id = sqlc.arg(book_id)
 ON CONFLICT (user_id, book_id) DO UPDATE SET
     href = excluded.href,
     progression = excluded.progression,
@@ -147,14 +152,14 @@ ON CONFLICT (user_id, book_id) DO UPDATE SET
 SELECT reading_position_tabs.highest_sequence
 FROM reading_position_tabs
 JOIN users ON users.id = reading_position_tabs.user_id
-JOIN bookshelf_memberships ON bookshelf_memberships.user_id = reading_position_tabs.user_id AND bookshelf_memberships.id = reading_position_tabs.book_id
+JOIN catalog_books ON catalog_books.id = reading_position_tabs.book_id
 WHERE users.username = sqlc.arg(username) AND reading_position_tabs.book_id = sqlc.arg(book_id) AND reading_position_tabs.tab_id = sqlc.arg(tab_id);
 
 -- name: UpsertTabHighestSequence :execrows
 INSERT INTO reading_position_tabs (user_id, book_id, tab_id, highest_sequence)
-SELECT bookshelf_memberships.user_id, bookshelf_memberships.id, sqlc.arg(tab_id), sqlc.arg(highest_sequence)
-FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id
-WHERE users.username = sqlc.arg(username) AND bookshelf_memberships.id = sqlc.arg(book_id)
+SELECT users.id, catalog_books.id, sqlc.arg(tab_id), sqlc.arg(highest_sequence)
+FROM users CROSS JOIN catalog_books
+WHERE users.username = sqlc.arg(username) AND catalog_books.id = sqlc.arg(book_id)
 ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
     highest_sequence = excluded.highest_sequence;
 

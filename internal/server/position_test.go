@@ -254,48 +254,55 @@ func TestAnHrefOutsideTheReadingOrderIsRejected(t *testing.T) {
 	requireJSONError(t, e.getPosition(t, id, c), http.StatusNotFound)
 }
 
-func TestAnotherUserCannotReadOrOverwriteAPosition(t *testing.T) {
+func TestNonmembersSaveIndependentPositions(t *testing.T) {
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
 	other := e.otherUser(t, "other")
-	book := fixture(t, "chapters.epub")
-	adminID := e.importedID(t, admin, book)
 	stranger := e.otherUser(t, "stranger")
-	href := readingOrderHref(t, e, adminID, admin, 0)
-	requireStatus(t, e.putPosition(t, adminID, admin, saveBody("tab-a", 1, href, 0.3, "")), http.StatusNoContent)
-
-	// A user without the book can neither read nor write a position for it.
-	requireJSONError(t, e.getPosition(t, adminID, stranger), http.StatusNotFound)
-	requireJSONError(t, e.putPosition(t, adminID, stranger, saveBody("tab-b", 1, href, 0.9, "")), http.StatusNotFound)
-
-	// A user who imported the same file has the same id and no position yet.
-	otherID := e.importedID(t, other, book)
-	if otherID != adminID {
-		t.Fatalf("same file got ids %s and %s", adminID, otherID)
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	// Seed the zero-membership catalog state without removing the original.
+	raw, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	requireJSONError(t, e.getPosition(t, otherID, other), http.StatusNotFound)
-	requireStatus(t, e.putPosition(t, otherID, other, saveBody("tab-a", 1, href, 0.9, "")), http.StatusNoContent)
-
-	progression := func(c *http.Cookie) float64 {
-		t.Helper()
-		res := e.getPosition(t, adminID, c)
+	_, err = raw.Exec("DELETE FROM bookshelf_memberships WHERE id = ?", id)
+	if closeErr := raw.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, reader := range []*http.Cookie{other, stranger} {
+		requireJSONError(t, e.getPosition(t, id, reader), http.StatusNotFound)
+		requireStatus(t, e.putPosition(t, id, reader, saveBody("same-tab", 2, href, 0.3+float64(i)*0.6, "")), http.StatusNoContent)
+	}
+	for i, reader := range []*http.Cookie{other, stranger} {
+		before := body(t, e.getPosition(t, id, reader))
+		for _, seq := range []int64{1, 2} {
+			requireStatus(t, e.putPosition(t, id, reader, saveBody("same-tab", seq, href, 0.1, "")), http.StatusNoContent)
+		}
+		res := e.getPosition(t, id, reader)
 		requireStatus(t, res, http.StatusOK)
+		got := body(t, res)
 		var loc struct {
 			Locations struct {
 				Progression float64 `json:"progression"`
 			} `json:"locations"`
 		}
-		if err := json.Unmarshal([]byte(body(t, res)), &loc); err != nil {
+		if err := json.Unmarshal([]byte(got), &loc); err != nil {
 			t.Fatal(err)
 		}
-		return loc.Locations.Progression
+		if got != before || math.Abs(loc.Locations.Progression-(0.3+float64(i)*0.6)) > 1e-9 {
+			t.Fatalf("reader %d position = %s", i, got)
+		}
+		if books := e.books(t, reader); len(books) != 0 {
+			t.Fatalf("reader's bookshelf = %+v", books)
+		}
 	}
-	if got := progression(admin); got != 0.3 {
-		t.Errorf("admin progression = %g, want 0.3 untouched by the other user's save", got)
-	}
-	if got := progression(other); got != 0.9 {
-		t.Errorf("other progression = %g, want 0.9", got)
-	}
+	requireJSONError(t, e.getPosition(t, id, admin), http.StatusNotFound)
+	requireJSONError(t, e.getPosition(t, absentID, other), http.StatusNotFound)
+	requireJSONError(t, e.putPosition(t, absentID, other, saveBody("same-tab", 3, href, 0.1, "")), http.StatusNotFound)
 }
 
 func TestAnOlderSequenceFromTheSameTabIsIgnoredAndAnotherTabWins(t *testing.T) {
@@ -398,6 +405,46 @@ func TestGetAPIBooksReportsEachBooksProgress(t *testing.T) {
 	if !foundWith || !foundWithout {
 		t.Fatalf("library listing missing books: %+v", books)
 	}
+}
+
+func TestCatalogReportsOnlyRequestersProgress(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	other := e.otherUser(t, "other")
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	now := time.UnixMilli(1700000000123)
+	e.store.Now = func() time.Time { return now }
+
+	check := func(reader *http.Cookie, wantProgress, wantTime any) {
+		t.Helper()
+		res := e.get(t, "/api/library/books", reader)
+		requireStatus(t, res, http.StatusOK)
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(body(t, res)), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0]["id"] != id {
+			t.Fatalf("catalog = %v", rows)
+		}
+		for key, want := range map[string]any{"progress": wantProgress, "savedAt": wantTime} {
+			got, present := rows[0][key]
+			if got != want || present != (want != nil) {
+				t.Fatalf("catalog %s = %v (present %t), want %v", key, got, present, want)
+			}
+		}
+	}
+	requireStatus(t, e.putPosition(t, id, admin, saveBody("tab", 1, href, 0.5, "")), http.StatusNoContent)
+	legacy := e.books(t, admin)[0]
+	if legacy.Progress == nil || legacy.SavedAt == nil {
+		t.Fatalf("personal list missing position: %+v", legacy)
+	}
+	check(admin, float64(*legacy.Progress), float64(now.UnixMilli()))
+	check(other, nil, nil)
+	now = now.Add(time.Second)
+	requireStatus(t, e.putPosition(t, id, other, saveBody("tab", 1, href, 0, "")), http.StatusNoContent)
+	check(other, float64(0), float64(now.UnixMilli()))
+	check(admin, float64(*legacy.Progress), float64(*legacy.SavedAt))
 }
 
 func TestBooksReportAcceptedSaveTimesInMilliseconds(t *testing.T) {

@@ -252,14 +252,8 @@ func (s *Store) Books(ctx context.Context, username string) ([]Book, error) {
 		if err := json.Unmarshal([]byte(row.Authors), &b.Authors); err != nil {
 			return nil, fmt.Errorf("book %s authors: %w", row.ID, err)
 		}
-		if row.TotalProgression.Valid {
-			tp := row.TotalProgression.Float64
-			b.TotalProgression = &tp
-		}
-		if row.SavedAt.Valid {
-			savedAt := row.SavedAt.Int64
-			b.SavedAt = &savedAt
-		}
+		b.TotalProgression = nullableFloat64(row.TotalProgression)
+		b.SavedAt = nullableInt64(row.SavedAt)
 		books = append(books, b)
 	}
 	return books, nil
@@ -267,11 +261,13 @@ func (s *Store) Books(ctx context.Context, username string) ([]Book, error) {
 
 // CatalogBook describes an available book and the requesting user's membership.
 type CatalogBook struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Authors     []string `json:"authors"`
-	InBookshelf bool     `json:"inBookshelf"`
-	ImportedAt  *int64   `json:"importedAt,omitempty"`
+	ID               string   `json:"id"`
+	Title            string   `json:"title"`
+	Authors          []string `json:"authors"`
+	InBookshelf      bool     `json:"inBookshelf"`
+	ImportedAt       *int64   `json:"importedAt,omitempty"`
+	TotalProgression *float64 `json:"-"`
+	SavedAt          *int64   `json:"savedAt,omitempty"`
 }
 
 // Catalog returns every available book, ordered by ID.
@@ -289,9 +285,9 @@ func (s *Store) Catalog(ctx context.Context, username string) ([]CatalogBook, er
 		if b.Authors == nil {
 			b.Authors = []string{}
 		}
-		if row.ImportedAt.Valid {
-			b.ImportedAt = &row.ImportedAt.Int64
-		}
+		b.ImportedAt = nullableInt64(row.ImportedAt)
+		b.TotalProgression = nullableFloat64(row.TotalProgression)
+		b.SavedAt = nullableInt64(row.SavedAt)
 		books = append(books, b)
 	}
 	return books, nil
@@ -476,6 +472,13 @@ func nullableString(v sql.NullString) *string {
 	return &v.String
 }
 
+func nullableFloat64(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Float64
+}
+
 func nullableInt64(v sql.NullInt64) *int64 {
 	if !v.Valid {
 		return nil
@@ -495,7 +498,7 @@ const (
 // SaveReadingPosition stores the position when sequence is newer than the
 // tab's highest accepted sequence, and records that sequence. An equal or
 // older sequence is ignored and the stored position is left as it is.
-// ErrUnknownBook means the user's library has no such book.
+// ErrUnknownBook means the book is unavailable or the user does not exist.
 func (s *Store) SaveReadingPosition(ctx context.Context, username string, bookID string, tabID string, sequence int64, p ReadingPosition) (SaveReadingPositionResult, error) {
 	var result SaveReadingPositionResult
 	var clicked ClickedCharacter
@@ -503,7 +506,7 @@ func (s *Store) SaveReadingPosition(ctx context.Context, username string, bookID
 		clicked = *p.Clicked
 	}
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		if _, err := q.GetBook(ctx, dbq.GetBookParams{Username: username, ID: bookID}); err != nil {
+		if _, err := q.GetAvailableBookForUser(ctx, dbq.GetAvailableBookForUserParams{Username: username, BookID: bookID}); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrUnknownBook
 			}
