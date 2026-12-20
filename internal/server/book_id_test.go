@@ -55,6 +55,11 @@ func (c countingStore) DeleteCatalogBook(ctx context.Context, id string) error {
 	return c.Store.DeleteCatalogBook(ctx, id)
 }
 
+func (c countingStore) RemoveMembership(ctx context.Context, username, id string) error {
+	c.calls.Add(1)
+	return c.Store.RemoveMembership(ctx, username, id)
+}
+
 func (c countingStore) ReadingPosition(ctx context.Context, username, id string) (store.ReadingPosition, error) {
 	c.calls.Add(1)
 	return c.Store.ReadingPosition(ctx, username, id)
@@ -86,19 +91,20 @@ func TestEveryBookRouteAnswers404ForAnIdThatIsNotLowercaseSHA256Hex(t *testing.T
 		"traversal":   "..%2f..%2fbooks%2f" + valid,
 	}
 	routes := []struct {
-		method, suffix, body string
+		method, path, body string
 	}{
-		{http.MethodDelete, "", ""},
-		{http.MethodGet, "/thumbnail", ""},
-		{http.MethodGet, "/manifest", ""},
-		{http.MethodGet, "/package/OEBPS/text.xhtml", ""},
-		{http.MethodGet, "/position", ""},
-		{http.MethodPut, "/position", saveBody("tab", 1, "OEBPS/text.xhtml", 0.5, "")},
+		{http.MethodDelete, "/api/books/%s", ""},
+		{http.MethodDelete, "/api/library/books/%s", ""},
+		{http.MethodGet, "/api/books/%s/thumbnail", ""},
+		{http.MethodGet, "/api/books/%s/manifest", ""},
+		{http.MethodGet, "/api/books/%s/package/OEBPS/text.xhtml", ""},
+		{http.MethodGet, "/api/books/%s/position", ""},
+		{http.MethodPut, "/api/books/%s/position", saveBody("tab", 1, "OEBPS/text.xhtml", 0.5, "")},
 	}
 	for name, id := range bad {
 		for _, route := range routes {
-			t.Run(fmt.Sprintf("%s %s%s", name, route.method, route.suffix), func(t *testing.T) {
-				req := httptest.NewRequest(route.method, "/api/books/"+id+route.suffix, strings.NewReader(route.body))
+			t.Run(fmt.Sprintf("%s %s %s", name, route.method, route.path), func(t *testing.T) {
+				req := httptest.NewRequest(route.method, fmt.Sprintf(route.path, id), strings.NewReader(route.body))
 				req.Header.Set("Content-Type", "application/json")
 				req.AddCookie(cookie)
 				requireJSONError(t, e.do(t, req), http.StatusNotFound)
