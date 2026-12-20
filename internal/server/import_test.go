@@ -494,7 +494,11 @@ func TestSharedLibraryCatalog(t *testing.T) {
 	id := e.importedID(t, admin, shared)
 	e.store.Now = func() time.Time { return now.Add(time.Second) }
 	e.importedID(t, other, shared)
-	own := e.importedID(t, admin, coverEPUB(t, "Own", nil))
+	own := e.importedID(t, admin, fixture(t, "epub3.epub"))
+	wantAuthors := map[string][]any{
+		id:  {},
+		own: {"Ada Fixture", "Bo Example"},
+	}
 	for _, cookie := range []*http.Cookie{admin, other} {
 		res := e.get(t, endpoint, cookie)
 		requireStatus(t, res, http.StatusOK)
@@ -521,10 +525,11 @@ func TestSharedLibraryCatalog(t *testing.T) {
 			if _, present := row["importedAt"]; !member && present {
 				t.Fatalf("leaked timestamp: %v", row)
 			}
-			if _, ok := row["authors"].([]any); !ok {
-				t.Fatalf("authors = %v", row)
+			want, known := wantAuthors[rowID]
+			if got, ok := row["authors"].([]any); !known || !ok || !slices.Equal(got, want) {
+				t.Fatalf("authors for %s = %v, want %v", rowID, row["authors"], want)
 			}
-			if rowID == id && row["title"] != "Shared" || rowID == own && row["title"] != "Own" {
+			if rowID == id && row["title"] != "Shared" || rowID == own && row["title"] != "A Hand-Made EPUB 3" {
 				t.Fatalf("title = %v", row)
 			}
 		}
