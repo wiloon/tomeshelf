@@ -218,7 +218,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   expect(idB).not.toBe(idA);
 });
 
-test("removing from My Bookshelf keeps progress and resume after reimport", async ({
+test("removing from My Bookshelf keeps catalog discovery, progress and resume", async ({
   page,
 }) => {
   await signedIn(page);
@@ -277,6 +277,16 @@ test("removing from My Bookshelf keeps progress and resume after reimport", asyn
     "aria-valuenow",
     value ?? "",
   );
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(entry(page, bookTitle)).toBeVisible();
+  await entry(page, bookTitle)
+    .getByRole("button", { name: /More actions/ })
+    .click();
+  await expect(
+    page.getByRole("menuitem", { name: "Add to My Bookshelf" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await expect(entry(page, bookTitle)).toHaveCount(0);
   await activity.getByRole("link", { name: "Resume", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   const offset = () =>
