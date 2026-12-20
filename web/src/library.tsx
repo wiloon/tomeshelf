@@ -19,15 +19,16 @@ type Book = {
   authors: string[];
   progress?: number;
   savedAt?: number;
-  importedAt: number;
+  importedAt?: number;
+  inBookshelf?: boolean;
 };
 
 type Outcome = { ok: boolean; text: string };
 
-async function fetchBooks(): Promise<Book[]> {
-  const res = await fetch("/api/books");
+async function fetchBooks(path: string): Promise<Book[]> {
+  const res = await fetch(path);
   if (!res.ok) {
-    throw new Error(`/api/books answered ${res.status}`);
+    throw new Error(`${path} answered ${res.status}`);
   }
   return res.json();
 }
@@ -50,11 +51,23 @@ async function importBook(file: File): Promise<Outcome> {
   };
 }
 
-// Removes a bookshelf membership. A 404 means the book is already unavailable.
-async function removeBook(book: Book): Promise<Outcome> {
-  const res = await fetch(`/api/books/${book.id}`, {
-    method: "DELETE",
+// Changes a bookshelf membership. A removal 404 means the book is unavailable.
+async function changeMembership(
+  book: Book,
+  add: boolean,
+  shared: boolean,
+): Promise<Outcome> {
+  const res = await fetch(`/api/${shared ? "bookshelf" : "books"}/${book.id}`, {
+    method: add ? "PUT" : "DELETE",
   });
+  if (add) {
+    return res.ok
+      ? { ok: true, text: `Added ${book.title} to My Bookshelf.` }
+      : {
+          ok: false,
+          text: `${book.title} could not be added to My Bookshelf (${res.status}). Please try again.`,
+        };
+  }
   if (res.ok || res.status === 404) {
     return { ok: true, text: `Removed ${book.title} from My Bookshelf.` };
   }
@@ -134,10 +147,12 @@ function DeleteDialog({
 // Keep the trigger mounted while the menu and confirmation come and go.
 function CardMenu({
   book,
-  onDelete,
+  onAction,
+  add,
 }: {
   book: Book;
-  onDelete: (button: HTMLButtonElement) => void;
+  add: boolean;
+  onAction: (button: HTMLButtonElement) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -204,11 +219,11 @@ function CardMenu({
             type="button"
             onClick={() => {
               setOpen(false);
-              if (button.current) onDelete(button.current);
+              if (button.current) onAction(button.current);
             }}
-            className="w-full rounded px-3 py-2 text-left text-red-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)]"
+            className={`w-full rounded px-3 py-2 text-left hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)] ${add ? "" : "text-red-700"}`}
           >
-            Remove from My Bookshelf
+            {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>
         </div>
       )}
@@ -259,10 +274,38 @@ function Cover({ book }: { book: Book }) {
   );
 }
 
-export function LibraryPage() {
+export function BookshelfPage() {
+  return <LibraryPage shared={false} />;
+}
+
+export function SharedLibraryPage() {
+  return <LibraryPage shared />;
+}
+
+function LibraryPage({ shared }: { shared: boolean }) {
   const queryClient = useQueryClient();
-  const books = useQuery({ queryKey: ["books"], queryFn: fetchBooks });
-  const continuing = continueReadingBook(books.data ?? []);
+  const shelf = useQuery({
+    queryKey: ["books"],
+    queryFn: () => fetchBooks("/api/books"),
+    enabled: !shared,
+  });
+  // The books query prefix also lets accepted position saves refresh activity.
+  const catalog = useQuery({
+    queryKey: ["books", "catalog"],
+    queryFn: () => fetchBooks("/api/library/books"),
+  });
+  const books = shared ? catalog : shelf;
+  const continuing = shared
+    ? undefined
+    : continueReadingBook(catalog.data ?? []);
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  const visibleBooks = books.data?.filter(
+    (book) =>
+      !shared ||
+      book.title.toLowerCase().includes(term) ||
+      book.authors.some((author) => author.toLowerCase().includes(term)),
+  );
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -305,12 +348,12 @@ export function LibraryPage() {
   const deleteTrigger = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState<Book | null>(null);
 
-  async function onDeleteConfirmed(book: Book) {
+  async function updateMembership(book: Book, add = false) {
     setConfirming(null);
     setOutcome(null);
     let result: Outcome;
     try {
-      result = await removeBook(book);
+      result = await changeMembership(book, add, shared);
     } catch {
       result = {
         ok: false,
@@ -319,11 +362,10 @@ export function LibraryPage() {
     }
     setOutcome(result);
     if (result.ok) {
-      queryClient.setQueryData<Book[]>(["books"], (list) =>
-        list?.filter((b) => b.id !== book.id),
-      );
+      // Invalidation reads the current session even if this response belongs to
+      // a user who has already signed out.
+      await queryClient.invalidateQueries({ queryKey: ["books"] });
     }
-    await queryClient.invalidateQueries({ queryKey: ["books"] });
   }
 
   async function runImport(file: File) {
@@ -378,8 +420,11 @@ export function LibraryPage() {
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id={`${id}-heading`} className="text-lg font-semibold">
-            Library
+            {shared ? "Library" : "My Bookshelf"}
           </h2>
+          <Link to={shared ? "/" : "/library"} className="underline">
+            {shared ? "My Bookshelf" : "Library"}
+          </Link>
           <button
             type="button"
             className="rounded bg-[var(--action-accent)] px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-accent)] disabled:cursor-wait"
@@ -408,13 +453,28 @@ export function LibraryPage() {
             {outcome.text}
           </p>
         )}
-        {books.isError && (
+        {shared && (
+          <label className="flex flex-col gap-1">
+            Search Library
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="rounded border border-stone-400 p-2"
+            />
+          </label>
+        )}
+        {(books.isError || catalog.isError) && (
           <p role="alert" className="text-red-700">
             The library could not be loaded. Please reload the page.
           </p>
         )}
         {books.data?.length === 0 && (
-          <p>No books yet. Import an EPUB to start reading.</p>
+          <p>
+            {shared
+              ? "No books in Library yet."
+              : "No books yet. Import an EPUB to start reading."}
+          </p>
         )}
         {continuing && (
           <section
@@ -466,7 +526,10 @@ export function LibraryPage() {
             </div>
           </section>
         )}
-        {books.data && books.data.length > 0 && (
+        {shared && books.data?.length && visibleBooks?.length === 0 ? (
+          <p>No matching books.</p>
+        ) : null}
+        {visibleBooks && visibleBooks.length > 0 && (
           <>
             <h2 id={`${id}-all-books`} className="text-lg font-semibold">
               All books
@@ -475,7 +538,7 @@ export function LibraryPage() {
               aria-labelledby={`${id}-all-books`}
               className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4"
             >
-              {books.data.map((book) => (
+              {visibleBooks.map((book) => (
                 <li
                   key={book.id}
                   className="group flex min-w-0 max-w-[180px] flex-col gap-1"
@@ -505,7 +568,13 @@ export function LibraryPage() {
                   </Link>
                   <CardMenu
                     book={book}
-                    onDelete={(button) => {
+                    add={shared && !book.inBookshelf}
+                    onAction={(button) => {
+                      if (shared && !book.inBookshelf) {
+                        button.focus();
+                        void updateMembership(book, true);
+                        return;
+                      }
                       deleteTrigger.current = button;
                       setConfirming(book);
                     }}
@@ -522,7 +591,7 @@ export function LibraryPage() {
           setConfirming(null);
           deleteTrigger.current?.focus();
         }}
-        onConfirm={onDeleteConfirmed}
+        onConfirm={(book) => void updateMembership(book)}
       />
     </div>
   );

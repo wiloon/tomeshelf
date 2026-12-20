@@ -5,7 +5,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import { SetupPage, SignInPage } from "./auth";
-import { LibraryPage } from "./library";
+import { BookshelfPage, SharedLibraryPage } from "./library";
 import { ReaderPage } from "./reader";
 import { ResumePage } from "./resume";
 import { Shell } from "./shell";
@@ -15,7 +15,13 @@ const rootRoute = createRootRoute({ component: Shell });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: LibraryPage,
+  component: BookshelfPage,
+});
+
+const libraryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/library",
+  component: SharedLibraryPage,
 });
 
 const setupRoute = createRoute({
@@ -46,6 +52,7 @@ const readRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  libraryRoute,
   setupRoute,
   signInRoute,
   resumeRoute,

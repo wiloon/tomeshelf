@@ -21,7 +21,9 @@ const books = Array.from({ length: 12 }, (_, i) => ({
 
 test.describe("library layout", () => {
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/books", (route) => route.fulfill({ json: books }));
+    await page.route(/\/api\/(library\/)?books$/, (route) =>
+      route.fulfill({ json: books }),
+    );
     await page.route("**/api/books/*/thumbnail", (route) =>
       route.fulfill({
         contentType: "image/svg+xml",
@@ -34,6 +36,35 @@ test.describe("library layout", () => {
     ).toHaveCount(12);
   });
 
+  test("shared library navigation searches catalog in order", async ({
+    page,
+  }) => {
+    await page.route("**/api/library/books", (route) =>
+      route.fulfill({ json: books }),
+    );
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+    await expect(page).toHaveURL(/\/library$/);
+    const search = page.getByRole("searchbox", { name: "Search Library" });
+    const links = page
+      .getByRole("list", { name: "All books" })
+      .getByRole("link");
+    await search.fill("a. WRITER");
+    await expect(links).toHaveCount(11);
+    await expect(links.first()).toContainText(books[1].title);
+    await search.fill("extraordinary");
+    await expect(links).toHaveCount(1);
+    await search.fill("missing title");
+    await expect(page.getByText("No matching books.")).toBeVisible();
+    await page.route("**/api/library/books", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.reload();
+    await expect(page.getByText("No books in Library yet.")).toBeVisible();
+    await expect(page.getByText("No matching books.")).toHaveCount(0);
+    await page.getByRole("link", { name: "My Bookshelf" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
   test("the grid is headed and labelled All books only when books exist", async ({
     page,
   }) => {
@@ -43,7 +74,9 @@ test.describe("library layout", () => {
     await expect(
       page.getByRole("list", { name: "All books" }).getByRole("listitem"),
     ).toHaveCount(12);
-    await page.route("**/api/books", (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/(library\/)?books$/, (route) =>
+      route.fulfill({ json: [] }),
+    );
     await page.reload();
     await expect(
       page.getByText("No books yet. Import an EPUB to start reading."),
@@ -104,7 +137,7 @@ test.describe("library layout", () => {
   test("cover bars expose progress without visible percentages on light and dark covers", async ({
     page,
   }) => {
-    await page.route("**/api/books", (route) =>
+    await page.route(/\/api\/(library\/)?books$/, (route) =>
       route.fulfill({
         json: [
           {
@@ -181,7 +214,7 @@ test.describe("library layout", () => {
     }) => {
       const now = Date.UTC(2026, 10, 17, 12);
       await page.clock.setFixedTime(now);
-      await page.route("**/api/books", (route) =>
+      await page.route(/\/api\/(library\/)?books$/, (route) =>
         route.fulfill({
           json: [{ ...books[0], progress, savedAt: now - 172_800_000 }],
         }),
@@ -201,7 +234,7 @@ test.describe("library layout", () => {
   test("continue reading wraps its content and features a cover at least as wide as grid covers", async ({
     page,
   }) => {
-    await page.route("**/api/books", (route) =>
+    await page.route(/\/api\/(library\/)?books$/, (route) =>
       route.fulfill({
         json: books.map((book, i) => ({
           ...book,
@@ -292,7 +325,7 @@ test.describe("library layout", () => {
   test("continue reading selects the newest import on tied saves and fits above the grid on a phone", async ({
     page,
   }) => {
-    await page.route("**/api/books", (route) =>
+    await page.route(/\/api\/(library\/)?books$/, (route) =>
       route.fulfill({
         json: books.map((book, i) => ({
           ...book,
@@ -379,7 +412,7 @@ readingTest(
       .getByRole("navigation", { name: "Reading order" })
       .getByRole("button", { name: "Next" })
       .click();
-    await page.getByRole("link", { name: "Library", exact: true }).click();
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
     await expect(
       card.getByRole("heading", {
         name: "A Hand-Made Reading Book",
@@ -397,7 +430,7 @@ readingTest(
       .getByRole("button", { name: "Next" })
       .click();
     // Leave inside the debounce so this exercises the departing save and refetch.
-    await page.getByRole("link", { name: "Library", exact: true }).click();
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
     await expect(
       card.getByRole("heading", {
         name: "A Hand-Made Book of Chapters",
@@ -446,7 +479,9 @@ readingTest(
           }, saved.locations.cssSelector),
         )
         .toBe(true);
-      await page.getByRole("link", { name: "Library", exact: true }).click();
+      await page
+        .getByRole("link", { name: "My Bookshelf", exact: true })
+        .click();
       await expect(card).toBeVisible();
     }
   },

@@ -113,7 +113,7 @@ for (const dismissal of ["Escape", "outside click"]) {
     if (dismissal === "Escape") {
       await page.keyboard.press("Escape");
     } else {
-      await page.getByRole("heading", { name: "Library", exact: true }).click();
+      await page.getByRole("heading", { name: "My Bookshelf", exact: true }).click();
     }
     await expect(page.getByRole("menu")).toBeHidden();
     await expect(menuButton(page)).toBeFocused();

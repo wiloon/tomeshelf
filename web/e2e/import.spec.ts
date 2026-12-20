@@ -178,7 +178,7 @@ test("library heading has an accessible primary action without mobile overflow",
       ),
     ).toBe(true);
     const heading = await page
-      .getByRole("heading", { name: "Library", exact: true })
+      .getByRole("heading", { name: "My Bookshelf", exact: true })
       .boundingBox();
     const action = await button.boundingBox();
     expect(heading).not.toBeNull();

@@ -520,7 +520,7 @@ test("each setting changes the reading page through its control, and other pages
     expect(new Set(seen).size, `${part} colour per theme`).toBe(3);
   }
 
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await expect(page).toHaveURL(/\/$/);
   for (const property of [
     "--reading-font-size",
@@ -768,7 +768,7 @@ test("returning to a cached document scrolls its fragment after retained setting
     history.scrollRestoration = "manual";
     document.documentElement.style.overflowAnchor = "none";
   });
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await expect(
     page.getByRole("button", { name: "Import EPUB", exact: true }),
   ).toBeVisible();
@@ -1054,7 +1054,7 @@ test("a change made just before moving within the app, or before closing the pag
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Next" }).click();
   await expect(article(page)).toContainText(documents.epigraph.text);
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await expect(
     page.getByRole("button", { name: "Import EPUB", exact: true }),
   ).toBeVisible();
@@ -1366,7 +1366,7 @@ test("a load started during a save cannot overwrite the saved choice", async ({
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await expect.poll(() => puts.length).toBe(1);
   const gets = await hold(page, "GET");
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.getByRole("link", { name: new RegExp(title) }).click();
   await expect.poll(() => gets.length).toBe(1);
   const old = await gets[0].fetch();
@@ -1390,7 +1390,7 @@ test("a failed save cannot follow a different user into their session", async ({
   const panel = await openSettings(page);
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await expect(panel.getByText("Not saved")).toBeVisible();
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.locator("header [aria-haspopup=menu]").click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -1433,7 +1433,7 @@ test("signing out discards saves waiting behind an in-flight save", async ({
   await increase.click();
   await expect.poll(() => puts.length).toBe(1);
   await increase.click();
-  await page.getByRole("link", { name: "Library" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.locator("header [aria-haspopup=menu]").click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();

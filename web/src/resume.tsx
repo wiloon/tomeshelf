@@ -14,7 +14,7 @@ function Problem({ text }: { text: string }) {
         {text}
       </p>
       <Link to="/" className="underline">
-        Back to the library
+        Back to My Bookshelf
       </Link>
     </div>
   );

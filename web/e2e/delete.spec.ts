@@ -195,7 +195,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   await page.getByRole("link", { name: new RegExp(a.title) }).click();
   await expect(article).toContainText("CHAPTER I.");
   const idA = new URL(page.url()).pathname.split("/")[2];
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
 
   await item(a.title).hover();
   await item(a.title)
@@ -246,7 +246,7 @@ test("removing from My Bookshelf keeps progress and resume after reimport", asyn
     await page.request.get(`/api/books/${id}/position`)
   ).json();
   expect(position.locations.progression).toBeGreaterThan(0);
-  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   const progress = entry(page, bookTitle).getByRole("progressbar");
   const value = await progress.getAttribute("aria-valuenow");
   await expect(
@@ -271,13 +271,13 @@ test("removing from My Bookshelf keeps progress and resume after reimport", asyn
   await expect(entry(page, bookTitle)).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
-  ).toHaveCount(0);
-  await importBook();
-  await expect(progress).toHaveAttribute("aria-valuenow", value ?? "");
-  await expect(
-    page.getByRole("region", { name: "Continue reading" }),
   ).toBeVisible();
-  await entry(page, bookTitle).getByRole("link").click();
+  const activity = page.getByRole("region", { name: "Continue reading" });
+  await expect(activity.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    value ?? "",
+  );
+  await activity.getByRole("link", { name: "Resume", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   const offset = () =>
     page.locator("#tomeshelf-content").evaluate((el) => el.scrollLeft);
