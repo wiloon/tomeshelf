@@ -276,7 +276,9 @@ test("switching members on one page keeps reading state personal", async ({
     await page.getByRole("button", { name: from, exact: true }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByLabel("Username").fill(to);
-    await page.getByLabel("Password").fill("member password");
+    await page
+      .getByLabel("Password")
+      .fill(to === "admin" ? "admin password" : "member password");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(
       page.getByRole("button", { name: to, exact: true }),
@@ -471,4 +473,87 @@ test("switching members on one page keeps reading state personal", async ({
     "data-session-test",
     "same-page",
   );
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  const actions = page.getByRole("button", {
+    name: /More actions for A Hand-Made/,
+  });
+  await actions.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Remove from Library" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await switchTo("alice", "bob");
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Add to My Bookshelf" }).click();
+  await expect(page.getByRole("status")).toContainText("Added");
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await expect(book).toBeVisible();
+  await switchTo("bob", "admin");
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Remove from Library" }).click();
+  let deleted = () => {};
+  const deletionHeld = new Promise<void>((resolve) => {
+    deleted = resolve;
+  });
+  let deliver = () => {};
+  const delivery = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  await page.route("**/api/library/books/*", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    const response = await route.fetch();
+    expect(response.status()).toBe(204);
+    deleted();
+    await delivery;
+    await route.fulfill({ response });
+  });
+  await page
+    .getByRole("dialog", { name: "Remove from Library" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await deletionHeld;
+  await switchTo("admin", "bob");
+  await expect(
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
+  ).toBeVisible();
+  const refreshed = page.waitForResponse(
+    (res) =>
+      res.url().endsWith("/api/books") && res.request().method() === "GET",
+  );
+  deliver();
+  expect((await refreshed).status()).toBe(200);
+  await expect(page.getByText(/Removed .* from Library/)).toHaveCount(0);
+  await expect(book).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByText("No books in Library yet.")).toBeVisible();
+  await switchTo("bob", "alice");
+  await expect(
+    page.getByText(
+      "No books yet. Browse Library or import an EPUB to start reading.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByText("No books in Library yet.")).toBeVisible();
+  await importBook();
+  expect(await savedPosition()).toBe(alicePosition);
+  await book.click();
+  await expect(article).toContainText("Document Two");
+  await switchTo("alice", "bob");
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(book).toBeVisible();
+  await actions.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Remove from Library" }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Add to My Bookshelf" }).click();
+  await expect(page.getByRole("status")).toContainText("Added");
+  expect(await savedPosition()).toBe("OEBPS/text/one.xhtml");
+  await book.click();
+  await expect(article).toContainText("Document One");
 });
