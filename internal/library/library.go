@@ -54,6 +54,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 
 // Store keeps the library's metadata. *store.Store implements it.
 type Store interface {
+	Catalog(ctx context.Context, username string) ([]store.CatalogBook, error)
 	AddBook(ctx context.Context, username string, b store.Book) (store.Book, error)
 	Books(ctx context.Context, username string) ([]store.Book, error)
 	Book(ctx context.Context, username string, id string) (store.Book, error)
@@ -121,6 +122,11 @@ func (l *Library) Books(ctx context.Context, username string) ([]store.Book, err
 	return l.store.Books(ctx, username)
 }
 
+// Catalog returns the shared library with the user's bookshelf memberships.
+func (l *Library) Catalog(ctx context.Context, username string) ([]store.CatalogBook, error) {
+	return l.store.Catalog(ctx, username)
+}
+
 // Import stages the EPUB read from r, reads its metadata and adds it to the
 // user's library. The original is renamed into books/ before its row is
 // inserted, both under its SHA-256's lock, which Delete also takes, so a row
@@ -171,6 +177,18 @@ type LeftoverError struct{ Err error }
 
 func (e *LeftoverError) Error() string { return "book deleted, files left behind: " + e.Err.Error() }
 func (e *LeftoverError) Unwrap() error { return e.Err }
+
+// requireAvailable checks whether the shared catalog names the original.
+func (l *Library) requireAvailable(ctx context.Context, id string) error {
+	named, err := l.store.BookFileNamed(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !named {
+		return store.ErrUnknownBook
+	}
+	return nil
+}
 
 // Book returns a book only while it is in the user's library.
 func (l *Library) Book(ctx context.Context, username, id string) (store.Book, error) {

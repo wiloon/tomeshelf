@@ -70,6 +70,20 @@ func (s *site) listBooks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// listCatalog answers the shared library for a signed-in user.
+func (s *site) listCatalog(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	books, err := s.books.Catalog(r.Context(), user)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, books)
+}
+
 // importBook adds the EPUB in the request body to the signed-in user's
 // library. The session is checked before the body is read, and a body over
 // the cap is refused before it is stored.
@@ -148,8 +162,8 @@ func (s *site) deleteBook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// thumbnail answers the cover thumbnail of a book in the signed-in user's
-// library. The session and the book's owner are checked before anything is
+// thumbnail answers the cover thumbnail of a book in the shared library.
+// The session and catalog availability are checked before anything is
 // read, on every request, so neither a thumbnail cached on the server nor a
 // conditional request from a browser cache bypasses them. Browsers must
 // revalidate before each reuse, and shared caches must not store it.
@@ -180,8 +194,8 @@ func (s *site) thumbnail(w http.ResponseWriter, r *http.Request) {
 	serveRevalidated(w, r, "image/jpeg", thumb)
 }
 
-// manifest answers the RWPM manifest of a book in the signed-in user's
-// library, with the session and owner checked as for the thumbnail.
+// manifest answers the RWPM manifest of a book in the shared library,
+// with the session and availability checked as for the thumbnail.
 func (s *site) manifest(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.requireUser(w, r)
 	if !ok {
@@ -206,8 +220,8 @@ func (s *site) manifest(w http.ResponseWriter, r *http.Request) {
 	serveRevalidated(w, r, "application/webpub+json", m)
 }
 
-// packageFile answers one file of the package of a book in the signed-in
-// user's library as stored, with the session and owner checked as for the
+// packageFile answers one file of the package of a book in the shared
+// library as stored, with the session and availability checked as for the
 // thumbnail. The file is only data for the Navigator: it is sandboxed so that
 // opening it directly runs no script in tomeshelf's origin (ADR-0004).
 func (s *site) packageFile(w http.ResponseWriter, r *http.Request) {

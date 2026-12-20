@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"path/filepath"
 
 	"github.com/readium/go-toolkit/pkg/util/url"
 
@@ -30,10 +31,11 @@ var ErrBadHref = errors.New("href is not in the reading order")
 // when the user's library has no such book, and ErrBadHref when href names no
 // reading-order document.
 func (l *Library) TotalProgression(ctx context.Context, username string, id string, href string, progression float64) (float64, error) {
-	original, err := l.original(ctx, username, id)
+	book, err := l.store.Book(ctx, username, id)
 	if err != nil {
 		return 0, err
 	}
+	original := filepath.Join(l.booksDir, book.ID+".epub")
 	publication, err := open(ctx, original)
 	if err != nil {
 		return 0, err

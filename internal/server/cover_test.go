@@ -277,7 +277,7 @@ func requireNoImage(t *testing.T, res *http.Response, status int) {
 	}
 }
 
-func TestThumbnailsAreServedOnlyToTheSignedInOwner(t *testing.T) {
+func TestThumbnailsAreServedToSignedInMembers(t *testing.T) {
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
 	other := e.otherUser(t, "other")
@@ -288,7 +288,7 @@ func TestThumbnailsAreServedOnlyToTheSignedInOwner(t *testing.T) {
 	t.Run("before a thumbnail exists", func(t *testing.T) {
 		requireNoImage(t, e.thumbnail(t, id, nil, ""), http.StatusUnauthorized)
 		requireNoImage(t, e.thumbnail(t, id, forged, ""), http.StatusUnauthorized)
-		requireNoImage(t, e.thumbnail(t, othersID, admin, ""), http.StatusNotFound)
+
 		requireNoImage(t, e.thumbnail(t, absentID, admin, ""), http.StatusNotFound)
 		requireNoImage(t, e.get(t, "/api/books/abc/thumbnail", admin), http.StatusNotFound)
 		if files := e.cacheFiles(t); len(files) != 0 {
@@ -305,12 +305,13 @@ func TestThumbnailsAreServedOnlyToTheSignedInOwner(t *testing.T) {
 		for _, inm := range []string{"", etag} {
 			requireNoImage(t, e.thumbnail(t, id, nil, inm), http.StatusUnauthorized)
 			requireNoImage(t, e.thumbnail(t, id, forged, inm), http.StatusUnauthorized)
-			requireNoImage(t, e.thumbnail(t, id, other, inm), http.StatusNotFound)
+
 		}
 		if got := e.cacheFiles(t); !maps.Equal(got, cached) {
 			t.Error("cache/ changed after refused requests")
 		}
-		requireStatus(t, e.thumbnail(t, id, admin, etag), http.StatusNotModified)
+		requireStatus(t, e.thumbnail(t, id, other, etag), http.StatusNotModified)
+		requireThumbnail(t, e.thumbnail(t, othersID, admin, ""), 600, 900)
 	})
 }
 

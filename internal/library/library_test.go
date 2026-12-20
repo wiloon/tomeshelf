@@ -390,17 +390,17 @@ func TestDeletionsRacingImportsAndThumbnailsKeepRowsAndFilesTogether(t *testing.
 	}
 }
 
-// heldBook holds the first Book call armed by hold until release is closed,
+// heldAvailability holds the first BookFileNamed call armed by hold until release is closed,
 // after the store has answered it.
-type heldBook struct {
+type heldAvailability struct {
 	*store.Store
 	hold     *atomic.Bool
 	entered  chan struct{}
 	released chan struct{}
 }
 
-func (h heldBook) Book(ctx context.Context, username string, id string) (store.Book, error) {
-	b, err := h.Store.Book(ctx, username, id)
+func (h heldAvailability) BookFileNamed(ctx context.Context, id string) (bool, error) {
+	b, err := h.Store.BookFileNamed(ctx, id)
 	if h.hold.Swap(false) {
 		close(h.entered)
 		<-h.released
@@ -409,7 +409,7 @@ func (h heldBook) Book(ctx context.Context, username string, id string) (store.B
 }
 
 func TestAThumbnailRacingADeleteAndReimportCachesTheCover(t *testing.T) {
-	h := heldBook{hold: &atomic.Bool{}, entered: make(chan struct{}), released: make(chan struct{})}
+	h := heldAvailability{hold: &atomic.Bool{}, entered: make(chan struct{}), released: make(chan struct{})}
 	tl := newLibrary(t, func(st *store.Store) Store {
 		h.Store = st
 		return h

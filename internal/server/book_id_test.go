@@ -97,6 +97,11 @@ func (c countingStore) Book(ctx context.Context, username, id string) (store.Boo
 	return c.Store.Book(ctx, username, id)
 }
 
+func (c countingStore) BookFileNamed(ctx context.Context, id string) (bool, error) {
+	c.calls.Add(1)
+	return c.Store.BookFileNamed(ctx, id)
+}
+
 func (c countingStore) DeleteBook(ctx context.Context, username, id string, keepPosition bool) error {
 	c.calls.Add(1)
 	return c.Store.DeleteBook(ctx, username, id, keepPosition)

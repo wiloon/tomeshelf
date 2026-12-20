@@ -265,6 +265,38 @@ func (s *Store) Books(ctx context.Context, username string) ([]Book, error) {
 	return books, nil
 }
 
+// CatalogBook describes an available book and the requesting user's membership.
+type CatalogBook struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Authors     []string `json:"authors"`
+	InBookshelf bool     `json:"inBookshelf"`
+	ImportedAt  *int64   `json:"importedAt,omitempty"`
+}
+
+// Catalog returns every available book, ordered by ID.
+func (s *Store) Catalog(ctx context.Context, username string) ([]CatalogBook, error) {
+	rows, err := s.q.ListCatalogBooks(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	books := make([]CatalogBook, 0, len(rows))
+	for _, row := range rows {
+		b := CatalogBook{ID: row.ID, Title: row.Title, InBookshelf: row.ImportedAt.Valid}
+		if err := json.Unmarshal([]byte(row.Authors), &b.Authors); err != nil {
+			return nil, fmt.Errorf("book %s authors: %w", row.ID, err)
+		}
+		if b.Authors == nil {
+			b.Authors = []string{}
+		}
+		if row.ImportedAt.Valid {
+			b.ImportedAt = &row.ImportedAt.Int64
+		}
+		books = append(books, b)
+	}
+	return books, nil
+}
+
 // Book returns the book with the id in the user's library, or ErrUnknownBook
 // when the user's library has no such book.
 func (s *Store) Book(ctx context.Context, username string, id string) (Book, error) {

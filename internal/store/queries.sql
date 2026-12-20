@@ -51,6 +51,13 @@ JOIN catalog_books ON catalog_books.id = bookshelf_memberships.id
 WHERE users.username = ?
 ORDER BY catalog_books.title COLLATE NOCASE, bookshelf_memberships.id;
 
+-- name: ListCatalogBooks :many
+SELECT catalog_books.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
+FROM catalog_books
+LEFT JOIN bookshelf_memberships ON bookshelf_memberships.id = catalog_books.id
+AND bookshelf_memberships.user_id = (SELECT id FROM users WHERE username = ?)
+ORDER BY catalog_books.id;
+
 -- name: GetBook :one
 SELECT bookshelf_memberships.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
 FROM bookshelf_memberships JOIN users ON users.id = bookshelf_memberships.user_id

@@ -541,6 +541,49 @@ func (q *Queries) ListBooksWithProgress(ctx context.Context, username string) ([
 	return items, nil
 }
 
+const listCatalogBooks = `-- name: ListCatalogBooks :many
+SELECT catalog_books.id, catalog_books.title, catalog_books.authors, bookshelf_memberships.imported_at
+FROM catalog_books
+LEFT JOIN bookshelf_memberships ON bookshelf_memberships.id = catalog_books.id
+AND bookshelf_memberships.user_id = (SELECT id FROM users WHERE username = ?)
+ORDER BY catalog_books.id
+`
+
+type ListCatalogBooksRow struct {
+	ID         string
+	Title      string
+	Authors    string
+	ImportedAt sql.NullInt64
+}
+
+func (q *Queries) ListCatalogBooks(ctx context.Context, username string) ([]ListCatalogBooksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCatalogBooks, username)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCatalogBooksRow
+	for rows.Next() {
+		var i ListCatalogBooksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Authors,
+			&i.ImportedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putReadingSettings = `-- name: PutReadingSettings :execrows
 INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines)
 SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8

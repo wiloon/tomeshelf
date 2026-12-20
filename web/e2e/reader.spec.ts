@@ -469,7 +469,7 @@ test("a Gutenberg-style document holding several chapters renders as one scroll"
   await expect(article(page)).toContainText("A short note.");
 });
 
-test("a malicious book runs nothing and leaves nothing dangerous in the article", async ({
+test("a shared malicious book runs nothing and leaves nothing dangerous in the article", async ({
   page,
   context,
 }) => {
@@ -486,6 +486,28 @@ test("a malicious book runs nothing and leaves nothing dangerous in the article"
     title: "A Hand-Made Malicious Book",
     text: "Malicious Document One",
   });
+  expect(
+    (
+      await page.request.post("/api/admin/accounts", {
+        data: { username: "member", password: "member password" },
+      })
+    ).status(),
+  ).toBe(201);
+  await page.request.delete("/api/session");
+  expect(
+    (
+      await page.request.post("/api/session", {
+        data: { username: "member", password: "member password" },
+      })
+    ).status(),
+  ).toBe(204);
+  await saveScrollLayout(page);
+  expect(await (await page.request.get("/api/books")).json()).toEqual([]);
+  await page.goto(`/books/${id}/read/1`);
+  await expect(page.locator('meta[name="tomeshelf:book"]')).toHaveAttribute(
+    "content",
+    id,
+  );
   const documents = [
     { n: 1, text: "Malicious Document One" },
     { n: 2, text: "Malicious Document Two" },
@@ -569,6 +591,7 @@ test("a malicious book runs nothing and leaves nothing dangerous in the article"
   expect(await page.evaluate(() => "__pwned" in window)).toBe(false);
   expect(dialogs).toEqual([]);
   expect(popups).toEqual([]);
+  expect(await (await page.request.get("/api/books")).json()).toEqual([]);
 });
 
 test("the table of contents lists the book's entries, nested, at phone and desktop widths", async ({
