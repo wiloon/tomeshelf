@@ -477,3 +477,56 @@ func TestSignedOutImportAndListAnswer401AndStoreNothing(t *testing.T) {
 	e.setup(t)
 	t.Run("after setup", check)
 }
+
+func TestSharedLibraryCatalog(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	other := e.otherUser(t, "other")
+	const endpoint = "/api/library/books"
+	requireJSONError(t, e.get(t, endpoint), http.StatusUnauthorized)
+	requireStatus(t, e.get(t, endpoint, admin), http.StatusOK)
+	if got := strings.TrimSpace(body(t, e.get(t, endpoint, admin))); got != "[]" {
+		t.Fatalf("empty catalog = %s", got)
+	}
+	shared := coverEPUB(t, "Shared", nil)
+	now := e.store.Now()
+	e.store.Now = func() time.Time { return now }
+	id := e.importedID(t, admin, shared)
+	e.store.Now = func() time.Time { return now.Add(time.Second) }
+	e.importedID(t, other, shared)
+	own := e.importedID(t, admin, coverEPUB(t, "Own", nil))
+	for _, cookie := range []*http.Cookie{admin, other} {
+		res := e.get(t, endpoint, cookie)
+		requireStatus(t, res, http.StatusOK)
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(body(t, res)), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0]["id"].(string) >= rows[1]["id"].(string) {
+			t.Fatalf("catalog = %v", rows)
+		}
+		personal := map[string]int64{}
+		for _, b := range e.books(t, cookie) {
+			personal[b.ID] = b.ImportedAt
+		}
+		for _, row := range rows {
+			rowID := row["id"].(string)
+			stamp, member := personal[rowID]
+			if row["inBookshelf"] != member {
+				t.Fatalf("membership = %v", row)
+			}
+			if member && row["importedAt"] != float64(stamp) {
+				t.Fatalf("timestamp = %v", row)
+			}
+			if _, present := row["importedAt"]; !member && present {
+				t.Fatalf("leaked timestamp: %v", row)
+			}
+			if _, ok := row["authors"].([]any); !ok {
+				t.Fatalf("authors = %v", row)
+			}
+			if rowID == id && row["title"] != "Shared" || rowID == own && row["title"] != "Own" {
+				t.Fatalf("title = %v", row)
+			}
+		}
+	}
+}

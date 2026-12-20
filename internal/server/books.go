@@ -70,6 +70,20 @@ func (s *site) listBooks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// listCatalog answers the shared library for a signed-in user.
+func (s *site) listCatalog(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	books, err := s.books.Catalog(r.Context(), user)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, books)
+}
+
 // importBook adds the EPUB in the request body to the signed-in user's
 // library. The session is checked before the body is read, and a body over
 // the cap is refused before it is stored.

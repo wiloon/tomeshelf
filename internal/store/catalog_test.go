@@ -25,6 +25,16 @@ func TestSharedCatalogAndBookshelfMemberships(t *testing.T) {
 	}
 	defer db.Close()
 	mustExec(t, db, `INSERT INTO catalog_books (id,title,authors) VALUES (?, 'Shared', '[]')`, shaShared)
+	for _, user := range []string{"ada", "bob"} {
+		books, err := st.Catalog(ctx, user)
+		if err != nil || len(books) != 1 {
+			t.Fatalf("catalog for %s = %v, %v", user, books, err)
+		}
+		b := books[0]
+		if b.ID != shaShared || b.Title != "Shared" || b.InBookshelf || b.ImportedAt != nil || b.Authors == nil || len(b.Authors) != 0 {
+			t.Fatalf("zero-membership book = %+v", b)
+		}
+	}
 	for id, want := range map[string]bool{shaShared: true, shaOwn: false} {
 		if got, err := st.BookFileNamed(ctx, id); err != nil || got != want {
 			t.Fatalf("BookFileNamed(%s) = %v, %v; want %v", id, got, err, want)

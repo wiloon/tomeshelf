@@ -54,6 +54,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 
 // Store keeps the library's metadata. *store.Store implements it.
 type Store interface {
+	Catalog(ctx context.Context, username string) ([]store.CatalogBook, error)
 	AddBook(ctx context.Context, username string, b store.Book) (store.Book, error)
 	Books(ctx context.Context, username string) ([]store.Book, error)
 	Book(ctx context.Context, username string, id string) (store.Book, error)
@@ -119,6 +120,11 @@ func Open(dataDir string, st Store) (*Library, error) {
 // Books returns the user's library.
 func (l *Library) Books(ctx context.Context, username string) ([]store.Book, error) {
 	return l.store.Books(ctx, username)
+}
+
+// Catalog returns the shared library with the user's bookshelf memberships.
+func (l *Library) Catalog(ctx context.Context, username string) ([]store.CatalogBook, error) {
+	return l.store.Catalog(ctx, username)
 }
 
 // Import stages the EPUB read from r, reads its metadata and adds it to the
