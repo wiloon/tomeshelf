@@ -163,7 +163,7 @@ func (s *site) putPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	total, err := s.books.TotalProgression(r.Context(), user, id, body.Href, *body.Locations.Progression)
+	total, err := s.books.TotalProgression(r.Context(), id, body.Href, *body.Locations.Progression)
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrUnknownBook):

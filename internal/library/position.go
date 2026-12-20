@@ -28,14 +28,13 @@ var ErrBadHref = errors.New("href is not in the reading order")
 // TotalProgression returns the book-wide progression for a document href and
 // its within-document progression, weighted by each reading-order document's
 // uncompressed size in the EPUB (ADR-0005). It returns store.ErrUnknownBook
-// when the user's library has no such book, and ErrBadHref when href names no
+// when the shared library has no such book, and ErrBadHref when href names no
 // reading-order document.
-func (l *Library) TotalProgression(ctx context.Context, username string, id string, href string, progression float64) (float64, error) {
-	book, err := l.store.Book(ctx, username, id)
-	if err != nil {
+func (l *Library) TotalProgression(ctx context.Context, id string, href string, progression float64) (float64, error) {
+	if err := l.requireAvailable(ctx, id); err != nil {
 		return 0, err
 	}
-	original := filepath.Join(l.booksDir, book.ID+".epub")
+	original := filepath.Join(l.booksDir, id+".epub")
 	publication, err := open(ctx, original)
 	if err != nil {
 		return 0, err
