@@ -23,10 +23,10 @@ const maxPackageFileBytes = 64 << 20
 var ErrNoFile = errors.New("no such file in the package")
 
 // Manifest returns the RWPM manifest, as JSON, of the book with the id in the
-// user's library. It returns store.ErrUnknownBook, having read no file, when
-// the user's library has no such book.
-func (l *Library) Manifest(ctx context.Context, username string, id string) ([]byte, error) {
-	original, err := l.original(ctx, username, id)
+// shared library. It returns store.ErrUnknownBook, having read no file, when
+// the catalog has no such book.
+func (l *Library) Manifest(ctx context.Context, _ string, id string) ([]byte, error) {
+	original, err := l.sharedOriginal(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -79,17 +79,17 @@ func (l *Library) addTextCounts(epubPath string, links manifest.LinkList) error 
 }
 
 // PackageFile returns the bytes of the file at path in the package of the
-// book with the id in the user's library, as stored, and its media type from
+// book with the id in the shared library, as stored, and its media type from
 // the manifest, or application/octet-stream when the manifest does not list
 // it. path is slash-separated from the package root. It returns
-// store.ErrUnknownBook, having read no file, when the user's library has no
+// store.ErrUnknownBook, having read no file, when the catalog has no
 // such book, and ErrNoFile, having read nothing outside the EPUB, when path
 // is not a file in the package.
-func (l *Library) PackageFile(ctx context.Context, username string, id string, path string) ([]byte, string, error) {
+func (l *Library) PackageFile(ctx context.Context, _ string, id string, path string) ([]byte, string, error) {
 	if !fs.ValidPath(path) || path == "." || strings.Contains(path, `\`) {
 		return nil, "", ErrNoFile
 	}
-	original, err := l.original(ctx, username, id)
+	original, err := l.sharedOriginal(ctx, id)
 	if err != nil {
 		return nil, "", err
 	}
@@ -108,14 +108,13 @@ func (l *Library) PackageFile(ctx context.Context, username string, id string, p
 	return data, mediaType(publication.Manifest, path), nil
 }
 
-// original returns the path of the original EPUB of the book with the id in
-// the user's library.
-func (l *Library) original(ctx context.Context, username string, id string) (string, error) {
-	book, err := l.store.Book(ctx, username, id)
-	if err != nil {
+// sharedOriginal returns the path of the original EPUB of the book with the id in
+// the shared library.
+func (l *Library) sharedOriginal(ctx context.Context, id string) (string, error) {
+	if err := l.requireAvailable(ctx, id); err != nil {
 		return "", err
 	}
-	return filepath.Join(l.booksDir, book.ID+".epub"), nil
+	return filepath.Join(l.booksDir, id+".epub"), nil
 }
 
 // mediaType returns the media type the manifest gives the file at path, or

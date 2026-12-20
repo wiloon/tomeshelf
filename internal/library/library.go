@@ -178,6 +178,18 @@ type LeftoverError struct{ Err error }
 func (e *LeftoverError) Error() string { return "book deleted, files left behind: " + e.Err.Error() }
 func (e *LeftoverError) Unwrap() error { return e.Err }
 
+// requireAvailable checks whether the shared catalog names the original.
+func (l *Library) requireAvailable(ctx context.Context, id string) error {
+	named, err := l.store.BookFileNamed(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !named {
+		return store.ErrUnknownBook
+	}
+	return nil
+}
+
 // Book returns a book only while it is in the user's library.
 func (l *Library) Book(ctx context.Context, username, id string) (store.Book, error) {
 	return l.store.Book(ctx, username, id)

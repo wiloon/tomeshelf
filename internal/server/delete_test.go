@@ -148,10 +148,14 @@ func TestDeletingASharedBookKeepsTheOtherUsersBookOriginalAndCache(t *testing.T)
 	other := e.otherUser(t, "other")
 	adminsID := e.importedID(t, admin, book)
 	othersID := e.importedID(t, other, book)
-	_, thumb := requireThumbnail(t, e.thumbnail(t, othersID, other, ""), 600, 900)
+	etag, thumb := requireThumbnail(t, e.thumbnail(t, othersID, other, ""), 600, 900)
 
 	requireStatus(t, e.deleteBook(t, adminsID, admin), http.StatusNoContent)
-	e.requireGone(t, adminsID, admin)
+	if got := e.books(t, admin); len(got) != 0 {
+		t.Fatalf("bookshelf = %v", got)
+	}
+	requireStatus(t, e.thumbnail(t, adminsID, admin, etag), http.StatusNotModified)
+	requireJSONError(t, e.deleteBook(t, adminsID, admin), http.StatusNotFound)
 	e.requireOnly(t, book)
 	if !e.exists(t, thumbPath(book)) {
 		t.Error("the shared thumbnail was removed")
@@ -161,6 +165,8 @@ func TestDeletingASharedBookKeepsTheOtherUsersBookOriginalAndCache(t *testing.T)
 	}
 
 	requireStatus(t, e.deleteBook(t, othersID, other), http.StatusNoContent)
+	e.requireGone(t, adminsID, admin)
+	requireNoImage(t, e.thumbnail(t, adminsID, admin, etag), http.StatusNotFound)
 	e.requireOnly(t)
 	if files := e.cacheFiles(t); len(files) != 0 {
 		t.Errorf("cache/ = %v after the last deletion, want empty", files)

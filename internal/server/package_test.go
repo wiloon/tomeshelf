@@ -160,7 +160,7 @@ func TestPackageFilesAreServedAsIsWithTheirMediaTypeAndSandboxed(t *testing.T) {
 	}
 }
 
-func TestManifestAndPackageFilesAreServedOnlyToTheSignedInOwner(t *testing.T) {
+func TestManifestAndPackageFilesAreServedToSignedInMembers(t *testing.T) {
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
 	other := e.otherUser(t, "other")
@@ -181,11 +181,15 @@ func TestManifestAndPackageFilesAreServedOnlyToTheSignedInOwner(t *testing.T) {
 			for _, inm := range []string{"", etag} {
 				requireNoImage(t, e.conditionalGet(t, target(id), nil, inm), http.StatusUnauthorized)
 				requireNoImage(t, e.conditionalGet(t, target(id), forged, inm), http.StatusUnauthorized)
-				requireNoImage(t, e.conditionalGet(t, target(id), other, inm), http.StatusNotFound)
-				requireNoImage(t, e.conditionalGet(t, target(othersID), admin, inm), http.StatusNotFound)
+
 				requireNoImage(t, e.conditionalGet(t, target(absentID), admin, inm), http.StatusNotFound)
 			}
-			requireNotModified(t, e.conditionalGet(t, target(id), admin, etag))
+			requireNotModified(t, e.conditionalGet(t, target(id), other, etag))
+			requireStatus(t, e.conditionalGet(t, target(othersID), admin, ""), http.StatusOK)
+			requireStatus(t, e.conditionalGet(t, target(id), other, ""), http.StatusOK)
+			if got := e.books(t, other); len(got) != 1 || got[0].ID != othersID {
+				t.Fatalf("bookshelf = %v", got)
+			}
 		})
 	}
 	requireNoImage(t, e.get(t, "/api/books/abc/manifest", admin), http.StatusNotFound)

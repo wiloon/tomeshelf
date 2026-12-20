@@ -18,8 +18,6 @@ import (
 	"path/filepath"
 
 	"github.com/readium/go-toolkit/pkg/util/url"
-
-	"github.com/wiloon/tomeshelf/internal/store"
 )
 
 // Cover images are untrusted (ADR-0004): only these formats are decoded, the
@@ -45,34 +43,29 @@ func noCover(err error) error {
 }
 
 // Thumbnail returns the JPEG cover thumbnail, at most thumbnailWidth pixels
-// wide, of the book with the id in the user's library. It returns
-// store.ErrUnknownBook, having read no file, when the user's library has no
+// wide, of the book with the id in the shared library. It returns
+// store.ErrUnknownBook, having read no file, when the catalog has no
 // such book, and an ErrNoCover when the book has no usable cover. A thumbnail
 // missing from the cache is made from the original and cached under its
 // SHA-256's lock, once a row is known to still name it; any other failure
 // caches nothing, so the next call tries again.
-func (l *Library) Thumbnail(ctx context.Context, username string, id string) ([]byte, error) {
-	book, err := l.store.Book(ctx, username, id)
-	if err != nil {
+func (l *Library) Thumbnail(ctx context.Context, _ string, id string) ([]byte, error) {
+	if err := l.requireAvailable(ctx, id); err != nil {
 		return nil, err
 	}
-	if thumb, err := l.cachedThumbnail(book.ID); thumb != nil || err != nil {
+	if thumb, err := l.cachedThumbnail(id); thumb != nil || err != nil {
 		return thumb, err
 	}
 
-	unlock := l.locks.lock(book.ID)
+	unlock := l.locks.lock(id)
 	defer unlock()
-	named, err := l.store.BookFileNamed(ctx, book.ID)
-	if err != nil {
+	if err := l.requireAvailable(ctx, id); err != nil {
 		return nil, err
 	}
-	if !named {
-		return nil, store.ErrUnknownBook
-	}
-	if thumb, err := l.cachedThumbnail(book.ID); thumb != nil || err != nil {
+	if thumb, err := l.cachedThumbnail(id); thumb != nil || err != nil {
 		return thumb, err
 	}
-	original := filepath.Join(l.booksDir, book.ID+".epub")
+	original := filepath.Join(l.booksDir, id+".epub")
 	if _, err := os.Stat(original); err != nil {
 		return nil, err
 	}
@@ -81,7 +74,7 @@ func (l *Library) Thumbnail(ctx context.Context, username string, id string) ([]
 		return nil, cerr
 	}
 	if errors.Is(err, ErrNoCover) {
-		if err := l.writeCache(filepath.Join(l.coversDir, book.ID+".none"), nil); err != nil {
+		if err := l.writeCache(filepath.Join(l.coversDir, id+".none"), nil); err != nil {
 			return nil, err
 		}
 		return nil, err
@@ -89,7 +82,7 @@ func (l *Library) Thumbnail(ctx context.Context, username string, id string) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := l.writeCache(filepath.Join(l.coversDir, book.ID+".jpg"), thumb); err != nil {
+	if err := l.writeCache(filepath.Join(l.coversDir, id+".jpg"), thumb); err != nil {
 		return nil, err
 	}
 	return thumb, nil
