@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/wiloon/tomeshelf/internal/library"
@@ -149,12 +148,9 @@ func (s *site) changeMembership(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// deleteBook deletes a book from the signed-in user's library. Another
-// user's book answers 404, as an unknown one does. Once the row is gone the
-// deletion has happened: files that could not be removed are logged and
-// left behind (ADR-0007).
-func (s *site) deleteBook(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireUser(w, r)
+// deleteLibraryBook removes a book globally after administrator authorization.
+func (s *site) deleteLibraryBook(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAdministrator(w, r)
 	if !ok {
 		return
 	}
@@ -162,22 +158,7 @@ func (s *site) deleteBook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.books.Book(r.Context(), user, id); err != nil {
-		if errors.Is(err, store.ErrUnknownBook) {
-			writeError(w, http.StatusNotFound, "not found")
-		} else {
-			s.apiError(w, err)
-		}
-		return
-	}
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	values, present := query["keepPosition"]
-	if err != nil || (present && (len(values) != 1 || (values[0] != "true" && values[0] != "false"))) {
-		writeError(w, http.StatusBadRequest, "keepPosition must be true or false")
-		return
-	}
-	keepPosition := present && values[0] == "true"
-	err = s.books.Delete(r.Context(), user, id, keepPosition)
+	err := s.books.Delete(r.Context(), id)
 	var leftover *library.LeftoverError
 	switch {
 	case err == nil:

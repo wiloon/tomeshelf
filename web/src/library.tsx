@@ -50,24 +50,22 @@ async function importBook(file: File): Promise<Outcome> {
   };
 }
 
-// Deletes one book and returns what to tell the user. A 404 means the book
-// is already gone, which is what the user asked for.
-async function deleteBook(book: Book, keepPosition: boolean): Promise<Outcome> {
-  const query = keepPosition ? "?keepPosition=true" : "";
-  const res = await fetch(`/api/books/${book.id}${query}`, {
+// Removes a bookshelf membership. A 404 means the book is already unavailable.
+async function removeBook(book: Book): Promise<Outcome> {
+  const res = await fetch(`/api/books/${book.id}`, {
     method: "DELETE",
   });
   if (res.ok || res.status === 404) {
-    return { ok: true, text: `Deleted ${book.title}.` };
+    return { ok: true, text: `Removed ${book.title} from My Bookshelf.` };
   }
   return {
     ok: false,
-    text: `${book.title} could not be deleted (${res.status}). Please try again.`,
+    text: `${book.title} could not be removed from My Bookshelf (${res.status}). Please try again.`,
   };
 }
 
-// Asks to confirm deleting book while it is set. Cancel, Escape and a
-// click outside close it without deleting.
+// Asks to confirm removing a book from the bookshelf. Cancel, Escape and a
+// click outside dismiss the dialog.
 function DeleteDialog({
   book,
   onClose,
@@ -75,16 +73,14 @@ function DeleteDialog({
 }: {
   book: Book | null;
   onClose: () => void;
-  onConfirm: (book: Book, keepPosition: boolean) => void;
+  onConfirm: (book: Book) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const keepPosition = useRef<HTMLInputElement>(null);
   const id = useId();
 
   useEffect(() => {
     const dialog = ref.current;
     if (book && !dialog?.open) {
-      if (keepPosition.current) keepPosition.current.checked = false;
       dialog?.showModal();
     } else if (!book && dialog?.open) {
       dialog.close();
@@ -107,24 +103,12 @@ function DeleteDialog({
       {book && (
         <div className="flex flex-col gap-4">
           <h2 id={`${id}-heading`} className="text-lg font-semibold">
-            Delete book
+            Remove from My Bookshelf
           </h2>
           <p className="wrap-anywhere">
-            Delete <strong>{book.title}</strong> from your library? This cannot
-            be undone.
+            Remove <strong>{book.title}</strong> from My Bookshelf? The book
+            remains available in Library. Your reading position is kept.
           </p>
-          {book.progress !== undefined && (
-            <label className="flex items-start gap-2">
-              <input
-                ref={keepPosition}
-                type="checkbox"
-                className="mt-1 shrink-0"
-              />
-              <span>
-                Keep my reading position for when I import this book again
-              </span>
-            </label>
-          )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -135,12 +119,10 @@ function DeleteDialog({
             </button>
             <button
               type="button"
-              onClick={() =>
-                onConfirm(book, keepPosition.current?.checked === true)
-              }
+              onClick={() => onConfirm(book)}
               className="rounded bg-red-700 px-3 py-1.5 text-white"
             >
-              Delete
+              Remove
             </button>
           </div>
         </div>
@@ -226,7 +208,7 @@ function CardMenu({
             }}
             className="w-full rounded px-3 py-2 text-left text-red-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)]"
           >
-            Delete
+            Remove from My Bookshelf
           </button>
         </div>
       )}
@@ -323,12 +305,12 @@ export function LibraryPage() {
   const deleteTrigger = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState<Book | null>(null);
 
-  async function onDeleteConfirmed(book: Book, keepPosition: boolean) {
+  async function onDeleteConfirmed(book: Book) {
     setConfirming(null);
     setOutcome(null);
     let result: Outcome;
     try {
-      result = await deleteBook(book, keepPosition);
+      result = await removeBook(book);
     } catch {
       result = {
         ok: false,

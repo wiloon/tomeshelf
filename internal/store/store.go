@@ -346,31 +346,17 @@ func (s *Store) Book(ctx context.Context, username string, id string) (Book, err
 	return b, nil
 }
 
-// DeleteBook removes the bookshelf membership and any now-unreferenced
-// catalog entry in one transaction.
-// Unless keepPosition is true, it also deletes the user's reading position
-// and tab sequences. It returns ErrUnknownBook, and changes nothing, when
-// the user's library has no such book.
-func (s *Store) DeleteBook(ctx context.Context, username string, id string, keepPosition bool) error {
-	return s.inTx(ctx, func(q *dbq.Queries) error {
-		userID, err := q.DeleteBook(ctx, dbq.DeleteBookParams{ID: id, Username: username})
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrUnknownBook
-		}
-		if err != nil {
-			return err
-		}
-		if err := q.DeleteUnreferencedCatalogBook(ctx, id); err != nil {
-			return err
-		}
-		if keepPosition {
-			return nil
-		}
-		if err := q.DeleteReadingPosition(ctx, dbq.DeleteReadingPositionParams{UserID: userID, BookID: id}); err != nil {
-			return err
-		}
-		return q.DeleteReadingPositionTabs(ctx, dbq.DeleteReadingPositionTabsParams{UserID: userID, BookID: id})
-	})
+// DeleteCatalogBook removes the catalog entry and cascades to all bookshelf
+// memberships in one statement. Reading positions and tab sequences survive.
+func (s *Store) DeleteCatalogBook(ctx context.Context, id string) error {
+	n, err := s.q.DeleteCatalogBook(ctx, id)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrUnknownBook
+	}
+	return nil
 }
 
 // BookFileNamed reports whether the shared catalog names the original.

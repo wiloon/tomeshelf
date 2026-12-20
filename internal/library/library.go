@@ -60,7 +60,7 @@ type Store interface {
 	AddBook(ctx context.Context, username string, b store.Book) (store.Book, error)
 	Books(ctx context.Context, username string) ([]store.Book, error)
 	Book(ctx context.Context, username string, id string) (store.Book, error)
-	DeleteBook(ctx context.Context, username string, id string, keepPosition bool) error
+	DeleteCatalogBook(ctx context.Context, id string) error
 	BookFileNamed(ctx context.Context, id string) (bool, error)
 	ReadingPosition(ctx context.Context, username string, bookID string) (store.ReadingPosition, error)
 	SaveReadingPosition(ctx context.Context, username string, bookID string, tabID string, sequence int64, p store.ReadingPosition) (store.SaveReadingPositionResult, error)
@@ -207,35 +207,19 @@ func (l *Library) RemoveMembership(ctx context.Context, username, id string) err
 	return l.store.RemoveMembership(ctx, username, id)
 }
 
-// Delete deletes the book with the id from the user's library. Once no row
-// names its original any more, it removes the original and its cache
-// files. It returns store.ErrUnknownBook, and changes nothing, when the
-// user's library has no such book, and a *LeftoverError when the row is gone
-// but a file could not be removed. keepPosition retains the user's reading
-// position and tab sequences, independently of the original and cache files.
-func (l *Library) Delete(ctx context.Context, username string, id string, keepPosition bool) error {
-	book, err := l.store.Book(ctx, username, id)
-	if err != nil {
-		return err
-	}
-	unlock := l.locks.lock(book.ID)
+// Delete removes the book from the shared library and all bookshelves.
+// A LeftoverError reports failed cleanup after the catalog deletion commits.
+func (l *Library) Delete(ctx context.Context, id string) error {
+	unlock := l.locks.lock(id)
 	defer unlock()
-	if err := l.store.DeleteBook(ctx, username, id, keepPosition); err != nil {
+	if err := l.store.DeleteCatalogBook(ctx, id); err != nil {
 		return err
-	}
-	ctx = context.WithoutCancel(ctx)
-	named, err := l.store.BookFileNamed(ctx, book.ID)
-	if err != nil {
-		return &LeftoverError{Err: err}
-	}
-	if named {
-		return nil
 	}
 	var errs []error
 	for _, path := range []string{
-		filepath.Join(l.coversDir, book.ID+".jpg"),
-		filepath.Join(l.coversDir, book.ID+".none"),
-		filepath.Join(l.booksDir, book.ID+".epub"),
+		filepath.Join(l.coversDir, id+".jpg"),
+		filepath.Join(l.coversDir, id+".none"),
+		filepath.Join(l.booksDir, id+".epub"),
 	} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)

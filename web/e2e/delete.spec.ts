@@ -69,9 +69,11 @@ async function askToDelete(
   } else {
     await entry(page, bookTitle).hover();
     await button.click();
-    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "Remove from My Bookshelf", exact: true })
+      .click();
   }
-  const dialog = page.getByRole("dialog", { name: "Delete book" });
+  const dialog = page.getByRole("dialog", { name: "Remove from My Bookshelf" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(bookTitle);
   return dialog;
@@ -111,14 +113,16 @@ test("a book is deleted after confirming, and cancelling keeps it", async ({
 
   dialog = await askToDelete(page, true);
   const answered = page.waitForResponse((res) => isDelete(res.request()));
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   expect((await answered).status()).toBe(204);
   await expect(dialog).toBeHidden();
   await expect(entry(page)).toHaveCount(0);
   await expect(
     page.getByText("No books yet. Import an EPUB to start reading."),
   ).toBeVisible();
-  await expect(page.getByRole("status")).toHaveText(`Deleted ${title}.`);
+  await expect(page.getByRole("status")).toHaveText(
+    `Removed ${title} from My Bookshelf.`,
+  );
   expect(deletes).toHaveLength(1);
 
   await page.reload();
@@ -140,9 +144,9 @@ test("a failed delete keeps the book listed and says so", async ({ page }) => {
   );
 
   const dialog = await askToDelete(page);
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    `${title} could not be deleted (500). Please try again.`,
+    `${title} could not be removed from My Bookshelf (500). Please try again.`,
   );
   await expect(entry(page)).toHaveCount(1);
   await page.reload();
@@ -155,12 +159,12 @@ test("a book the server no longer has leaves the library", async ({ page }) => {
   const id = await entry(page)
     .getByRole("link")
     .evaluate((a: HTMLAnchorElement) => /\/books\/([^/]+)\//.exec(a.href)?.[1]);
-  const gone = await page.request.delete(`/api/books/${id}`);
+  const gone = await page.request.delete(`/api/library/books/${id}`);
   expect(gone.status()).toBe(204);
 
   const dialog = await askToDelete(page);
   const answered = page.waitForResponse((res) => isDelete(res.request()));
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   expect((await answered).status()).toBe(404);
   await expect(entry(page)).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
@@ -197,10 +201,12 @@ test("a book imported after another was deleted never shows the deleted book's t
   await item(a.title)
     .getByRole("button", { name: `More actions for ${a.title}` })
     .click();
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Delete book" })
-    .getByRole("button", { name: "Delete", exact: true })
+    .getByRole("menuitem", { name: "Remove from My Bookshelf", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Remove from My Bookshelf" })
+    .getByRole("button", { name: "Remove", exact: true })
     .click();
   await expect(item(a.title)).toHaveCount(0);
 
@@ -212,102 +218,78 @@ test("a book imported after another was deleted never shows the deleted book's t
   expect(idB).not.toBe(idA);
 });
 
-for (const keep of [true, false]) {
-  test(`deleting with keep position ${keep} controls progress and resume after reimport`, async ({
-    page,
-  }) => {
-    await signedIn(page);
-    const bookTitle = "A Hand-Made Book of Chapters";
-    const importBook = async () => {
-      await page
-        .getByLabel("Import an EPUB")
-        .setInputFiles(path.join(books, "chapters.epub"));
-      await expect(page.getByRole("status")).toHaveText(
-        `Imported ${bookTitle}.`,
-      );
-    };
-    await importBook();
-    await entry(page, bookTitle).getByRole("link").click();
-    await expect(page).toHaveURL(/\/read\/1$/);
-    const id = new URL(page.url()).pathname.split("/")[2];
-    const saved = page.waitForResponse(
-      (res) =>
-        res.request().method() === "PUT" && res.url().endsWith("/position"),
-    );
+test("removing from My Bookshelf keeps progress and resume after reimport", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const bookTitle = "A Hand-Made Book of Chapters";
+  const importBook = async () => {
     await page
-      .getByRole("navigation", { name: "Reading order" })
-      .getByRole("button", { name: "Next" })
-      .click();
-    expect((await saved).status()).toBe(204);
-    const position = await (
-      await page.request.get(`/api/books/${id}/position`)
-    ).json();
-    expect(position.locations.progression).toBeGreaterThan(0);
-    await page.getByRole("link", { name: "Library", exact: true }).click();
-    const progress = entry(page, bookTitle).getByRole("progressbar");
-    const value = await progress.getAttribute("aria-valuenow");
-    await expect(
-      page.getByRole("region", { name: "Continue reading" }),
-    ).toBeVisible();
-    let dialog = await askToDelete(page, false, bookTitle);
-    let checkbox = dialog.getByRole("checkbox", {
-      name: "Keep my reading position for when I import this book again",
-    });
-    await expect(checkbox).not.toBeChecked();
-    await checkbox.focus();
-    await page.keyboard.press("Space");
-    await expect(checkbox).toBeChecked();
-    const deletes: Request[] = [];
-    page.on("request", (req) => {
-      if (isDelete(req)) deletes.push(req);
-    });
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog).toBeHidden();
-    await expect(entry(page, bookTitle)).toHaveCount(1);
-    expect(deletes).toHaveLength(0);
-    dialog = await askToDelete(page, false, bookTitle);
-    checkbox = dialog.getByRole("checkbox");
-    await expect(checkbox).not.toBeChecked();
-    if (keep) await checkbox.check();
-    const deleted = page.waitForResponse((res) => isDelete(res.request()));
-    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    expect((await deleted).status()).toBe(204);
-    expect(new URL(deletes[0].url()).search).toBe(
-      keep ? "?keepPosition=true" : "",
-    );
-    await expect(entry(page, bookTitle)).toHaveCount(0);
-    await expect(
-      page.getByRole("region", { name: "Continue reading" }),
-    ).toHaveCount(0);
-    await importBook();
-    if (keep) {
-      await expect(progress).toHaveAttribute("aria-valuenow", value ?? "");
-      await expect(
-        page.getByRole("region", { name: "Continue reading" }),
-      ).toBeVisible();
-    } else {
-      await expect(progress).toHaveCount(0);
-      await expect(
-        page.getByRole("region", { name: "Continue reading" }),
-      ).toHaveCount(0);
-    }
-    await entry(page, bookTitle).getByRole("link").click();
-    await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
-    const offset = () =>
-      page.locator("#tomeshelf-content").evaluate((el) => el.scrollLeft);
-    if (keep) await expect.poll(offset).toBeGreaterThan(0);
-    else await expect.poll(offset).toBe(0);
-    if (keep) {
-      const visible = await page
-        .locator("#tomeshelf-content")
-        .evaluate((el, selector) => {
-          const block = el.querySelector(selector);
-          if (!block) return false;
-          const box = el.getBoundingClientRect();
-          const at = block.getBoundingClientRect();
-          return at.right > box.left && at.left < box.right;
-        }, position.locations.cssSelector);
-      expect(visible).toBe(true);
-    }
+      .getByLabel("Import an EPUB")
+      .setInputFiles(path.join(books, "chapters.epub"));
+    await expect(page.getByRole("status")).toHaveText(`Imported ${bookTitle}.`);
+  };
+  await importBook();
+  await entry(page, bookTitle).getByRole("link").click();
+  await expect(page).toHaveURL(/\/read\/1$/);
+  const id = new URL(page.url()).pathname.split("/")[2];
+  const saved = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" && res.url().endsWith("/position"),
+  );
+  await page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByRole("button", { name: "Next" })
+    .click();
+  expect((await saved).status()).toBe(204);
+  const position = await (
+    await page.request.get(`/api/books/${id}/position`)
+  ).json();
+  expect(position.locations.progression).toBeGreaterThan(0);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  const progress = entry(page, bookTitle).getByRole("progressbar");
+  const value = await progress.getAttribute("aria-valuenow");
+  await expect(
+    page.getByRole("region", { name: "Continue reading" }),
+  ).toBeVisible();
+  let dialog = await askToDelete(page, false, bookTitle);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog).toContainText("Your reading position is kept");
+  const deletes: Request[] = [];
+  page.on("request", (req) => {
+    if (isDelete(req)) deletes.push(req);
   });
-}
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(entry(page, bookTitle)).toHaveCount(1);
+  expect(deletes).toHaveLength(0);
+  dialog = await askToDelete(page, false, bookTitle);
+  const deleted = page.waitForResponse((res) => isDelete(res.request()));
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  expect((await deleted).status()).toBe(204);
+  expect(new URL(deletes[0].url()).search).toBe("");
+  await expect(entry(page, bookTitle)).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Continue reading" }),
+  ).toHaveCount(0);
+  await importBook();
+  await expect(progress).toHaveAttribute("aria-valuenow", value ?? "");
+  await expect(
+    page.getByRole("region", { name: "Continue reading" }),
+  ).toBeVisible();
+  await entry(page, bookTitle).getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+  const offset = () =>
+    page.locator("#tomeshelf-content").evaluate((el) => el.scrollLeft);
+  await expect.poll(offset).toBeGreaterThan(0);
+  const visible = await page
+    .locator("#tomeshelf-content")
+    .evaluate((el, selector) => {
+      const block = el.querySelector(selector);
+      if (!block) return false;
+      const box = el.getBoundingClientRect();
+      const at = block.getBoundingClientRect();
+      return at.right > box.left && at.left < box.right;
+    }, position.locations.cssSelector);
+  expect(visible).toBe(true);
+});

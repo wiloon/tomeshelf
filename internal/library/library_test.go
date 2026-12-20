@@ -400,7 +400,7 @@ func TestDeletionsRacingImportsAndThumbnailsKeepRowsAndFilesTogether(t *testing.
 				t.Fatal(err)
 			}
 			wg.Go(func() {
-				if err := tl.Delete(ctx, u, b.ID, false); err != nil && !errors.Is(err, store.ErrUnknownBook) {
+				if err := tl.Delete(ctx, b.ID); err != nil && !errors.Is(err, store.ErrUnknownBook) {
 					t.Errorf("Delete: %v", err)
 				}
 			})
@@ -448,6 +448,56 @@ func (h heldAvailability) BookFileNamed(ctx context.Context, id string) (bool, e
 	return b, err
 }
 
+func TestResourceReadsRacingGlobalRemoval(t *testing.T) {
+	for name, read := range map[string]func(*Library, context.Context, string) error{
+		"manifest": func(l *Library, ctx context.Context, id string) error {
+			_, err := l.Manifest(ctx, reader, id)
+			return err
+		},
+		"package": func(l *Library, ctx context.Context, id string) error {
+			_, _, err := l.PackageFile(ctx, reader, id, coverName)
+			return err
+		},
+		"progression": func(l *Library, ctx context.Context, id string) error {
+			_, err := l.TotalProgression(ctx, id, "OEBPS/text.xhtml", 0.5)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := heldAvailability{hold: &atomic.Bool{}, entered: make(chan struct{}), released: make(chan struct{})}
+			tl := newLibrary(t, func(st *store.Store) Store {
+				h.Store = st
+				return h
+			})
+			ctx := context.Background()
+			b := tl.importBook(t, reader, coverEPUB(t, 300, 450))
+			h.hold.Store(true)
+			readDone := make(chan error, 1)
+			go func() { readDone <- read(tl.Library, ctx, b.ID) }()
+			<-h.entered
+			deleteDone := make(chan error, 1)
+			go func() { deleteDone <- tl.Delete(ctx, b.ID) }()
+			select {
+			case err := <-deleteDone:
+				close(h.released)
+				<-readDone
+				t.Fatalf("removal completed during read: %v", err)
+			case <-time.After(50 * time.Millisecond):
+				close(h.released)
+			}
+			if err := <-readDone; err != nil {
+				t.Errorf("overlapping read failed: %v", err)
+			}
+			if err := <-deleteDone; err != nil {
+				t.Fatal(err)
+			}
+			if err := read(tl.Library, ctx, b.ID); !errors.Is(err, store.ErrUnknownBook) {
+				t.Errorf("subsequent read: %v", err)
+			}
+		})
+	}
+}
+
 func TestAThumbnailRacingADeleteAndReimportCachesTheCover(t *testing.T) {
 	h := heldAvailability{hold: &atomic.Bool{}, entered: make(chan struct{}), released: make(chan struct{})}
 	tl := newLibrary(t, func(st *store.Store) Store {
@@ -464,7 +514,7 @@ func TestAThumbnailRacingADeleteAndReimportCachesTheCover(t *testing.T) {
 		done <- err
 	}()
 	<-h.entered
-	if err := tl.Delete(context.Background(), reader, b.ID, false); err != nil {
+	if err := tl.Delete(context.Background(), b.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if tl.exists(t, b.ID, ".epub") {
@@ -499,9 +549,7 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 	if books, err := tl.Books(ctx, "other"); err != nil || len(books) != 0 {
 		t.Fatalf("other user's Books = %v, %v", books, err)
 	}
-	if err := tl.Delete(context.Background(), "other", mine.ID, false); !errors.Is(err, store.ErrUnknownBook) {
-		t.Fatalf("Delete of another user's book err = %v, want ErrUnknownBook", err)
-	}
+
 	tl.st.Now = func() time.Time { return time.Unix(200, 0) }
 	theirs := tl.importBook(t, "other", book)
 	tl.st.Now = func() time.Time { return time.Unix(300, 0) }
@@ -532,7 +580,7 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 	}
 	tl.requireThumbnail(t, reader, mine)
 
-	if err := tl.Delete(context.Background(), reader, mine.ID, false); err != nil {
+	if err := tl.RemoveMembership(ctx, reader, mine.ID); err != nil {
 		t.Fatal(err)
 	}
 	if named, err := tl.st.BookFileNamed(ctx, mine.ID); err != nil || !named {
@@ -547,7 +595,7 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 	if !tl.exists(t, mine.ID, ".epub") || !tl.exists(t, mine.ID, ".jpg") {
 		t.Fatal("the shared original or cache was removed while a row names it")
 	}
-	if err := tl.Delete(context.Background(), "other", theirs.ID, false); err != nil {
+	if err := tl.Delete(ctx, theirs.ID); err != nil {
 		t.Fatal(err)
 	}
 	if named, err := tl.st.BookFileNamed(ctx, mine.ID); err != nil || named {
@@ -558,7 +606,7 @@ func TestDeleteRemovesTheOriginalAndCacheOnlyWhenNoRowNamesThem(t *testing.T) {
 			t.Errorf("%s is left after the last row went", ext)
 		}
 	}
-	if err := tl.Delete(context.Background(), "other", theirs.ID, false); !errors.Is(err, store.ErrUnknownBook) {
+	if err := tl.Delete(ctx, theirs.ID); !errors.Is(err, store.ErrUnknownBook) {
 		t.Errorf("second Delete err = %v, want ErrUnknownBook", err)
 	}
 }

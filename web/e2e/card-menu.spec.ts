@@ -50,7 +50,9 @@ function menuButton(page: Page) {
 test("card actions appear on hover without Delete at rest", async ({
   page,
 }) => {
-  await expect(entry(page).getByText("Delete", { exact: true })).toBeHidden();
+  await expect(
+    entry(page).getByText("Remove from My Bookshelf", { exact: true }),
+  ).toBeHidden();
   await expect(menuButton(page)).toHaveCount(1);
   await expect(menuButton(page)).toHaveCSS("opacity", "0");
   await entry(page).hover();
@@ -105,7 +107,9 @@ for (const dismissal of ["Escape", "outside click"]) {
   }) => {
     await entry(page).hover();
     await menuButton(page).click();
-    await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+    await expect(
+      page.getByRole("menuitem", { name: "Remove from My Bookshelf" }),
+    ).toBeFocused();
     if (dismissal === "Escape") {
       await page.keyboard.press("Escape");
     } else {
@@ -138,7 +142,9 @@ test("opening another card's menu leaves focus in that menu", async ({
   await expect(page.getByRole("menu")).toHaveCount(1);
   await triggers.nth(1).click();
   await expect(page.getByRole("menu")).toHaveCount(1);
-  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+  await expect(
+    page.getByRole("menuitem", { name: "Remove from My Bookshelf" }),
+  ).toBeFocused();
   await expect(triggers.nth(0)).toHaveAttribute("aria-expanded", "false");
   await expect(triggers.nth(1)).toHaveAttribute("aria-expanded", "true");
 });
@@ -158,10 +164,12 @@ test.describe("touch-only device", () => {
     );
     await expect(menuButton(page)).toHaveCSS("opacity", "1");
     await menuButton(page).tap();
-    await page.getByRole("menuitem", { name: "Delete" }).tap();
+    await page
+      .getByRole("menuitem", { name: "Remove from My Bookshelf" })
+      .tap();
     await expect(page.getByRole("menu")).toBeHidden();
     await expect(
-      page.getByRole("dialog", { name: "Delete book" }),
+      page.getByRole("dialog", { name: "Remove from My Bookshelf" }),
     ).toBeVisible();
   });
 });

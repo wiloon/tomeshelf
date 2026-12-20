@@ -31,6 +31,8 @@ var ErrBadHref = errors.New("href is not in the reading order")
 // when the shared library has no such book, and ErrBadHref when href names no
 // reading-order document.
 func (l *Library) TotalProgression(ctx context.Context, id string, href string, progression float64) (float64, error) {
+	unlock := l.locks.lock(id)
+	defer unlock()
 	if err := l.requireAvailable(ctx, id); err != nil {
 		return 0, err
 	}

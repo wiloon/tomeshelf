@@ -72,32 +72,16 @@ func (q *Queries) DeleteBook(ctx context.Context, arg DeleteBookParams) (int64, 
 	return user_id, err
 }
 
-const deleteReadingPosition = `-- name: DeleteReadingPosition :exec
-DELETE FROM reading_positions WHERE user_id = ? AND book_id = ?
+const deleteCatalogBook = `-- name: DeleteCatalogBook :execrows
+DELETE FROM catalog_books WHERE id = ?
 `
 
-type DeleteReadingPositionParams struct {
-	UserID int64
-	BookID string
-}
-
-func (q *Queries) DeleteReadingPosition(ctx context.Context, arg DeleteReadingPositionParams) error {
-	_, err := q.db.ExecContext(ctx, deleteReadingPosition, arg.UserID, arg.BookID)
-	return err
-}
-
-const deleteReadingPositionTabs = `-- name: DeleteReadingPositionTabs :exec
-DELETE FROM reading_position_tabs WHERE user_id = ? AND book_id = ?
-`
-
-type DeleteReadingPositionTabsParams struct {
-	UserID int64
-	BookID string
-}
-
-func (q *Queries) DeleteReadingPositionTabs(ctx context.Context, arg DeleteReadingPositionTabsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteReadingPositionTabs, arg.UserID, arg.BookID)
-	return err
+func (q *Queries) DeleteCatalogBook(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteCatalogBook, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSession = `-- name: DeleteSession :exec
@@ -106,16 +90,6 @@ DELETE FROM sessions WHERE token_hash = ?
 
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.ExecContext(ctx, deleteSession, tokenHash)
-	return err
-}
-
-const deleteUnreferencedCatalogBook = `-- name: DeleteUnreferencedCatalogBook :exec
-DELETE FROM catalog_books WHERE catalog_books.id = ?1
-AND NOT EXISTS (SELECT 1 FROM bookshelf_memberships WHERE bookshelf_memberships.id = ?1)
-`
-
-func (q *Queries) DeleteUnreferencedCatalogBook(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteUnreferencedCatalogBook, id)
 	return err
 }
 

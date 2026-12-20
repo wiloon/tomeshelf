@@ -26,6 +26,8 @@ var ErrNoFile = errors.New("no such file in the package")
 // shared library. It returns store.ErrUnknownBook, having read no file, when
 // the catalog has no such book.
 func (l *Library) Manifest(ctx context.Context, _ string, id string) ([]byte, error) {
+	unlock := l.locks.lock(id)
+	defer unlock()
 	original, err := l.sharedOriginal(ctx, id)
 	if err != nil {
 		return nil, err
@@ -89,6 +91,8 @@ func (l *Library) PackageFile(ctx context.Context, _ string, id string, path str
 	if !fs.ValidPath(path) || path == "." || strings.Contains(path, `\`) {
 		return nil, "", ErrNoFile
 	}
+	unlock := l.locks.lock(id)
+	defer unlock()
 	original, err := l.sharedOriginal(ctx, id)
 	if err != nil {
 		return nil, "", err
