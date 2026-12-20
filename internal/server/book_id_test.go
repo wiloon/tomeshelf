@@ -34,58 +34,6 @@ func TestABooksIDIsTheSHA256OfItsOriginalAndSurvivesAReimport(t *testing.T) {
 	}
 }
 
-func TestDeletingAFileTwoUsersImportedLeavesTheOthersBookAndPosition(t *testing.T) {
-	e := newEnv(t, buildFS())
-	admin := e.setup(t)
-	other := e.otherUser(t, "other")
-	book := fixture(t, "chapters.epub")
-	id := e.importedID(t, admin, book)
-	if got := e.importedID(t, other, book); got != id {
-		t.Fatalf("ids differ between users: %q and %q", id, got)
-	}
-	href := readingOrderHref(t, e, id, admin, 0)
-	requireStatus(t, e.putPosition(t, id, admin, saveBody("tab", 1, href, 0.4, "")), http.StatusNoContent)
-	requireStatus(t, e.putPosition(t, id, other, saveBody("tab", 1, href, 0.8, "")), http.StatusNoContent)
-
-	requireStatus(t, e.deleteBook(t, id, admin), http.StatusNoContent)
-
-	if got := e.books(t, other); len(got) != 1 || got[0].ID != id || got[0].Progress == nil {
-		t.Fatalf("other library = %+v, want the book with its position", got)
-	}
-	requireStatus(t, e.getPosition(t, id, other), http.StatusOK)
-	requireJSONError(t, e.getPosition(t, id, admin), http.StatusNotFound)
-	e.requireOnly(t, book)
-	if n := e.count(t, "reading_positions"); n != 1 {
-		t.Errorf("reading_positions rows = %d, want only the other user's", n)
-	}
-	if n := e.count(t, "reading_position_tabs"); n != 1 {
-		t.Errorf("reading_position_tabs rows = %d, want only the other user's", n)
-	}
-}
-
-func TestDeletingABookDeletesItsPositionAndTabSequences(t *testing.T) {
-	e := newEnv(t, buildFS())
-	cookie := e.setup(t)
-	book := fixture(t, "chapters.epub")
-	id := e.importedID(t, cookie, book)
-	href := readingOrderHref(t, e, id, cookie, 0)
-	requireStatus(t, e.putPosition(t, id, cookie, saveBody("tab", 5, href, 0.4, "")), http.StatusNoContent)
-
-	requireStatus(t, e.deleteBook(t, id, cookie), http.StatusNoContent)
-	for _, table := range []string{"reading_positions", "reading_position_tabs"} {
-		if n := e.count(t, table); n != 0 {
-			t.Errorf("%s rows = %d after the deletion, want 0", table, n)
-		}
-	}
-
-	// The same file again starts with no position and no tab sequence: a save
-	// with a lower sequence than the deleted book's is accepted.
-	e.importedID(t, cookie, book)
-	requireJSONError(t, e.getPosition(t, id, cookie), http.StatusNotFound)
-	requireStatus(t, e.putPosition(t, id, cookie, saveBody("tab", 1, href, 0.9, "")), http.StatusNoContent)
-	requireStatus(t, e.getPosition(t, id, cookie), http.StatusOK)
-}
-
 // countingStore counts the calls that carry a book id into the store.
 type countingStore struct {
 	*store.Store
@@ -102,9 +50,9 @@ func (c countingStore) BookFileNamed(ctx context.Context, id string) (bool, erro
 	return c.Store.BookFileNamed(ctx, id)
 }
 
-func (c countingStore) DeleteBook(ctx context.Context, username, id string, keepPosition bool) error {
+func (c countingStore) DeleteCatalogBook(ctx context.Context, id string) error {
 	c.calls.Add(1)
-	return c.Store.DeleteBook(ctx, username, id, keepPosition)
+	return c.Store.DeleteCatalogBook(ctx, id)
 }
 
 func (c countingStore) ReadingPosition(ctx context.Context, username, id string) (store.ReadingPosition, error) {

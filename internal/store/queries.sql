@@ -70,18 +70,11 @@ DELETE FROM bookshelf_memberships
 WHERE bookshelf_memberships.id = sqlc.arg(id) AND bookshelf_memberships.user_id = (SELECT users.id FROM users WHERE users.username = sqlc.arg(username))
 RETURNING user_id;
 
--- name: DeleteReadingPosition :exec
-DELETE FROM reading_positions WHERE user_id = ? AND book_id = ?;
-
--- name: DeleteReadingPositionTabs :exec
-DELETE FROM reading_position_tabs WHERE user_id = ? AND book_id = ?;
-
 -- name: BookFileNamed :one
 SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?);
 
--- name: DeleteUnreferencedCatalogBook :exec
-DELETE FROM catalog_books WHERE catalog_books.id = sqlc.arg(id)
-AND NOT EXISTS (SELECT 1 FROM bookshelf_memberships WHERE bookshelf_memberships.id = sqlc.arg(id));
+-- name: DeleteCatalogBook :execrows
+DELETE FROM catalog_books WHERE id = ?;
 
 -- name: GetReadingSettings :one
 SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines

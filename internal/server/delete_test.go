@@ -17,7 +17,7 @@ import (
 
 func (e env) deleteBook(t *testing.T, id string, cookie *http.Cookie) *http.Response {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/books/%s", id), nil)
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/library/books/%s", id), nil)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -96,7 +96,7 @@ func TestDeletingABookRemovesItsRowOriginalAndCache(t *testing.T) {
 	}
 }
 
-func TestDeletingUnknownOrOthersBooksAnswers404AndChangesNothing(t *testing.T) {
+func TestDeletingUnknownBooksAnswers404AndChangesNothing(t *testing.T) {
 	book := coverEPUB(t, "Shared", &cover{"cover.jpg", "image/jpeg", jpegImage(t, 600, 900)})
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
@@ -107,13 +107,13 @@ func TestDeletingUnknownOrOthersBooksAnswers404AndChangesNothing(t *testing.T) {
 	requireStatus(t, e.deleteBook(t, deleted, admin), http.StatusNoContent)
 	cache := e.cacheFiles(t)
 
-	for name, id := range map[string]string{"unknown": absentID, "already deleted": deleted, "another user's": othersID} {
+	for name, id := range map[string]string{"unknown": absentID, "already deleted": deleted} {
 		t.Run(name, func(t *testing.T) {
 			res := e.deleteBook(t, id, admin)
 			requireJSONError(t, res, http.StatusNotFound)
 		})
 	}
-	req := httptest.NewRequest(http.MethodDelete, "/api/books/abc", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/library/books/abc", nil)
 	req.AddCookie(admin)
 	requireJSONError(t, e.do(t, req), http.StatusNotFound)
 
@@ -134,42 +134,56 @@ func TestSignedOutAndCrossSiteDeletionsAreRefused(t *testing.T) {
 
 	requireJSONError(t, e.deleteBook(t, id, nil), http.StatusUnauthorized)
 	requireJSONError(t, e.deleteBook(t, id, &http.Cookie{Name: "tomeshelf_session", Value: "forged"}), http.StatusUnauthorized)
-	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/books/%s", id), nil)
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/library/books/%s", id), nil)
 	req.AddCookie(cookie)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	requireStatus(t, e.do(t, req), http.StatusForbidden)
 	e.requireOnly(t, book)
 }
 
-func TestDeletingASharedBookKeepsTheOtherUsersBookOriginalAndCache(t *testing.T) {
-	book := coverEPUB(t, "Shared", &cover{"cover.jpg", "image/jpeg", jpegImage(t, 600, 900)})
+func TestLegacyRemovalKeepsLibraryUntilAdministratorRemovesIt(t *testing.T) {
 	e := newEnv(t, buildFS())
 	admin := e.setup(t)
 	other := e.otherUser(t, "other")
-	adminsID := e.importedID(t, admin, book)
-	othersID := e.importedID(t, other, book)
-	etag, thumb := requireThumbnail(t, e.thumbnail(t, othersID, other, ""), 600, 900)
-
-	requireStatus(t, e.deleteBook(t, adminsID, admin), http.StatusNoContent)
-	if got := e.books(t, admin); len(got) != 0 {
-		t.Fatalf("bookshelf = %v", got)
+	book := fixture(t, "chapters.epub")
+	id := e.importedID(t, admin, book)
+	e.importedID(t, other, book)
+	href := readingOrderHref(t, e, id, admin, 0)
+	before := make([]string, 2)
+	for i, user := range []*http.Cookie{admin, other} {
+		requireStatus(t, e.putPosition(t, id, user, saveBody("tab", 7, href, float64(i+1)/4, "")), http.StatusNoContent)
+		before[i] = body(t, e.getPosition(t, id, user))
+		req := httptest.NewRequest(http.MethodDelete, "/api/books/"+id+"?keepPosition=false", nil)
+		req.AddCookie(user)
+		requireStatus(t, e.do(t, req), http.StatusNoContent)
+		if got := e.books(t, user); len(got) != 0 {
+			t.Fatalf("bookshelf = %v", got)
+		}
+		requireStatus(t, e.getPosition(t, id, user), http.StatusOK)
 	}
-	requireStatus(t, e.thumbnail(t, adminsID, admin, etag), http.StatusNotModified)
-	requireJSONError(t, e.deleteBook(t, adminsID, admin), http.StatusNotFound)
-	e.requireOnly(t, book)
-	if !e.exists(t, thumbPath(book)) {
-		t.Error("the shared thumbnail was removed")
+	if !e.exists(t, originalPath(book)) || e.count(t, "catalog_books") != 1 {
+		t.Fatal("zero-membership book was removed from the library")
 	}
-	if _, got := requireThumbnail(t, e.thumbnail(t, othersID, other, ""), 600, 900); got != thumb {
-		t.Error("the other user's thumbnail changed")
-	}
-
-	requireStatus(t, e.deleteBook(t, othersID, other), http.StatusNoContent)
-	e.requireGone(t, adminsID, admin)
-	requireNoImage(t, e.thumbnail(t, adminsID, admin, etag), http.StatusNotFound)
+	requireJSONError(t, e.deleteBook(t, id, other), http.StatusForbidden)
+	requireStatus(t, e.putSettings(t, admin, defaultSettings), http.StatusNoContent)
+	requireStatus(t, e.putSettings(t, other, defaultSettings), http.StatusNoContent)
+	requireStatus(t, e.deleteBook(t, id, admin), http.StatusNoContent)
 	e.requireOnly(t)
-	if files := e.cacheFiles(t); len(files) != 0 {
-		t.Errorf("cache/ = %v after the last deletion, want empty", files)
+	for _, user := range []*http.Cookie{admin, other} {
+		e.requireGone(t, id, user)
+		requireSettings(t, e, user, defaultSettings)
+		requireJSONError(t, e.getPosition(t, id, user), http.StatusNotFound)
+	}
+	for i, user := range []*http.Cookie{admin, other} {
+		if got := e.importedID(t, user, book); got != id {
+			t.Fatalf("reimport id = %s", got)
+		}
+		for _, seq := range []int64{6, 7} {
+			requireStatus(t, e.putPosition(t, id, user, saveBody("tab", seq, href, 0.9, "")), http.StatusNoContent)
+		}
+		if got := body(t, e.getPosition(t, id, user)); got != before[i] {
+			t.Errorf("position = %s, want %s", got, before[i])
+		}
 	}
 }
 
@@ -194,10 +208,10 @@ func TestReimportingADeletedBookIsAFreshImportWithARebuiltThumbnail(t *testing.T
 	e.requireOnly(t, book)
 }
 
-// failingDelete fails every DeleteBook.
+// failingDelete fails every DeleteCatalogBook.
 type failingDelete struct{ *store.Store }
 
-func (failingDelete) DeleteBook(context.Context, string, string, bool) error {
+func (failingDelete) DeleteCatalogBook(context.Context, string) error {
 	return errors.New("injected delete failure")
 }
 
@@ -301,32 +315,6 @@ func TestKeepingAPositionHidesItUntilReimportAndKeepsTabSequences(t *testing.T) 
 	}
 }
 
-func TestDeleteKeepPositionValidationAndErrorOrder(t *testing.T) {
-	for _, query := range []string{"keepPosition=", "keepPosition=1", "keepPosition=TRUE", "keepPosition=true&keepPosition=false", "keepPosition=false&keepPosition=false"} {
-		t.Run(query, func(t *testing.T) {
-			e := newEnv(t, buildFS())
-			c := e.setup(t)
-			book := fixture(t, "chapters.epub")
-			id := e.importedID(t, c, book)
-			href := readingOrderHref(t, e, id, c, 0)
-			requireStatus(t, e.putPosition(t, id, c, saveBody("tab", 1, href, 0.5, "")), http.StatusNoContent)
-			requireJSONError(t, e.deleteBook(t, id+"?"+query, nil), http.StatusUnauthorized)
-			requireJSONError(t, e.deleteBook(t, "abc?"+query, c), http.StatusNotFound)
-			requireJSONError(t, e.deleteBook(t, absentID+"?"+query, c), http.StatusNotFound)
-			other := e.otherUser(t, "other")
-			requireJSONError(t, e.deleteBook(t, id+"?"+query, other), http.StatusNotFound)
-			requireJSONError(t, e.deleteBook(t, id+"?"+query, c), http.StatusBadRequest)
-			e.requireOnly(t, book)
-			requireStatus(t, e.getPosition(t, id, c), http.StatusOK)
-			for _, table := range []string{"catalog_books", "bookshelf_memberships", "reading_positions", "reading_position_tabs"} {
-				if n := e.count(t, table); n != 1 {
-					t.Errorf("%s rows = %d, want 1", table, n)
-				}
-			}
-		})
-	}
-}
-
 func TestAKeptPositionBelongsOnlyToTheUserWhoDeletedTheBook(t *testing.T) {
 	e := newEnv(t, buildFS())
 	a := e.setup(t)
@@ -353,31 +341,5 @@ func TestAKeptPositionBelongsOnlyToTheUserWhoDeletedTheBook(t *testing.T) {
 		if n := e.count(t, table); n != 2 {
 			t.Errorf("%s rows = %d, want 2", table, n)
 		}
-	}
-}
-
-func TestDeleteWithoutKeepingRemovesPositionsAndTabs(t *testing.T) {
-	for _, query := range []string{"", "?keepPosition=false"} {
-		t.Run(query, func(t *testing.T) {
-			e := newEnv(t, buildFS())
-			c := e.setup(t)
-			book := fixture(t, "chapters.epub")
-			id := e.importedID(t, c, book)
-			href := readingOrderHref(t, e, id, c, 1)
-			requireStatus(t, e.putPosition(t, id, c, saveBody("tab", 7, href, 0.5, "")), http.StatusNoContent)
-			requireStatus(t, e.deleteBook(t, id+query, c), http.StatusNoContent)
-			for _, table := range []string{"reading_positions", "reading_position_tabs"} {
-				if n := e.count(t, table); n != 0 {
-					t.Errorf("%s rows = %d, want 0", table, n)
-				}
-			}
-			e.importedID(t, c, book)
-			if books := e.books(t, c); len(books) != 1 || books[0].Progress != nil {
-				t.Fatalf("reimported books = %+v", books)
-			}
-			requireJSONError(t, e.getPosition(t, id, c), http.StatusNotFound)
-			requireStatus(t, e.putPosition(t, id, c, saveBody("tab", 1, href, 0.9, "")), http.StatusNoContent)
-			requireStatus(t, e.getPosition(t, id, c), http.StatusOK)
-		})
 	}
 }
