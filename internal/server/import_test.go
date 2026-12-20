@@ -493,13 +493,24 @@ func TestSharedLibraryCatalog(t *testing.T) {
 	e.store.Now = func() time.Time { return now }
 	id := e.importedID(t, admin, shared)
 	e.store.Now = func() time.Time { return now.Add(time.Second) }
-	e.importedID(t, other, shared)
-	own := e.importedID(t, admin, fixture(t, "epub3.epub"))
+	distinct := fixture(t, "epub3.epub")
+	own := e.importedID(t, other, distinct)
+	for _, tc := range []struct {
+		id     string
+		cookie *http.Cookie
+	}{{id, other}, {own, admin}} {
+		href := readingOrderHref(t, e, tc.id, tc.cookie, 0)
+		requireStatus(t, e.get(t, packagePath(tc.id, href), tc.cookie), http.StatusOK)
+	}
 	wantAuthors := map[string][]any{
 		id:  {},
 		own: {"Ada Fixture", "Bo Example"},
 	}
 	for _, cookie := range []*http.Cookie{admin, other} {
+		wantID := id
+		if cookie == other {
+			wantID = own
+		}
 		res := e.get(t, endpoint, cookie)
 		requireStatus(t, res, http.StatusOK)
 		var rows []map[string]any
@@ -509,13 +520,14 @@ func TestSharedLibraryCatalog(t *testing.T) {
 		if len(rows) != 2 || rows[0]["id"].(string) >= rows[1]["id"].(string) {
 			t.Fatalf("catalog = %v", rows)
 		}
-		personal := map[string]int64{}
-		for _, b := range e.books(t, cookie) {
-			personal[b.ID] = b.ImportedAt
+		books := e.books(t, cookie)
+		if len(books) != 1 || books[0].ID != wantID {
+			t.Fatalf("bookshelf = %+v, want only %s", books, wantID)
 		}
 		for _, row := range rows {
 			rowID := row["id"].(string)
-			stamp, member := personal[rowID]
+			member := rowID == wantID
+			stamp := books[0].ImportedAt
 			if row["inBookshelf"] != member {
 				t.Fatalf("membership = %v", row)
 			}
@@ -533,5 +545,41 @@ func TestSharedLibraryCatalog(t *testing.T) {
 				t.Fatalf("title = %v", row)
 			}
 		}
+	}
+	e.requireOnly(t, shared, distinct)
+	if got := e.importedID(t, other, shared); got != id {
+		t.Fatalf("shared import ID = %s, want %s", got, id)
+	}
+	e.store.Now = func() time.Time { return now.Add(2 * time.Second) }
+	requireRefused(t, e.importBook(t, other, shared), http.StatusConflict, "already in the library")
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		count  int
+		stamp  int64
+	}{{admin, 1, now.Unix()}, {other, 2, now.Add(time.Second).Unix()}} {
+		books := e.books(t, tc.cookie)
+		if len(books) != tc.count {
+			t.Fatalf("bookshelf = %+v, want %d", books, tc.count)
+		}
+		if !slices.ContainsFunc(books, func(b listedBook) bool {
+			return b.ID == id && b.Title == "Shared" && len(b.Authors) == 0 && b.ImportedAt == tc.stamp
+		}) {
+			t.Fatalf("shared membership metadata or timestamp changed: %+v", books)
+		}
+	}
+	if e.count(t, "catalog_books") != 2 || e.count(t, "bookshelf_memberships") != 3 {
+		t.Fatal("shared import changed catalog identity or added extra memberships")
+	}
+
+	e.seedZeroMembership(t, id)
+	if e.count(t, "bookshelf_memberships") != 1 || e.count(t, "catalog_books") != 2 {
+		t.Fatal("seed did not retain the catalog with zero shared memberships")
+	}
+	if got := e.importedID(t, admin, shared); got != id {
+		t.Fatalf("zero-membership import ID = %s, want %s", got, id)
+	}
+	e.requireOnly(t, shared, distinct)
+	if books := e.books(t, admin); len(books) != 1 || books[0].ID != id || books[0].ImportedAt != now.Add(2*time.Second).Unix() {
+		t.Fatalf("zero-membership import bookshelf = %+v", books)
 	}
 }

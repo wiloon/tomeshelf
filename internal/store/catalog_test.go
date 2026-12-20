@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,13 +64,32 @@ func TestSharedCatalogAndBookshelfMemberships(t *testing.T) {
 			t.Fatalf("BookFileNamed(%s) = %v, %v; want %v", id, got, err, want)
 		}
 	}
+	mustExec(t, db, `CREATE TRIGGER fail_membership_insert BEFORE INSERT ON bookshelf_memberships
+		BEGIN SELECT RAISE(ABORT, 'membership insert fails'); END`)
+	for id, wantNamed := range map[string]bool{shaOwn: false, shaShared: true} {
+		if _, err := st.AddBook(ctx, "ada", store.Book{ID: id, Title: "Replacement"}); err == nil || !strings.Contains(err.Error(), "membership insert fails") {
+			t.Fatalf("import %s error = %v, want membership insertion failure", id, err)
+		}
+		if named, err := st.BookFileNamed(ctx, id); err != nil || named != wantNamed {
+			t.Fatalf("catalog reference after failed import %s = %v, %v; want %v", id, named, err, wantNamed)
+		}
+	}
+	if books, err := st.Books(ctx, "ada"); err != nil || len(books) != 0 {
+		t.Fatalf("bookshelf after failed inserts = %v, %v", books, err)
+	}
+	mustExec(t, db, "DROP TRIGGER fail_membership_insert")
 	for i, user := range []string{"ada", "bob"} {
 		st.Now = func() time.Time { return time.Unix(int64(100+i), 0) }
-		if _, err := st.AddBook(ctx, user, store.Book{ID: shaShared, Title: "Shared"}); err != nil {
+		if _, err := st.AddBook(ctx, user, store.Book{ID: shaShared, Title: "Replacement", Authors: []string{"Replacement"}}); err != nil {
 			t.Fatal(err)
 		}
+		st.Now = func() time.Time { return time.Unix(200, 0) }
 		if _, err := st.AddBook(ctx, user, store.Book{ID: shaShared, Title: "Shared"}); !errors.Is(err, store.ErrBookExists) {
 			t.Fatalf("duplicate import: %v", err)
+		}
+		book, err := st.Book(ctx, user, shaShared)
+		if err != nil || book.Title != "Shared" || len(book.Authors) != 0 || book.ImportedAt != int64(100+i) {
+			t.Fatalf("shared membership = %+v, %v", book, err)
 		}
 	}
 	for table, want := range map[string]int{"catalog_books": 1, "bookshelf_memberships": 2} {
@@ -83,5 +103,11 @@ func TestSharedCatalogAndBookshelfMemberships(t *testing.T) {
 	}
 	if named, err := st.BookFileNamed(ctx, shaOwn); err != nil || named {
 		t.Fatalf("failed import left catalog reference: %v, %v", named, err)
+	}
+	if _, err := st.AddBook(ctx, "ada", store.Book{ID: shaOwn, Title: "New"}); err != nil {
+		t.Fatalf("retry new catalog import: %v", err)
+	}
+	if book, err := st.Book(ctx, "ada", shaOwn); err != nil || book.Title != "New" {
+		t.Fatalf("retried membership = %+v, %v", book, err)
 	}
 }
