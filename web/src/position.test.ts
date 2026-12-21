@@ -477,6 +477,48 @@ test("pages capture anchors on the first visible character in the spread", () =>
   expect(captured.locations.progression).toBe(0);
 });
 
+test.each([true, false])(
+  "pages capture respects an overflow ancestor (visible text: %s)",
+  (visible) => {
+    const content = article(
+      `<ul><li><pre id="source"><span>AB</span></pre></li></ul>`,
+    );
+    layout(content, { "tomeshelf-content": [0, 400], source: [0, 40] });
+    const pre = content.querySelector("pre") as HTMLElement;
+    pre.style.overflowX = "auto";
+    Object.defineProperty(pre, "clientWidth", { value: 100 });
+    pre.getBoundingClientRect = () =>
+      DOMRect.fromRect({ x: 20, y: 0, width: 100, height: 40 });
+    rangeProto.getBoundingClientRect = function (this: Range) {
+      return DOMRect.fromRect({
+        x: this.startOffset === 1 && visible ? 30 : 150,
+        y: 10,
+        width: 10,
+        height: 20,
+      });
+    };
+    const captured = captureLocator(
+      content,
+      place.readingOrder[0].href,
+      "pages",
+      0.5,
+    );
+    expect(captured).toEqual(
+      visible
+        ? {
+            href: place.readingOrder[0].href,
+            locations: {
+              progression: 0.5,
+              cssSelector: '[data-tomeshelf-block="1"]',
+              characterOffset: 1,
+            },
+            text: { before: "A", highlight: "B", after: "" },
+          }
+        : { href: place.readingOrder[0].href, locations: { progression: 0.5 } },
+    );
+  },
+);
+
 test("an invalid or non-block selector counts as a missing block", () => {
   const content = article(`<p id="a">Only progression.</p>`);
   layout(content, { "tomeshelf-content": [0, 1000], a: [0, 40] });

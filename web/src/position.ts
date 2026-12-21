@@ -67,10 +67,14 @@ function isVisibleInViewport(box: DOMRect): boolean {
   return box.bottom > 0 && box.top < window.innerHeight;
 }
 
-function isVisibleInSpread(box: DOMRect, article: DOMRect): boolean {
+function isVisibleInSpread(
+  box: DOMRect,
+  article: DOMRect,
+  horizontal: { left: number; right: number },
+): boolean {
   return (
-    box.right > article.left + 1 &&
-    box.left < article.right - 1 &&
+    box.right > horizontal.left &&
+    box.left < horizontal.right &&
     box.bottom > article.top + 1 &&
     box.top < article.bottom - 1
   );
@@ -121,12 +125,48 @@ function atOffset(
   return null;
 }
 
+// A range can extend into another column even when its overflow ancestor
+// clips it. Intersect the spread with each ancestor's horizontal scrollport.
+function horizontalVisibility(
+  node: Text,
+  content: HTMLElement,
+  article: DOMRect,
+) {
+  let left = article.left + 1;
+  let right = article.right - 1;
+  for (
+    let el = node.parentElement;
+    el && el !== content;
+    el = el.parentElement
+  ) {
+    const style = getComputedStyle(el);
+    if (
+      !/^(auto|scroll|hidden|clip)$/.test(style.overflowX) ||
+      style.display === "inline" ||
+      style.display === "contents"
+    ) {
+      continue;
+    }
+    const clipLeft = el.getBoundingClientRect().left + el.clientLeft;
+    left = Math.max(left, clipLeft);
+    right = Math.min(right, clipLeft + el.clientWidth);
+  }
+  return { left, right };
+}
+
 function firstVisibleCharacter(
   content: HTMLElement,
   layout: Layout,
 ): { node: Text; offset: number } | null {
   const articleBox = content.getBoundingClientRect();
   for (const node of textNodes(content)) {
+    const horizontal =
+      layout === "pages"
+        ? horizontalVisibility(node, content, articleBox)
+        : null;
+    if (horizontal && horizontal.left >= horizontal.right) {
+      continue;
+    }
     const text = node.data;
     for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text.charAt(i))) {
@@ -136,10 +176,9 @@ function firstVisibleCharacter(
       if (box.width === 0 && box.height === 0) {
         continue;
       }
-      const visible =
-        layout === "pages"
-          ? isVisibleInSpread(box, articleBox)
-          : isVisibleInViewport(box);
+      const visible = horizontal
+        ? isVisibleInSpread(box, articleBox, horizontal)
+        : isVisibleInViewport(box);
       if (visible) {
         return { node, offset: i };
       }
