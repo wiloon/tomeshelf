@@ -120,7 +120,7 @@ test("semantic typography remains accessible in the pages layout", async ({
 }) => {
   const id = await importSemantics(page);
   await saveSettings(page, { layout: "pages" });
-  for (const width of [375, 1280]) {
+  for (const width of [375, 900, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [doc, selectors] of [
       [
@@ -658,6 +658,60 @@ test("near the end of a short document, the page stops at its last offset with t
   expect(await bottom()).toBeGreaterThan(0);
   expect(await scrollY(page)).toBe(await bottom());
   await expect(page.locator("#short > p").nth(anchor)).toBeInViewport();
+});
+
+test("settings anchor to the trigger and remain usable in a short viewport", async ({
+  page,
+}) => {
+  const id = await importSemantics(page);
+  for (const width of [900, 1280]) {
+    await page.setViewportSize({ width, height: 420 });
+    await openDocument(page, id, documents.long);
+    const trigger = page.getByRole("button", { name: "Settings" });
+    const panel = await openSettings(page);
+    const button = (await trigger.boundingBox())!;
+    const popup = (await panel.boundingBox())!;
+    expect(popup.y - button.y - button.height).toBeGreaterThanOrEqual(0);
+    expect(popup.y - button.y - button.height).toBeLessThanOrEqual(12);
+    expect(popup.x + popup.width).toBeCloseTo(button.x + button.width, 0);
+    expect(popup.width).toBeGreaterThanOrEqual(340);
+    expect(popup.y + popup.height).toBeLessThanOrEqual(420);
+    for (const name of ["Typography", "Reading layout", "Appearance"]) {
+      await expect(panel.getByRole("heading", { name })).toBeVisible();
+    }
+    await panel.getByRole("checkbox", { name: "Wheel turns pages" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(panel.getByRole("radio", { name: "Light" })).toBeFocused();
+    expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await page.evaluate(() => window.scrollTo(0, 1000));
+    await expect(panel.getByRole("radio", { name: "Light" })).toBeInViewport();
+    const before = await scrollY(page);
+    const persisted = await saved(page.request);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(await scrollY(page)).toBe(before);
+    expect(await saved(page.request)).toEqual(persisted);
+  }
+});
+
+test("settings dismiss outside without moving focus back to the trigger", async ({
+  page,
+}) => {
+  const id = await importSemantics(page);
+  await openDocument(page, id, documents.long);
+  const trigger = page.getByRole("button", { name: "Settings" });
+  const panel = await openSettings(page);
+  await trigger.click();
+  await expect(panel).toBeHidden();
+  await openSettings(page);
+  await page.mouse.click(10, 300);
+  await expect(panel).toBeHidden();
+  await expect(trigger).not.toBeFocused();
+  await openSettings(page);
+  await trigger.focus();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
 });
 
 test("the settings panel fits and works by click and keyboard at phone and desktop widths", async ({

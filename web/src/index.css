@@ -705,3 +705,41 @@
   background: var(--page-bg);
   border-radius: 0.5rem;
 }
+
+.reading-toolbar-control[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--page-fg) 12%, var(--page-bg));
+}
+
+.reading-settings {
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  margin: 0;
+  width: min(360px, calc(100% - 24px));
+  padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--page-rule);
+  border-radius: 12px;
+  background: var(--panel-bg);
+  color: var(--page-fg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
+}
+
+.reading-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--page-rule);
+  padding-top: 12px;
+}
+
+.reading-settings-group h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.reading-settings :focus-visible {
+  outline: 2px solid var(--text-link);
+  outline-offset: 2px;
+}

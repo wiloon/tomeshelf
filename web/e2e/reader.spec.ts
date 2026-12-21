@@ -339,7 +339,11 @@ test("links and images resolve against the document's path in the package", asyn
     await expect(link(name)).toHaveAttribute("rel", "noopener noreferrer");
   }
 
+  await page.getByRole("button", { name: "Settings" }).click();
+  const panel = page.getByRole("dialog", { name: "Reading settings" });
+  await expect(panel).toBeVisible();
   await link("to-local").click();
+  await expect(panel).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1#local-target$`));
   await expect(page.locator("#local-target")).toBeInViewport();
 
@@ -906,7 +910,13 @@ for (const width of [375, 1280]) {
     const enter = page.getByRole("button", { name: "Immersive mode" });
     const exit = page.getByRole("button", { name: "Exit immersive mode" });
     const top = (await article(page).boundingBox())!.y;
+    const settings = page.getByRole("button", { name: "Settings" });
+    const panel = page.getByRole("dialog", { name: "Reading settings" });
+    await settings.click();
+    await expect(panel).toBeVisible();
     await enter.click();
+    await expect(panel).toBeHidden();
+    await expect(settings).toBeHidden();
     expect((await article(page).boundingBox())!.y).toBeLessThan(top);
     await page.evaluate(() =>
       window.scrollTo(0, document.documentElement.scrollHeight),
@@ -947,6 +957,8 @@ for (const width of [375, 1280]) {
     await page.waitForTimeout(1000);
     expect(saves).toEqual([]);
     await expect(page.getByRole("banner")).toBeVisible();
+    await settings.click();
+    await expect(panel).toBeVisible();
   });
 }
 

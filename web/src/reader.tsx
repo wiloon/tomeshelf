@@ -767,10 +767,7 @@ function BookReader() {
     reapplyLocator,
   );
   useEffect(() => load(), [load]);
-  const closeSettings = () => {
-    setSettingsOpen(false);
-    settingsButton.current?.focus({ preventScroll: true });
-  };
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const toggleImmersive = useCallback(() => {
     const apply = () => {
@@ -958,7 +955,11 @@ function BookReader() {
           </div>
         </div>
         {settingsOpen && (
-          <SettingsPanel id="reading-settings" onClose={closeSettings} />
+          <SettingsPanel
+            id="reading-settings"
+            trigger={settingsButton}
+            onDismiss={closeSettings}
+          />
         )}
       </div>
       {positionError && (
