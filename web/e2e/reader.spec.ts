@@ -729,6 +729,9 @@ test("a note reference opens the endnote, and Back returns to the reference", as
 test("reader toolbar controls remain readable and operable across layouts and themes", async ({
   page,
 }) => {
+  // One pass per layout, theme and width. That matrix exceeds the 30s
+  // default on CI while checking the Previous control.
+  test.setTimeout(90_000);
   const id = await openBook(page);
   const shortTitle = "Company of One";
   const username = "reader".repeat(40);

@@ -1,7 +1,10 @@
 import { expect, type Locator } from "@playwright/test";
 
-export async function controlContrast(control: Locator) {
-  return control.evaluate((element) => {
+export async function controlContrast(
+  control: Locator,
+  colors?: { foreground: string; background: string },
+) {
+  return control.evaluate((element, colors) => {
     const style = getComputedStyle(element);
     const luminance = (color: string) => {
       // Canvas resolves CSS colours (including oklch) into sRGB bytes.
@@ -21,8 +24,8 @@ export async function controlContrast(control: Locator) {
         });
       return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
     };
-    const fg = luminance(style.color);
-    let background = style.backgroundColor;
+    const fg = luminance(colors?.foreground ?? style.color);
+    let background = colors?.background ?? style.backgroundColor;
     for (
       let parent = element.parentElement;
       background === "rgba(0, 0, 0, 0)" && parent;
@@ -32,7 +35,7 @@ export async function controlContrast(control: Locator) {
     }
     const bg = luminance(background);
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
-  });
+  }, colors);
 }
 
 export async function expectQuietControl(control: Locator) {

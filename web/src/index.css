@@ -12,6 +12,9 @@
   --panel-bg: var(--color-white);
   --text-rule: var(--color-stone-300);
   --text-link: var(--color-blue-800);
+  /* Slate blue from the Tomeshelf brand, with a lighter dark-theme variant. */
+  --reading-progress-fill: #4a6783;
+  --reading-progress-label: var(--color-stone-600);
 }
 
 :root[data-reading-theme="dark"] {
@@ -22,6 +25,8 @@
   --panel-bg: var(--color-stone-800);
   --text-rule: var(--color-stone-600);
   --text-link: var(--color-sky-300);
+  --reading-progress-fill: #91abc4;
+  --reading-progress-label: var(--color-stone-400);
 }
 
 :root[data-reading-theme="sepia"] {
@@ -31,6 +36,7 @@
   --panel-bg: #faf5e8;
   --text-rule: #d2bf98;
   --text-link: #7c3a12;
+  --reading-progress-label: #6d5946;
 }
 
 /* The default module has no reader width or control geometry rules.
@@ -73,7 +79,8 @@
   gap: 0.25rem;
   height: 44px;
   min-width: 0;
-  font-size: 0.875rem;
+  color: var(--reading-progress-label);
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.25rem;
 }
@@ -81,12 +88,12 @@
 .reading-page-estimate progress {
   appearance: none;
   width: min(100%, 10rem);
-  height: 0.25rem;
+  height: 3px;
   border: 0;
   border-radius: 1rem;
   overflow: hidden;
   background: var(--text-rule);
-  color: var(--page-fg);
+  color: var(--reading-progress-fill);
 }
 
 .reading-page-estimate progress::-webkit-progress-bar {
