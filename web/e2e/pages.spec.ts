@@ -465,8 +465,7 @@ test("scrollIntoView on a later block shows its spread", async ({ page }) => {
 
 test("an odd final page starts its own spread", async ({ page }) => {
   await openBook(page);
-  // Leave room for the 44px footer while retaining the fixture’s indented page start.
-  await resize(page, { width: 1280, height: 840 });
+  await resize(page, { width: 1280, height: 800 });
   await article(page).evaluate((el) => {
     el.replaceChildren();
     for (let i = 0; i < 5; i++) {
