@@ -274,7 +274,7 @@ for (const layout of ["scroll", "pages"] as const) {
           .evaluateAll((els) =>
             els.map((el) => el.getAttribute("data-tomeshelf-block")),
           ),
-      ).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+      ).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
     });
   });
 }
@@ -312,8 +312,85 @@ test("normalized pages preserve text and restore the spread start", async ({
   const start = await offset();
   expect(start).toBeGreaterThan(0);
   expect(await article.textContent()).toBe(text);
+  expect(
+    await article.locator("pre").evaluate((pre) => {
+      const articleBox = pre.closest("article")?.getBoundingClientRect();
+      if (!articleBox) throw new Error("Missing article");
+      const clip = pre.getBoundingClientRect();
+      const node = pre.firstChild as Text;
+      const range = document.createRange();
+      for (let i = 0; i < node.length; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const box = range.getBoundingClientRect();
+        if (
+          box.left >= clip.right &&
+          box.left >= articleBox.left &&
+          box.right <= articleBox.right &&
+          box.top >= articleBox.top &&
+          box.bottom <= articleBox.bottom &&
+          /\S/.test(node.data[i])
+        )
+          return true;
+      }
+      return false;
+    }),
+  ).toBe(true);
+  const response = await page.request.get(`/api/books/${id}/position`);
+  expect(response.status()).toBe(200);
+  const locator = await response.json();
+  const anchor = start + (text?.slice(start).search(/\S/) ?? 0);
+  expect(locator.text.highlight).toBe(text?.slice(anchor, anchor + 64));
+  const block = await marker.evaluate((el) => {
+    const block = el.closest("[data-tomeshelf-block]") ?? el.nextElementSibling;
+    if (!block) throw new Error("Missing spread start block");
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    if (block.contains(el)) range.setEndBefore(el);
+    else range.collapse(true);
+    return {
+      selector: `[data-tomeshelf-block="${block.getAttribute("data-tomeshelf-block")}"]`,
+      offset:
+        range.toString().length +
+        (block.textContent?.slice(range.toString().length).search(/\S/) ?? 0),
+    };
+  });
+  expect(locator.locations.cssSelector).toBe(block.selector);
+  expect(locator.locations.characterOffset).toBe(block.offset);
   await page.goto(`/books/${id}/read`);
   await expect(article).toContainText("Document One");
   await expect.poll(offset).toBe(start);
   expect(await article.textContent()).toBe(text);
+});
+
+test("a visible scrolling pre supplies the saved spread anchor", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const id = await openBook(page, normalizationBook);
+  const article = readerArticle(page);
+  const pre = article.locator("pre");
+  await article.evaluate((el) => {
+    const link = document.createElement("a");
+    link.href = "#source";
+    link.textContent = "Jump to source";
+    el.querySelector("p")?.append(link);
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith(`/books/${id}/position`),
+  );
+  await article.getByRole("link", { name: "Jump to source" }).click();
+  expect((await saved).status()).toBe(204);
+  expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+  const response = await page.request.get(`/api/books/${id}/position`);
+  expect(response.status()).toBe(200);
+  const locator = await response.json();
+  expect(locator.text.highlight).toBe((await pre.textContent())?.slice(0, 64));
+  // The enclosing list item is the numbered block in the DOM contract.
+  expect(locator.locations.cssSelector).toBe('[data-tomeshelf-block="3"]');
+  expect(locator.locations.characterOffset).toBe(0);
 });
