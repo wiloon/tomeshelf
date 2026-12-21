@@ -255,6 +255,32 @@ test("the scroll layout shows no page numbers", async ({ page }) => {
   await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
 });
 
+test("changing Repeated lines keeps measured document counts on the next turn", async ({
+  page,
+}) => {
+  await openBook(page);
+  await resize(page, { width: 1280, height: 800 });
+  await readTo(page, 3);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) \/ \1$/);
+  await nav(page).getByRole("button", { name: "Previous" }).click();
+  await expect(page).toHaveURL(/\/read\/2$/);
+  await expect(article(page)).toContainText("Document Two");
+  const before = await numbers(page);
+  expect(before.last).toBe(before.total - 1);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Increase repeated lines" }).click();
+  await expect(page.getByRole("status", { name: "Repeated lines" })).toHaveText(
+    "2",
+  );
+  await page.getByRole("button", { name: "Close" }).click();
+  await nav(page).getByRole("button", { name: "Next" }).click();
+  await expect(page).toHaveURL(/\/read\/3$/);
+  await expect(pageNumbers(page)).toHaveText(
+    `${before.total} / ${before.total}`,
+  );
+  expect((await numbers(page)).total).toBe(before.total);
+});
+
 test("spread changes update the range and forget measured documents", async ({
   page,
 }) => {

@@ -704,8 +704,7 @@ export function ReaderPage() {
       previous &&
       (previous.width !== layout.width ||
         previous.height !== layout.height ||
-        changesLayout(previous.settings, settings) ||
-        previous.settings.repeatedLines !== settings.repeatedLines)
+        changesLayout(previous.settings, settings))
     ) {
       pageNumbers.forget();
     }
