@@ -1,0 +1,392 @@
+diff --git i/web/e2e/page-numbers.spec.ts w/web/e2e/page-numbers.spec.ts
+index 01b8613..b571c5b 100644
+--- i/web/e2e/page-numbers.spec.ts
++++ w/web/e2e/page-numbers.spec.ts
+@@ -23 +23,5 @@ const hint =
+-async function openBook(page: Page, layout: "pages" | "scroll" = "pages") {
++async function openBook(
++  page: Page,
++  layout: "pages" | "scroll" = "pages",
++  image = false,
++) {
+@@ -44,3 +48,4 @@ async function openBook(page: Page, layout: "pages" | "scroll" = "pages") {
+-    .setInputFiles(path.join(books, "reader.epub"));
+-  await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
+-  await page.getByRole("link", { name: new RegExp(title) }).click();
++    .setInputFiles(path.join(books, image ? "image-only.epub" : "reader.epub"));
++  const bookTitle = image ? "A Hand-Made Image Book" : title;
++  await expect(page.getByRole("status")).toHaveText(`Imported ${bookTitle}.`);
++  await page.getByRole("link", { name: new RegExp(bookTitle) }).click();
+@@ -48 +53,2 @@ async function openBook(page: Page, layout: "pages" | "scroll" = "pages") {
+-  await expect(article(page)).toContainText("Document One");
++  if (image) await expect(article(page).locator("img")).toHaveCount(5);
++  else await expect(article(page)).toContainText("Document One");
+@@ -378,0 +385,196 @@ for (const scenario of ["success", "failure", "resize"] as const) {
++
++function prototypeRequests(page: Page) {
++  const requested: string[] = [];
++  page.on("request", (r) => {
++    if (/\/package\/.*\.xhtml$/.test(r.url())) requested.push(r.url());
++  });
++  return requested;
++}
++
++async function prototypeState(page: Page) {
++  return JSON.parse(
++    (await page.evaluate(() => document.body.dataset.jumpSpread))!,
++  );
++}
++
++async function visibleImages(page: Page) {
++  return article(page)
++    .locator("img")
++    .evaluateAll((images) =>
++      images.flatMap((image, i) => {
++        const box = image.getBoundingClientRect();
++        const viewport = image.closest("article")!.getBoundingClientRect();
++        return box.left < viewport.right && box.right > viewport.left
++          ? [i + 1]
++          : [];
++      }),
++    );
++}
++
++async function prototypeJump(
++  page: Page,
++  target: number,
++  requested: string[],
++  viaControl = false,
++) {
++  const start = requested.length;
++  const before = await prototypeState(page);
++  if (viaControl) {
++    await page.evaluate(() => delete document.body.dataset.jumpResult);
++    page.once("dialog", (dialog) => dialog.accept(String(target)));
++    await page.getByRole("button", { name: /Jump to estimated page/ }).click();
++  } else
++    await page.evaluate((p) => {
++      delete document.body.dataset.jumpResult;
++      window.dispatchEvent(new CustomEvent("prototype-jump", { detail: p }));
++    }, target);
++  await expect
++    .poll(() => page.evaluate(() => document.body.dataset.jumpResult))
++    .toBeTruthy();
++  await settleSpread(page);
++  const result = JSON.parse(
++    (await page.evaluate(() => document.body.dataset.jumpResult))!,
++  );
++  if (result.settled) {
++    const displayed = await numbers(page);
++    expect(displayed).toEqual(result.settled);
++    expect(requested.length - start).toBeLessThanOrEqual(
++      before.n === result.index + 1 ? 0 : 1,
++    );
++  } else {
++    expect(await prototypeState(page)).toEqual(before);
++    expect(requested.length).toBe(start);
++  }
++  console.log(
++    JSON.stringify({
++      target,
++      result,
++      images: await visibleImages(page),
++      requests: requested
++        .slice(start)
++        .map((url) => new URL(url).pathname.split("/package/")[1]),
++    }),
++  );
++  return result;
++}
++
++async function prototypeResume(page: Page, bookTitle: string, anchor: number) {
++  const id = new URL(page.url()).pathname.split("/")[2];
++  const position = `/api/books/${id}/position`;
++  await page.getByRole("link", { name: "My Bookshelf" }).click();
++  await expect
++    .poll(async () => (await page.request.get(position)).status())
++    .toBe(200);
++  const saved = await (await page.request.get(position)).json();
++  await page.evaluate(() => delete document.body.dataset.jumpSpread);
++  await page.getByRole("link", { name: new RegExp(bookTitle) }).click();
++  await expect
++    .poll(() => page.evaluate(() => document.body.dataset.jumpSpread))
++    .toBeTruthy();
++  const restored = await prototypeState(page);
++  expect(restored.anchor).toBe(anchor);
++  console.log(
++    "resume",
++    JSON.stringify({
++      saved,
++      restored,
++      requestedAnchor: anchor,
++      images: await visibleImages(page),
++    }),
++  );
++}
++
++for (const width of [390, 1280]) {
++  test(`jump prototype ${width}`, async ({ page, browser }) => {
++    await openBook(page);
++    await resize(page, { width, height: 800 });
++    console.log("layout", width, 800, browser.version());
++    const requested = prototypeRequests(page);
++    await numbers(page);
++    expect((await prototypeJump(page, 0, requested)).error).toBeTruthy();
++    const within = await prototypeJump(page, 3, requested, true);
++    expect(within.settled).toBeTruthy();
++    const last = (await prototypeState(page)).counts[0];
++    expect((await prototypeJump(page, last, requested)).settled).toBeTruthy();
++    const boundary = (await prototypeState(page)).counts[0] + 1;
++    const cross = await prototypeJump(page, boundary, requested);
++    expect(cross.index).toBe(1);
++    expect(cross.local).toBe(1);
++    const measuredBack = await prototypeJump(page, 2, requested);
++    expect(measuredBack.measured).toContain(0);
++    const interior = await prototypeJump(page, boundary + 5, requested);
++    expect(interior.local).toBe(6);
++    await prototypeResume(page, title, interior.anchor);
++    await numbers(page);
++    // Return via a newly estimated preceding document after resume.
++    const back = await prototypeJump(page, 2, requested);
++    expect(back.index).toBe(0);
++    await prototypeResume(page, title, back.anchor);
++    await numbers(page);
++    const final = await prototypeJump(
++      page,
++      (await numbers(page)).total,
++      requested,
++    );
++    expect(final.index).toBe(2);
++    await prototypeResume(page, title, final.anchor);
++    await resize(page, { width: width === 390 ? 1280 : 390, height: 800 });
++    await page.getByRole("button", { name: "Settings" }).click();
++    await page.getByRole("button", { name: "Increase font size" }).click();
++    await page.getByRole("button", { name: "Close" }).click();
++    await settleSpread(page);
++    const unavailable = await prototypeJump(page, 1, requested);
++    expect(unavailable.error).toBeTruthy();
++    await page.getByRole("button", { name: "Contents" }).click();
++    await page.getByRole("link", { name: "One", exact: true }).click();
++    await expect(article(page)).toContainText("Document One");
++    await numbers(page);
++    const changed = await prototypeJump(page, 3, requested);
++    expect(changed.settled).toBeTruthy();
++    await prototypeResume(page, title, changed.anchor);
++  });
++}
++
++test("jump prototype image", async ({ page, browser }) => {
++  await openBook(page, "pages", true);
++  await resize(page, { width: 1280, height: 800 });
++  console.log("image layout", 1280, 800, browser.version());
++  const requested = prototypeRequests(page);
++  await expect(pageNumbers(page)).toHaveCount(0);
++  expect((await prototypeJump(page, 5, requested)).error).toBeTruthy();
++  await readTo(page, 2);
++  await numbers(page);
++  const result = await prototypeJump(page, 5, requested);
++  expect(result.settled).toBeTruthy();
++  expect(await visibleImages(page)).toEqual([5]);
++  await prototypeResume(page, "A Hand-Made Image Book", result.anchor);
++  expect(await visibleImages(page)).toContain(5);
++});
++
++test("jump prototype resize in flight", async ({ page }) => {
++  await openBook(page);
++  await resize(page, { width: 390, height: 800 });
++  await numbers(page);
++  const counts = (await prototypeState(page)).counts;
++  const target = counts[0] + counts[1];
++  const requested = prototypeRequests(page);
++  let release!: () => void;
++  const held = new Promise<void>((resolve) => {
++    release = resolve;
++  });
++  await page.route("**/text/two.xhtml", async (route) => {
++    await held;
++    await route.continue();
++  });
++  const pending = prototypeJump(page, target, requested);
++  try {
++    await expect(page.getByRole("status")).toHaveText("Loading…");
++    await resize(page, { width: 1280, height: 800 });
++  } finally {
++    release();
++  }
++  const result = await pending;
++  expect(result.index).toBe(1);
++  expect(result.local).toBe(counts[1]);
++  await prototypeResume(page, title, result.anchor);
++});
+diff --git i/web/src/page-numbers.ts w/web/src/page-numbers.ts
+index 79d989f..6d4552a 100644
+--- i/web/src/page-numbers.ts
++++ w/web/src/page-numbers.ts
+@@ -48,0 +49,4 @@ export class PageNumbers {
++  measuredIndices(): number[] {
++    return [...this.measured.keys()];
++  }
++
+@@ -51 +55 @@ export class PageNumbers {
+-  private pages(): number[] | null {
++  pages(): number[] | null {
+diff --git i/web/src/pages-controller.ts w/web/src/pages-controller.ts
+index 9c5c1c2..7cf8464 100644
+--- i/web/src/pages-controller.ts
++++ w/web/src/pages-controller.ts
+@@ -45,0 +46 @@ export type PagesController = {
++  prototypeShowPage: (page: number) => number;
+@@ -1224,0 +1226,14 @@ export function attachPagesController(
++    prototypeShowPage: (page) => {
++      ensureMeasured();
++      clickedKey = null;
++      memory.clear();
++      show(null);
++      const count = layout.columnAt(lastContentOffset(article)) + 1;
++      const col = Math.min(page, count) - 1;
++      const line =
++        layout.lines(col, Number.POSITIVE_INFINITY, 1)[0] ??
++        layout.lines(0, Number.POSITIVE_INFINITY).at(-1) ??
++        null;
++      show(toStart(line));
++      return count;
++    },
+diff --git i/web/src/reader.tsx w/web/src/reader.tsx
+index 6d0901b..3bc79d2 100644
+--- i/web/src/reader.tsx
++++ w/web/src/reader.tsx
+@@ -612 +612,23 @@ function PagesOrderNav({
+-            <span title={pageNumbersHint}>
++            <button
++              type="button"
++              title={pageNumbersHint}
++              aria-label={`Jump to estimated page (currently ${estimate.first} of ${estimate.total})`}
++              onClick={() => {
++                const value = window.prompt(
++                  `Estimated page (1–${estimate.total})`,
++                  String(estimate.first),
++                );
++                if (value !== null) {
++                  delete document.body.dataset.jumpResult;
++                  window.dispatchEvent(
++                    new CustomEvent("prototype-jump", {
++                      detail: Number(value),
++                    }),
++                  );
++                  const result = JSON.parse(
++                    document.body.dataset.jumpResult ?? "null",
++                  );
++                  if (result?.error) window.alert(result.error);
++                }
++              }}
++            >
+@@ -617 +639 @@ function PagesOrderNav({
+-            </span>
++            </button>
+@@ -683,0 +706,8 @@ export function ReaderPage() {
++  // Throwaway jump experiment, only applied in an isolated build.
++  const jump = useRef<{
++    requested: number;
++    counts: number[];
++    measured: number[];
++    index: number;
++    local: number;
++  } | null>(null);
+@@ -712,0 +743,47 @@ export function ReaderPage() {
++    const request = jump.current;
++    if (request && request.index === n - 1 && pagesRef.current) {
++      jump.current = null;
++      const controller = pagesRef.current;
++      let unmarkedCount = 0;
++      withoutCapture(() => {
++        unmarkedCount = controller.prototypeShowPage(request.local);
++      });
++      recordMove();
++      spread = controller.spreadPages();
++      pageNumbers.measure(n - 1, spread.pages);
++      const settled = pageNumbers.estimate(
++        n - 1,
++        spread.page,
++        spread.perSpread,
++      );
++      const counts = pageNumbers.pages();
++      const distance = (target: number, first: number, last: number) =>
++        target < first ? first - target : target > last ? last - target : 0;
++      document.body.dataset.jumpResult = JSON.stringify({
++        ...request,
++        countsAfter: counts,
++        unmarkedCount,
++        settled,
++        spread,
++        distance:
++          settled && distance(request.requested, settled.first, settled.last),
++        prefixDrift:
++          counts &&
++          counts.slice(0, request.index).reduce((a, b) => a + b, 0) -
++            request.counts.slice(0, request.index).reduce((a, b) => a + b, 0),
++        targetCountDrift: unmarkedCount - request.counts[request.index],
++        positionError: distance(
++          request.local,
++          spread.page,
++          Math.min(spread.pages, spread.page + spread.perSpread - 1),
++        ),
++        anchor: controller.spreadStartKey(),
++      });
++    }
++    document.body.dataset.jumpSpread = JSON.stringify({
++      n,
++      spread,
++      anchor: pagesRef.current?.spreadStartKey(),
++      counts: pageNumbers.pages(),
++      measured: pageNumbers.measuredIndices(),
++    });
+@@ -796,0 +874,49 @@ export function ReaderPage() {
++  useLayoutEffect(() => {
++    const receive = (event: Event) => {
++      delete document.body.dataset.jumpResult;
++      const requested = (event as CustomEvent<number>).detail;
++      const counts = pageNumbers?.pages();
++      if (
++        !pageNumbers ||
++        !counts ||
++        !Number.isInteger(requested) ||
++        requested < 1 ||
++        requested > counts.reduce((a, b) => a + b, 0) ||
++        !pagesRef.current
++      ) {
++        document.body.dataset.jumpResult = JSON.stringify({
++          error: "Unavailable or outside estimate",
++          requested,
++          counts,
++        });
++        return;
++      }
++      let local = requested;
++      let index = 0;
++      while (local > counts[index]) local -= counts[index++];
++      jump.current = {
++        requested,
++        counts,
++        index,
++        local,
++        measured: pageNumbers.measuredIndices(),
++      };
++      if (index === n - 1) {
++        onSpread(pagesRef.current.spreadPages(), false);
++      } else {
++        flushDeparting();
++        setPagesArrive("start");
++        setNavigationIntent(
++          "move",
++          `/books/${encodeURIComponent(id)}/read/${index + 1}`,
++        );
++        void navigate({
++          to: "/books/$id/read/$n",
++          params: { id, n: String(index + 1) },
++        });
++      }
++    };
++    window.addEventListener("prototype-jump", receive);
++    return () => window.removeEventListener("prototype-jump", receive);
++  });
++
