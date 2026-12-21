@@ -7,6 +7,7 @@ import {
   expectToolbarFit,
   holdIdentity,
   openBook,
+  overrideBookTitle,
   saveSettings,
   test,
 } from "./reader-book";
@@ -2288,12 +2289,7 @@ test("long book titles and late account names fit in both reading layouts", asyn
   const id = await openBook(page);
   const title = "LongBookTitle".repeat(20);
   const username = "reader".repeat(40);
-  await page.route("**/manifest", async (route) => {
-    const response = await route.fetch();
-    const manifest = await response.json();
-    manifest.metadata.title = title;
-    await route.fulfill({ response, json: manifest });
-  });
+  await overrideBookTitle(page, title);
   for (const layout of ["pages", "scroll"] as const) {
     await saveSettings(page, { layout });
     for (const width of [375, 900, 1280]) {

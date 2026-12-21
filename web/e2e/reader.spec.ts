@@ -1,7 +1,11 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { controlContrast } from "./control-contrast";
-import { expectToolbarFit, saveSettings } from "./reader-book";
+import {
+  expectToolbarFit,
+  overrideBookTitle,
+  saveSettings,
+} from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -726,12 +730,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
 }) => {
   const id = await openBook(page);
   const shortTitle = "Company of One";
-  await page.route("**/manifest", async (route) => {
-    const response = await route.fetch();
-    const manifest = await response.json();
-    manifest.metadata.title = shortTitle;
-    await route.fulfill({ response, json: manifest });
-  });
+  await overrideBookTitle(page, shortTitle);
   for (const layout of ["pages", "scroll"] as const) {
     for (const theme of ["light", "dark", "sepia"] as const) {
       await saveSettings(page, { layout, theme });

@@ -87,6 +87,16 @@ export async function holdIdentity(page: Page, username: string) {
   return release;
 }
 
+// Use the same fixture content with a different manifest title.
+export async function overrideBookTitle(page: Page, title: string) {
+  await page.route("**/manifest", async (route) => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.metadata.title = title;
+    await route.fulfill({ response, json: manifest });
+  });
+}
+
 // The title and every toolbar control fit without covering one another.
 export async function expectToolbarFit(
   page: Page,
