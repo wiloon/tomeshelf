@@ -886,6 +886,17 @@ for (const width of [375, 1280]) {
     await enter.click();
     const anchor = article(page).getByRole("heading", { name: "CHAPTER III." });
     await anchor.evaluate((el) => el.scrollIntoView());
+    const restoreBox = (await exit.boundingBox())!;
+    const contentBox = (await article(page).boundingBox())!;
+    const hitBookText = await page.evaluate(
+      ({ x, y }) =>
+        Boolean(document.elementFromPoint(x, y)?.closest("#tomeshelf-content")),
+      {
+        x: (contentBox.x + restoreBox.x) / 2,
+        y: restoreBox.y + restoreBox.height / 2,
+      },
+    );
+    expect(hitBookText).toBe(true);
     const before = (await anchor.boundingBox())!.y;
     await page.waitForTimeout(1000);
     const saves: string[] = [];

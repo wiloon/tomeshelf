@@ -645,4 +645,14 @@
   position: sticky;
   top: 0;
   z-index: 2;
+  pointer-events: none;
+}
+
+:root[data-reading-layout="scroll"]
+  .reader-shell
+  > main
+  > .reading-immersive
+  > .reading-chrome
+  .immersive-toggle {
+  pointer-events: auto;
 }
