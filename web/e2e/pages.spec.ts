@@ -210,10 +210,10 @@ test("previous and next turn one spread, and cross documents at the ends", async
     .toBeGreaterThan(10);
 });
 
-test("arrow keys turn a spread; theme radios keep the arrows", async ({
+test("arrow keys turn a spread; settings radios and switch keep their keys", async ({
   page,
 }) => {
-  await openBook(page);
+  const id = await openBook(page);
   await resize(page, { width: 900, height: 800 });
   await page.keyboard.press("ArrowRight");
   await expect
@@ -221,6 +221,15 @@ test("arrow keys turn a spread; theme radios keep the arrows", async ({
     .toBeGreaterThan(0);
   const mid = (await pagesGeometry(page))?.articleScrollLeft ?? 0;
 
+  await page.waitForTimeout(800);
+  const puts: string[] = [];
+  page.on("request", (req) => {
+    if (
+      req.method() === "PUT" &&
+      req.url().endsWith(`/api/books/${id}/position`)
+    )
+      puts.push(req.url());
+  });
   await page.getByRole("button", { name: "Settings" }).click();
   const panel = page.getByRole("dialog", { name: "Reading settings" });
   await expect(panel).toBeVisible();
@@ -228,6 +237,21 @@ test("arrow keys turn a spread; theme radios keep the arrows", async ({
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByLabel("Sepia")).toBeChecked();
   expect((await pagesGeometry(page))?.articleScrollLeft).toBe(mid);
+
+  await panel.getByRole("radio", { name: "Auto" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(panel.getByRole("radio", { name: "Single page" })).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await expect(panel.getByRole("radio", { name: "Auto" })).toBeChecked();
+  const wheel = panel.getByRole("switch", { name: "Wheel turns pages" });
+  await wheel.focus();
+  await page.keyboard.press("Space");
+  await expect(wheel).not.toBeChecked();
+  await wheel.click();
+  await expect(wheel).toBeChecked();
+  await page.waitForTimeout(800);
+  expect((await pagesGeometry(page))?.articleScrollLeft).toBe(mid);
+  expect(puts).toEqual([]);
 
   await panel.getByRole("button", { name: "Close" }).click();
   await expect(panel).toBeHidden();
@@ -717,7 +741,7 @@ for (const [
     );
     await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
     await expect(article(page)).toHaveCSS("width", `${changedPageWidth}px`);
-    await panel.getByRole("radio", { name: "Pages" }).check();
+    await panel.getByRole("radio", { name: "Pages", exact: true }).check();
     await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
     expect(await pagesGeometry(page)).toMatchObject({
       articleWidth: changedSpreadWidth,
@@ -1350,7 +1374,7 @@ test("a fitting figure stays on one page; a tall caption keeps its image whole",
 async function disableWheel(page: Page) {
   await page.getByRole("button", { name: "Settings" }).click();
   const panel = page.getByRole("dialog", { name: "Reading settings" });
-  await panel.getByRole("checkbox", { name: "Wheel turns pages" }).uncheck();
+  await panel.getByRole("switch", { name: "Wheel turns pages" }).uncheck();
   await panel.getByRole("button", { name: "Close" }).click();
 }
 
@@ -1401,6 +1425,14 @@ test("disabled wheel leaves text stationary and events unprevented without savin
   }
   await page.waitForTimeout(800);
   expect(puts).toEqual([]);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("switch", { name: "Wheel turns pages" }).check();
+  await page.getByRole("button", { name: "Close" }).click();
+  await article(page).hover();
+  await page.mouse.wheel(0, 240);
+  await expect
+    .poll(() => article(page).evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(before);
 });
 
 test("disabled wheel keeps nested tables scrollable", async ({ page }) => {
@@ -1465,23 +1497,27 @@ test("disabled wheel preserves keys, controls, touch swipes and scrollIntoView",
     .toBe(true);
 });
 
-test("scroll layout ignores disabled wheel", async ({ page }) => {
-  await resize(page, { width: 1280, height: 800 });
-  await openBook(page);
-  await disableWheel(page);
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("radio", { name: "Scroll", exact: true }).check();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const box = await article(page).boundingBox();
-  if (!box) throw new Error("article has no box");
-  await page.mouse.move(box.x + 100, box.y + 80);
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  await page.mouse.wheel(0, 240);
-  await expect
-    .poll(() => page.evaluate(() => window.scrollY))
-    .toBeGreaterThan(0);
-});
+for (const wheelEnabled of [true, false]) {
+  test(`scroll layout ignores wheel setting ${wheelEnabled}`, async ({
+    page,
+  }) => {
+    await resize(page, { width: 1280, height: 800 });
+    await openBook(page);
+    if (!wheelEnabled) await disableWheel(page);
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("radio", { name: "Scroll", exact: true }).check();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const box = await article(page).boundingBox();
+    if (!box) throw new Error("article has no box");
+    await page.mouse.move(box.x + 100, box.y + 80);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await page.mouse.wheel(0, 240);
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(0);
+  });
+}
 
 // Spread starts and repeated lines (ADR-0010, issue #138), on a hand-made
 // book whose second document holds paragraphs, headings, a list, a poem, a
@@ -2330,7 +2366,7 @@ test("spread preference reflows pages and preserves the clicked line and repeate
   await expect.poll(width).toBe(608);
   await page.getByRole("button", { name: "Settings" }).click();
   const panel = page.getByRole("dialog", { name: "Reading settings" });
-  await panel.getByLabel("Spread").selectOption("two");
+  await panel.getByRole("radio", { name: "Two pages" }).check();
   await expect.poll(width).toBeGreaterThan(920);
   await expect.poll(width).toBeLessThan(1240);
   await panel.getByRole("button", { name: "Close" }).click();
@@ -2343,7 +2379,7 @@ test("spread preference reflows pages and preserves the clicked line and repeate
   const mark = page.locator("[data-tomeshelf-reading-mark]");
   await expect(mark).toHaveAttribute("data-side", "right");
   await page.getByRole("button", { name: "Settings" }).click();
-  await panel.getByLabel("Spread").selectOption("single");
+  await panel.getByRole("radio", { name: "Single page" }).check();
   await panel.getByRole("button", { name: "Close" }).click();
   await expect.poll(width).toBe(608);
   await expect
@@ -2360,14 +2396,14 @@ test("spread preference reflows pages and preserves the clicked line and repeate
   await expect.poll(() => spreadLines(page)).toEqual(before);
   await expectIntact(page, text!, "after turns");
   await page.getByRole("button", { name: "Settings" }).click();
-  await panel.getByLabel("Spread").selectOption("two");
+  await panel.getByRole("radio", { name: "Two pages" }).check();
   await panel.getByRole("button", { name: "Close" }).click();
   await resize(page, { width: 390, height: 800 });
   await expect.poll(width).toBeLessThan(390);
   await resize(page, { width: 1280, height: 800 });
   await expect.poll(width).toBe(1240);
   await page.getByRole("button", { name: "Settings" }).click();
-  await panel.getByLabel("Spread").selectOption("auto");
+  await panel.getByRole("radio", { name: "Auto" }).check();
   await resize(page, { width: 1050, height: 800 });
   await expect.poll(width).toBe(608);
 });
