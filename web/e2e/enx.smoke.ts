@@ -161,6 +161,9 @@ for (const layout of ["scroll", "pages"] as const) {
     ] as const) {
       await page.getByRole("button", { name: "Settings" }).click();
       const panel = page.getByRole("dialog", { name: "Reading settings" });
+      if (name === "Literata") {
+        await panel.getByRole("button", { name: /^Font:/ }).click();
+      }
       const control = panel.getByRole(role, { name, exact: true });
       if (role === "radio") await control.check();
       else await control.click();
