@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
+import { controlContrast } from "./control-contrast";
 import { maxBookMB, startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -197,32 +198,7 @@ test("library heading has an accessible primary action without mobile overflow",
     await page.evaluate((value) => {
       document.documentElement.dataset.readingTheme = value;
     }, theme);
-    const ratio = await button.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const luminance = (color: string) => {
-        // Canvas resolves CSS colours (including oklch) into sRGB bytes.
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 1;
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("No canvas context");
-        context.fillStyle = color;
-        context.fillRect(0, 0, 1, 1);
-        const channels = [...context.getImageData(0, 0, 1, 1).data]
-          .slice(0, 3)
-          .map((byte) => {
-            const value = byte / 255;
-            return value <= 0.04045
-              ? value / 12.92
-              : ((value + 0.055) / 1.055) ** 2.4;
-          });
-        return (
-          channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
-        );
-      };
-      const fg = luminance(style.color);
-      const bg = luminance(style.backgroundColor);
-      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
-    });
+    const ratio = await controlContrast(button);
     console.log(`${theme} import button contrast: ${ratio.toFixed(2)}:1`);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   }
