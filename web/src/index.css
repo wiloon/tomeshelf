@@ -179,8 +179,8 @@
   cursor: default;
 }
 
-/* Bundled reading faces. The browser fetches a face only when the chosen
-   family is used on #tomeshelf-content (Default uses none of these). */
+/* Bundled reading faces. The browser fetches faces on demand for the
+   selected reading font and the settings font previews. */
 @font-face {
   font-family: "Literata";
   font-style: normal;
