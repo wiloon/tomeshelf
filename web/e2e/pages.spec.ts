@@ -580,6 +580,52 @@ test("font size changes keep the first visible character on the spread", async (
   expect(await firstVisibleCharacterOnSpread(page)).toBe(true);
 });
 
+test("preview font loads preserve spread memory and page numbers", async ({
+  page,
+}) => {
+  await openBook(page);
+  await resize(page, { width: 900, height: 800 });
+  await control(page, "Next").click();
+  const before = await pagesGeometry(page);
+  const numbers = page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByText(/^\d+(–\d+)? \/ \d+$/);
+  await expect(numbers).toHaveText(/^2 \/ /);
+  await control(page, "Next").click();
+  await expect(numbers).toHaveText(/^3 \/ /);
+  const after = await pagesGeometry(page);
+  const count = await numbers.innerText();
+  const marker = await article(page)
+    .locator("[data-tomeshelf-page-start]")
+    .elementHandle();
+  expect(
+    await page.evaluate(
+      () => [...document.fonts].filter((f) => f.status === "loaded").length,
+    ),
+  ).toBe(0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Font:/ }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => [...document.fonts].filter((f) => f.status === "loaded").length,
+      ),
+    )
+    .toBeGreaterThanOrEqual(3);
+  await page.evaluate(() => document.fonts.ready);
+  await expect(numbers).toHaveText(count);
+  expect(await marker!.evaluate((el) => el.isConnected)).toBe(true);
+  await page.getByRole("button", { name: "Close" }).click();
+  await control(page, "Previous").click();
+  expect(await pagesGeometry(page)).toMatchObject({
+    articleScrollLeft: before!.articleScrollLeft,
+  });
+  await control(page, "Next").click();
+  expect(await pagesGeometry(page)).toMatchObject({
+    articleScrollLeft: after!.articleScrollLeft,
+  });
+});
+
 test("changing the font keeps the first visible character on the spread", async ({
   page,
 }) => {
@@ -588,6 +634,7 @@ test("changing the font keeps the first visible character on the spread", async 
   await control(page, "Next").click();
   await markFirstVisibleCharacter(page);
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Font:/ }).click();
   await page.getByRole("radio", { name: "Literata" }).check();
   await expect
     .poll(async () =>
@@ -660,6 +707,7 @@ for (const [
         articleWidth: changedSpreadWidth,
         columnWidth: changedPageWidth,
       });
+    await panel.getByRole("button", { name: /^Font:/ }).click();
     await panel.getByRole("radio", { name: "Default" }).check();
     await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
     await panel.getByRole("radio", { name: "Scroll" }).check();

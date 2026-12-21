@@ -303,22 +303,19 @@ function Stepper({
       [setting]: Math.min(max, Math.max(min, next)),
     });
   };
-  const button =
-    "h-10 w-10 rounded border border-(--page-rule) text-lg disabled:opacity-40";
   return (
     <div className="flex items-center justify-between gap-4">
       <span>{name}</span>
-      <div className="flex items-center gap-2">
+      <div className="reading-stepper">
         <button
           type="button"
           aria-label={`Decrease ${name.toLowerCase()}`}
           disabled={value <= min}
           onClick={() => change(-1)}
-          className={button}
         >
           −
         </button>
-        <output aria-label={name} className="w-16 text-center">
+        <output aria-label={name} className="flex-1 text-center tabular-nums">
           {format(value)}
         </output>
         <button
@@ -326,7 +323,6 @@ function Stepper({
           aria-label={`Increase ${name.toLowerCase()}`}
           disabled={value >= max}
           onClick={() => change(1)}
-          className={button}
         >
           +
         </button>
@@ -348,6 +344,9 @@ export function SettingsPanel({
   const { settings, setSettings, loadFailed, saveStatus, retry } =
     useReadingSettings();
   const panel = useRef<HTMLDialogElement>(null);
+  const [fontsOpen, setFontsOpen] = useState(false);
+  const currentFont =
+    fonts.find((font) => font.value === settings.font)?.label ?? "Default";
   useLayoutEffect(() => {
     const button = trigger.current;
     const dialog = panel.current;
@@ -458,11 +457,30 @@ export function SettingsPanel({
             setting="width"
             format={(v) => `${v} rem`}
           />
-          <fieldset className="flex flex-col gap-2">
-            <legend>Font</legend>
-            <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-4">
+            <span>Font</span>
+            <button
+              type="button"
+              className="reading-font-trigger"
+              aria-label={`Font: ${currentFont}`}
+              aria-expanded={fontsOpen}
+              onClick={() => setFontsOpen(!fontsOpen)}
+              style={{ fontFamily: fontFamilyStack(settings.font) }}
+            >
+              {currentFont}
+              <span aria-hidden="true">{fontsOpen ? "▴" : "▾"}</span>
+            </button>
+          </div>
+          {fontsOpen && (
+            <fieldset
+              aria-label="Font choices"
+              className="reading-font-choices"
+            >
               {fonts.map(({ value, label }) => (
-                <label key={value} className="flex items-center gap-2">
+                <label
+                  key={value}
+                  style={{ fontFamily: fontFamilyStack(value) }}
+                >
                   <input
                     type="radio"
                     name="reading-font"
@@ -473,8 +491,8 @@ export function SettingsPanel({
                   {label}
                 </label>
               ))}
-            </div>
-          </fieldset>
+            </fieldset>
+          )}
         </section>
         <section className="reading-settings-group">
           <h3>Reading layout</h3>

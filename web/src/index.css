@@ -743,3 +743,62 @@
   outline: 2px solid var(--text-link);
   outline-offset: 2px;
 }
+
+.reading-font-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  width: 10rem;
+  padding: 0 8px;
+  border: 1px solid var(--page-rule);
+  border-radius: 8px;
+}
+
+.reading-font-choices {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--page-rule);
+  border-radius: 8px;
+}
+
+.reading-font-choices label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.reading-font-trigger:hover,
+.reading-font-choices label:hover,
+.reading-font-choices label:has(:checked) {
+  background: color-mix(in srgb, var(--page-fg) 10%, var(--panel-bg));
+}
+
+.reading-stepper {
+  display: flex;
+  align-items: center;
+  flex: 0 0 10rem;
+  border: 1px solid var(--page-rule);
+  border-radius: 8px;
+}
+
+.reading-stepper button {
+  width: 34px;
+  height: 32px;
+  border-radius: 7px;
+  font-size: 1.125rem;
+}
+
+.reading-stepper button:enabled:hover {
+  background: color-mix(in srgb, var(--page-fg) 10%, var(--panel-bg));
+}
+
+.reading-stepper button:disabled {
+  opacity: 0.4;
+}

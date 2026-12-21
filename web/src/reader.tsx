@@ -293,7 +293,19 @@ function BookDocument({
     window.addEventListener("resize", onResize);
     // A late-loading face reflows the columns; keep the spread start
     // (ADR-0010 Re-layout).
-    const onFontsLoaded = () => controller.relayout();
+    const onFontsLoaded = (event: FontFaceSetLoadEvent) => {
+      const familyNames = getComputedStyle(article)
+        .fontFamily.split(",")
+        .map((family) => family.trim().replace(/["']/g, ""));
+      // Settings previews also load faces, but only reading faces reflow the article.
+      if (
+        event.fontfaces.some((face) =>
+          familyNames.includes(face.family.replace(/["']/g, "")),
+        )
+      ) {
+        controller.relayout();
+      }
+    };
     document.fonts.addEventListener("loadingdone", onFontsLoaded);
 
     return () => {

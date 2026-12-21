@@ -188,6 +188,7 @@ for (const face of bundled) {
     const page = await context.newPage();
     await setupReader(page);
     const panel = await openSettings(page);
+    await panel.getByRole("button", { name: /^Font:/ }).click();
     await panel.getByRole("radio", { name: face.label }).check();
     await waitForFamilyFaces(page, face.family);
     const family = await article(page).evaluate(
@@ -276,6 +277,7 @@ test("CJK characters use the same system font under Default and each bundled fac
 
   for (const face of bundled) {
     const panel = await openSettings(page);
+    await panel.getByRole("button", { name: /^Font:/ }).click();
     await panel.getByRole("radio", { name: face.label }).check();
     await waitForFamilyFaces(page, face.family);
     await panel.getByRole("button", { name: "Close" }).click();

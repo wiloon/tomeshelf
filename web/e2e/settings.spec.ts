@@ -481,12 +481,36 @@ test("each setting changes the reading page through its control, and other pages
     l.link,
     l.panel,
   ];
+  const fontSelector = panel.getByRole("button", { name: /^Font:/ });
+  await expect(fontSelector).toHaveText(/Default/);
+  await fontSelector.focus();
+  await page.keyboard.press("Enter");
   for (const font of ["Literata", "Charter", "Source Serif 4", "Default"]) {
-    await panel.getByRole("radio", { name: font, exact: true }).check();
+    const choice = panel.getByRole("radio", { name: font, exact: true });
+    await choice.check();
+    await expect(choice).toBeChecked();
+    await expect(choice).toHaveCSS(
+      "font-family",
+      font === "Default" ? /Iowan Old Style/ : new RegExp(font),
+    );
+    await expect(fontSelector).toHaveText(new RegExp(font));
     const family = font === "Default" ? /Iowan Old Style/ : new RegExp(font);
     await expect(article(page)).toHaveCSS("font-family", family);
     await expect(article(page).locator("h1")).toHaveCSS("font-family", family);
   }
+  await panel.getByRole("radio", { name: "Default" }).focus();
+  for (const font of ["Literata", "Charter", "Source Serif 4", "Default"]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(
+      panel.getByRole("radio", { name: font, exact: true }),
+    ).toBeChecked();
+    await expect(article(page)).toHaveCSS(
+      "font-family",
+      font === "Default" ? /Iowan Old Style/ : new RegExp(font),
+    );
+  }
+  await fontSelector.click();
+  await expect(panel.getByRole("radio", { name: "Literata" })).toHaveCount(0);
   await expect(article(page)).toHaveCSS("--RS__baseFontSize", "20px");
   const scopedInputs = [
     "--RS__baseFontSize",
@@ -754,6 +778,8 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
     ]) {
       const value = panel.getByRole("status", { name: setting });
       await expect(value, at).toHaveText(start);
+      const button = panel.getByRole("button", { name: `Increase ${setting}` });
+      expect((await button.boundingBox())!.height).toBeLessThanOrEqual(36);
       await panel.getByRole("button", { name: `Increase ${setting}` }).click();
       await expect(value, at).toHaveText(up);
       await panel.getByRole("button", { name: `Decrease ${setting}` }).focus();
@@ -788,6 +814,11 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
     await expect(repeated, at).toHaveCount(0);
     await panel.getByRole("radio", { name: "Pages" }).check();
     await expect(repeated, at).toHaveText("1");
+    expect(
+      (await panel
+        .getByRole("button", { name: "Increase repeated lines" })
+        .boundingBox())!.height,
+    ).toBeLessThanOrEqual(36);
     await panel
       .getByRole("button", { name: "Increase repeated lines" })
       .focus();
@@ -971,6 +1002,7 @@ test("a change survives a reload and opens on another device, while another user
   await panel.getByRole("radio", { name: "Pages" }).check();
   await panel.getByLabel("Spread").selectOption("single");
   await panel.getByRole("radio", { name: "Scroll" }).check();
+  await panel.getByRole("button", { name: /^Font:/ }).click();
   await panel.getByRole("radio", { name: "Literata" }).check();
   await panel.getByRole("checkbox", { name: "Wheel turns pages" }).uncheck();
   await expect
@@ -1007,7 +1039,10 @@ test("a change survives a reload and opens on another device, while another user
   );
 
   await expect(
-    (await openSettings(page)).getByRole("checkbox", {
+    (await openSettings(page)).getByRole("button", { name: "Font: Literata" }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("checkbox", {
       name: "Wheel turns pages",
     }),
   ).not.toBeChecked();
