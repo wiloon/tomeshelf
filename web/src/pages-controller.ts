@@ -4,6 +4,8 @@ import {
   columnGapPx,
   eventTargetIsEditable,
   keyTurnsSpread,
+  minTextWidthRem,
+  type Spread,
   spreadMetrics,
   type Turn,
   WheelBurst,
@@ -68,6 +70,7 @@ export type PagesControllerOptions = {
   availableWidth: () => number;
   // The text width setting in rem.
   textWidthRem: () => number;
+  spread: () => Spread;
   wheelTurnsPages: () => boolean;
   repeatedLines: () => number;
   // Called when a turn would leave the document.
@@ -95,11 +98,14 @@ function applyMetrics(
   article: HTMLElement,
   availableWidth: number,
   textWidthRem: number,
+  spread: Spread,
 ) {
   const metrics = spreadMetrics(
     availableWidth,
     textWidthRem * remPx(),
     columnGapPx,
+    spread,
+    minTextWidthRem * remPx(),
   );
   article.style.setProperty("--reading-page-width", `${metrics.pageWidth}px`);
   article.parentElement?.style.setProperty(
@@ -328,6 +334,7 @@ export function attachPagesController(
     article,
     availableWidth,
     textWidthRem,
+    spread,
     onExhausted,
     onMove,
     onRelayout,
@@ -444,7 +451,7 @@ export function attachPagesController(
 
   const measure = () => {
     const width = availableWidth();
-    const metrics = applyMetrics(article, width, textWidthRem());
+    const metrics = applyMetrics(article, width, textWidthRem(), spread());
     colStep = metrics.pageWidth + metrics.gap;
     pageWidth = metrics.pageWidth;
     gap = metrics.gap;

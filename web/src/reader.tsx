@@ -165,6 +165,8 @@ function BookDocument({
   const { settings } = useReadingSettings();
   const textWidthRem = useRef(settings.width);
   textWidthRem.current = settings.width;
+  const spreadPreference = useRef(settings.spread);
+  spreadPreference.current = settings.spread;
   const wheelTurnsPages = useRef(settings.wheelTurnsPages);
   wheelTurnsPages.current = settings.wheelTurnsPages;
   const repeatedLines = useRef(settings.repeatedLines);
@@ -240,6 +242,7 @@ function BookDocument({
       article,
       availableWidth: () => availableArticleWidth(article),
       textWidthRem: () => textWidthRem.current,
+      spread: () => spreadPreference.current,
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),

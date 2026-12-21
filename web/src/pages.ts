@@ -1,6 +1,10 @@
 // Paginated reading: pages that fit the window, one or two per spread
 // (ADR-0010). Pure geometry and input helpers; the reader wires them.
 
+export type Spread = "auto" | "single" | "two";
+
+export const minTextWidthRem = 28;
+
 export const columnGapPx = 24;
 
 export type SpreadMetrics = {
@@ -11,19 +15,24 @@ export type SpreadMetrics = {
 };
 
 // availableWidth is the space the article may occupy; textWidthPx is the
-// reading width setting in pixels. Two pages when that space holds two at
-// the setting plus the gap; otherwise one, capped by the space.
+// reading width setting in pixels. Explicit two-page mode may narrow each
+// page to the minimum text width.
 export function spreadMetrics(
   availableWidth: number,
   textWidthPx: number,
   gap: number = columnGapPx,
+  spread: Spread = "auto",
+  minWidthPx: number = textWidthPx,
 ): SpreadMetrics {
-  const pagesPerSpread: 1 | 2 = availableWidth >= 2 * textWidthPx + gap ? 2 : 1;
+  const threshold = spread === "two" ? minWidthPx : textWidthPx;
+  const pagesPerSpread =
+    spread !== "single" && availableWidth >= 2 * threshold + gap ? 2 : 1;
   if (pagesPerSpread === 2) {
+    const pageWidth = Math.min(textWidthPx, (availableWidth - gap) / 2);
     return {
-      pageWidth: textWidthPx,
+      pageWidth,
       pagesPerSpread,
-      spreadWidth: 2 * textWidthPx + gap,
+      spreadWidth: 2 * pageWidth + gap,
       gap,
     };
   }
