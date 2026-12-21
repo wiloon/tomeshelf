@@ -270,7 +270,9 @@ test("spread changes update the range and forget measured documents", async ({
   await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
   await page.getByRole("button", { name: "Close" }).click();
   expect((await nav(page).boundingBox())?.height).toBe(footerBefore?.height);
-  expect((await article(page).boundingBox())?.height).toBe(articleBefore?.height);
+  expect((await article(page).boundingBox())?.height).toBe(
+    articleBefore?.height,
+  );
 });
 
 for (const fail of [false, true]) {
