@@ -77,13 +77,13 @@ SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?);
 DELETE FROM catalog_books WHERE id = ?;
 
 -- name: GetReadingSettings :one
-SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines
+SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread
 FROM reading_settings JOIN users ON users.id = reading_settings.user_id
 WHERE users.username = ?;
 
 -- name: PutReadingSettings :execrows
-INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines)
-SELECT id, sqlc.arg(font_size), sqlc.arg(line_height), sqlc.arg(width), sqlc.arg(theme), sqlc.arg(layout), sqlc.arg(font), sqlc.arg(wheel_turns_pages), sqlc.arg(repeated_lines)
+INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines, spread)
+SELECT id, sqlc.arg(font_size), sqlc.arg(line_height), sqlc.arg(width), sqlc.arg(theme), sqlc.arg(layout), sqlc.arg(font), sqlc.arg(wheel_turns_pages), sqlc.arg(repeated_lines), sqlc.arg(spread)
 FROM users WHERE username = sqlc.arg(username)
 ON CONFLICT (user_id) DO UPDATE SET
     font_size = excluded.font_size,
@@ -93,7 +93,8 @@ ON CONFLICT (user_id) DO UPDATE SET
     layout = excluded.layout,
     font = excluded.font,
     wheel_turns_pages = excluded.wheel_turns_pages,
-    repeated_lines = excluded.repeated_lines;
+    repeated_lines = excluded.repeated_lines,
+    spread = excluded.spread;
 
 -- name: GetAvailableBookForUser :one
 SELECT catalog_books.id FROM users CROSS JOIN catalog_books
