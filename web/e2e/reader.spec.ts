@@ -98,7 +98,8 @@ test("a book opens at its first document and previous/next walk its reading orde
 }) => {
   const id = await openBook(page);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await expect(control(page, "Previous")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await expect(control(page, "Next")).toHaveCSS("text-decoration-line", "none");
 
   await control(page, "Next").click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
@@ -110,7 +111,7 @@ test("a book opens at its first document and previous/next walk its reading orde
   await control(page, "Next").click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
   await expect(article(page)).toContainText("Document Three");
-  await expect(control(page, "Next")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
 
   await page.goBack();
   await expect(page).toHaveURL(/\/read\/2$/);

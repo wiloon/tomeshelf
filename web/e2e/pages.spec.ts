@@ -73,6 +73,61 @@ test("the pages layout never scrolls the window at phone and desktop widths", as
   }
 });
 
+for (const width of [375, 1280]) {
+  test(`reading controls fit with page numbers at ${width}px`, async ({
+    page,
+  }) => {
+    await resize(page, { width, height: 800 });
+    await openBook(page);
+    const nav = page.getByRole("navigation", { name: "Reading order" });
+    const previous = control(page, "Previous");
+    const next = control(page, "Next");
+    await expect(previous).toBeDisabled();
+    await next.click();
+    await expect(previous).toBeEnabled();
+    await expect(nav.getByText(/^\d+(–\d+)? of \d+$/)).toBeVisible();
+    for (const theme of ["Light", "Dark", "Sepia"]) {
+      await page.getByRole("button", { name: "Settings" }).click();
+      const panel = page.getByRole("dialog", { name: "Reading settings" });
+      await panel.getByLabel(theme).check();
+      await panel.getByRole("button", { name: "Close" }).click();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-theme",
+        theme.toLowerCase(),
+      );
+      await expect(article(page)).toContainText("Document One");
+      await expect(nav.getByText(/^\d+(–\d+)? of \d+$/)).toBeVisible();
+      await expect(next).toHaveCSS("text-decoration-line", "none");
+      const before = await next.evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      await next.hover();
+      await expect(next).not.toHaveCSS("background-color", before);
+      const hover = await next.evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      await page.mouse.down();
+      await expect(next).not.toHaveCSS("background-color", hover);
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      await previous.focus();
+      await page.keyboard.press("Tab");
+      await expect(next).toBeFocused();
+      await expect(next).toHaveCSS("outline-style", "solid");
+      for (const button of [previous, next]) {
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      const g = await pagesGeometry(page);
+      expect(g?.windowOverflowX).toBe(0);
+      expect(g?.windowOverflowY).toBe(0);
+      expect(
+        (await article(page).boundingBox())!.y +
+          (await article(page).boundingBox())!.height,
+      ).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+    }
+  });
+}
+
 test("a spread is one page on a phone and on both sides of the two-page threshold", async ({
   page,
 }) => {
@@ -138,7 +193,7 @@ test("previous and next turn one spread, and cross documents at the ends", async
 }) => {
   const id = await openBook(page);
   await resize(page, { width: 900, height: 800 });
-  await expect(control(page, "Previous")).toHaveCount(0);
+  await expect(control(page, "Previous")).toBeDisabled();
 
   await control(page, "Next").click();
   await expect
@@ -150,7 +205,7 @@ test("previous and next turn one spread, and cross documents at the ends", async
   await article(page).evaluate((el) => {
     el.scrollLeft = el.scrollWidth;
   });
-  await expect.poll(async () => control(page, "Next").count()).toBe(1);
+  await expect(control(page, "Next")).toBeEnabled();
   await control(page, "Next").click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
   await expect(article(page)).toContainText("Document Two");
@@ -2138,7 +2193,7 @@ test("blank space after the last line gives no extra spread and progression stay
 
 // A resize that makes the whole document fit one spread scrolls nothing, so
 // no scroll event updates the controls; re-layout must.
-test("widening until the last document fits one spread hides Next", async ({
+test("widening until the last document fits one spread disables Next", async ({
   page,
 }) => {
   await resize(page, { width: 1280, height: 800 });
@@ -2149,11 +2204,13 @@ test("widening until the last document fits one spread hides Next", async ({
     .getByRole("navigation", { name: "Reading order" })
     .getByRole("button", { name: "Next" });
   // At this width the document fits one spread.
-  await expect(next).toBeHidden();
-  await resize(page, { width: 390, height: 800 });
   await expect(next).toBeVisible();
+  await expect(next).toBeDisabled();
+  await resize(page, { width: 390, height: 800 });
+  await expect(next).toBeEnabled();
   await resize(page, { width: 1280, height: 800 });
-  await expect(next).toBeHidden();
+  await expect(next).toBeVisible();
+  await expect(next).toBeDisabled();
 });
 
 test("spread preference reflows pages and preserves the clicked line and repeated lines", async ({
