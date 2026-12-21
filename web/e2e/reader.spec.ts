@@ -1,7 +1,7 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { controlContrast } from "./control-contrast";
-import { saveSettings } from "./reader-book";
+import { expectToolbarFit, saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -725,6 +725,13 @@ test("reader toolbar controls remain readable and operable across layouts and th
   page,
 }) => {
   const id = await openBook(page);
+  const shortTitle = "Company of One";
+  await page.route("**/manifest", async (route) => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.metadata.title = shortTitle;
+    await route.fulfill({ response, json: manifest });
+  });
   for (const layout of ["pages", "scroll"] as const) {
     for (const theme of ["light", "dark", "sepia"] as const) {
       await saveSettings(page, { layout, theme });
@@ -738,7 +745,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
         theme,
       );
       await expect(article(page)).toContainText("Document One");
-      for (const width of [375, 1280]) {
+      for (const width of [375, 900, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         const surface = await page
           .locator(".reading-shell")
@@ -778,6 +785,12 @@ test("reader toolbar controls remain readable and operable across layouts and th
           radius: "0px",
           shadow: "none",
         });
+        await expectToolbarFit(page, shortTitle, width);
+        const heading = page.getByRole("heading", { name: shortTitle });
+        await expect(heading).toHaveCSS("text-align", "center");
+        expect(
+          await heading.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
         const controls = [
           page.getByRole("link", { name: "My Bookshelf", exact: true }),
           page.getByRole("button", { name: "Contents", exact: true }),
@@ -839,13 +852,17 @@ test("reader toolbar controls remain readable and operable across layouts and th
         await enter.click();
         const exit = page.getByRole("button", { name: "Exit immersive mode" });
         await expect(exit).toBeInViewport();
+        await expect(heading).toBeHidden();
+        await expect(controls[0]).toBeHidden();
+        await expect(controls[1]).toBeHidden();
+        await expect(controls[2]).toBeHidden();
         expect(await controlContrast(exit)).toBeGreaterThanOrEqual(4.5);
         const restoreBox = (await exit.boundingBox())!;
         const navBox = (await page
           .getByRole("navigation", { name: "Reading order" })
           .boundingBox())!;
         expect(restoreBox.x).toBeGreaterThanOrEqual(0);
-        expect(restoreBox.x + restoreBox.width).toBeLessThanOrEqual(width);
+        expect(restoreBox.x + restoreBox.width).toBeCloseTo(width - 16, 0);
         expect(restoreBox.y + restoreBox.height).toBeLessThanOrEqual(navBox.y);
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),

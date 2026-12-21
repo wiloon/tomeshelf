@@ -86,3 +86,47 @@ export async function holdIdentity(page: Page, username: string) {
   });
   return release;
 }
+
+// The title and every toolbar control fit without covering one another.
+export async function expectToolbarFit(
+  page: Page,
+  title: string,
+  width: number,
+) {
+  const heading = page.getByRole("heading", { name: title });
+  const toolbar = page.locator(".reading-toolbar");
+  const titleBox = (await heading.boundingBox())!;
+  const toolbarBox = (await toolbar.boundingBox())!;
+  if (width >= 900) {
+    expect(
+      Math.abs(
+        titleBox.x + titleBox.width / 2 - toolbarBox.x - toolbarBox.width / 2,
+      ),
+    ).toBeLessThan(2);
+    expect(titleBox.y).toBeGreaterThanOrEqual(toolbarBox.y);
+    expect(titleBox.y + titleBox.height).toBeLessThanOrEqual(
+      toolbarBox.y + toolbarBox.height,
+    );
+  }
+  const boxes = [
+    titleBox,
+    ...(await toolbar.locator("a, button").evaluateAll((elements) =>
+      elements.map((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    )),
+  ];
+  for (const [index, box] of boxes.entries()) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    for (const other of boxes.slice(index + 1)) {
+      expect(
+        box.x + box.width <= other.x ||
+          other.x + other.width <= box.x ||
+          box.y + box.height <= other.y ||
+          other.y + other.height <= box.y,
+      ).toBe(true);
+    }
+  }
+}

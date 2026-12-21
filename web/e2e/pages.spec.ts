@@ -4,6 +4,7 @@ import {
   article,
   books,
   type defaults,
+  expectToolbarFit,
   holdIdentity,
   openBook,
   saveSettings,
@@ -2295,13 +2296,23 @@ test("long book titles and late account names fit in both reading layouts", asyn
   });
   for (const layout of ["pages", "scroll"] as const) {
     await saveSettings(page, { layout });
-    for (const width of [375, 1280]) {
+    for (const width of [375, 900, 1280]) {
       await resize(page, { width, height: 800 });
       const release = await holdIdentity(page, username);
       await page.goto(`/books/${id}/read/1`);
       await expect(article(page)).toContainText("Document One");
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      await expectToolbarFit(page, title, width);
+      await expect(page.getByRole("heading", { name: title })).toHaveAttribute(
+        "title",
+        title,
+      );
       const before = await article(page).boundingBox();
+      if (layout === "pages") {
+        expect(before!.height).toBeGreaterThan(200);
+        await expect(control(page, "Next")).toBeInViewport();
+        await expect(control(page, "Previous")).toBeInViewport();
+      }
       release();
       const account = page.getByRole("button", { name: username });
       await expect(account).toBeVisible();
