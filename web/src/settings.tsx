@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { minTextWidthRem, type Spread } from "./pages";
 import { createSaveQueue, type SaveStatus } from "./save-queue";
 
 export type Theme = "light" | "dark" | "sepia";
@@ -22,6 +23,7 @@ export type ReadingSettings = {
   width: number;
   theme: Theme;
   layout: Layout;
+  spread: Spread;
   font: Font;
   wheelTurnsPages: boolean;
   // How many lines a turn repeats in the pages layout (ADR-0010).
@@ -37,6 +39,7 @@ export const defaultSettings: ReadingSettings = {
   width: 38,
   theme: "light",
   layout: "pages",
+  spread: "auto",
   font: "default",
   wheelTurnsPages: true,
   repeatedLines: 1,
@@ -60,7 +63,7 @@ type Stepped = "fontSize" | "lineHeight" | "width" | "repeatedLines";
 const ranges: Record<Stepped, { min: number; max: number; step: number }> = {
   fontSize: { min: 14, max: 28, step: 1 },
   lineHeight: { min: 1.2, max: 2, step: 0.1 },
-  width: { min: 28, max: 48, step: 2 },
+  width: { min: minTextWidthRem, max: 48, step: 2 },
   repeatedLines: { min: 0, max: 3, step: 1 },
 };
 
@@ -243,6 +246,7 @@ export function changesLayout(a: ReadingSettings, b: ReadingSettings) {
     a.lineHeight !== b.lineHeight ||
     a.width !== b.width ||
     a.layout !== b.layout ||
+    (b.layout === "pages" && a.spread !== b.spread) ||
     a.font !== b.font
   );
 }
@@ -407,6 +411,25 @@ export function SettingsPanel({
             ))}
           </div>
         </fieldset>
+        {settings.layout === "pages" && (
+          <label className="flex items-center justify-between gap-4">
+            Spread
+            <select
+              value={settings.spread}
+              onChange={(event) =>
+                setSettings({
+                  ...settings,
+                  spread: event.target.value as Spread,
+                })
+              }
+              className="rounded border border-(--page-rule) bg-(--panel-bg) p-1"
+            >
+              <option value="auto">Auto</option>
+              <option value="single">Single page</option>
+              <option value="two">Two pages</option>
+            </select>
+          </label>
+        )}
         <label className="flex items-center justify-between gap-4">
           Wheel turns pages
           <input

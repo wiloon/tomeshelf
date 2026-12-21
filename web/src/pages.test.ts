@@ -75,3 +75,23 @@ test("one wheel burst turns one spread until a quiet gap", () => {
   expect(burst.consume(700)).toBe(true);
   expect(burst.consume(750)).toBe(false);
 });
+
+test.each([
+  [1400, "single", 608, 1],
+  [1000, "auto", 608, 1],
+  [1000, "two", 488, 2],
+  [920, "two", 448, 2],
+  [919, "two", 608, 1],
+  [343, "two", 343, 1],
+  [1400, "two", 608, 2],
+] as const)(
+  "spread at %i px with %s preference",
+  (available, spread, width, count) => {
+    expect(spreadMetrics(available, 608, columnGapPx, spread, 448)).toEqual({
+      pageWidth: width,
+      pagesPerSpread: count,
+      spreadWidth: count === 2 ? 2 * width + columnGapPx : width,
+      gap: columnGapPx,
+    });
+  },
+);

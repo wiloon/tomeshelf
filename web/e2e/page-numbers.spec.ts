@@ -225,3 +225,30 @@ test("the scroll layout shows no page numbers", async ({ page }) => {
   await expect(nav(page)).toBeVisible();
   await expect(pageNumbers(page)).toHaveCount(0);
 });
+
+test("spread changes update the range and forget measured documents", async ({
+  page,
+}) => {
+  await openBook(page);
+  await resize(page, { width: 960, height: 800 });
+  await page.getByRole("button", { name: "Settings" }).click();
+  for (let i = 0; i < 5; i++) {
+    await page.getByRole("button", { name: "Increase text width" }).click();
+  }
+  const auto = await numbers(page);
+  expect(auto.first).toBe(auto.last);
+  const spread = page.getByLabel("Spread");
+  await spread.selectOption("two");
+  await expect(pageNumbers(page)).toHaveText(/^1–2 of \d+$/);
+  await expect
+    .poll(async () => (await numbers(page)).total)
+    .toBeGreaterThan(auto.total);
+  await page.getByRole("button", { name: "Close" }).click();
+  await readTo(page, 3);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) of \1$/);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await spread.selectOption("single");
+  // This short document cannot supply a ratio on its own. Previously
+  // measured documents must be forgotten even when their page counts were known.
+  await expect(pageNumbers(page)).toHaveCount(0);
+});

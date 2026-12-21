@@ -2155,3 +2155,56 @@ test("widening until the last document fits one spread hides Next", async ({
   await resize(page, { width: 1280, height: 800 });
   await expect(next).toBeHidden();
 });
+
+test("spread preference reflows pages and preserves the clicked line and repeated lines", async ({
+  page,
+}) => {
+  await resize(page, { width: 1050, height: 800 });
+  const id = await openSpreadBook(page, { repeatedLines: 2 });
+  await openSpreads(page, id);
+  const text = await article(page).textContent();
+  const width = () => article(page).evaluate((el) => el.clientWidth);
+  await expect.poll(width).toBe(608);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const panel = page.getByRole("dialog", { name: "Reading settings" });
+  await panel.getByLabel("Spread").selectOption("two");
+  await expect.poll(width).toBeGreaterThan(920);
+  await expect.poll(width).toBeLessThan(1240);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await resize(page, { width: 1280, height: 800 });
+  await expect.poll(width).toBe(1240);
+  const right = (await spreadLines(page)).find(
+    (line) => line.left > 650 && line.text.length > 20,
+  )!;
+  await page.mouse.click(right.left + 4, right.top + 5);
+  const mark = page.locator("[data-tomeshelf-reading-mark]");
+  await expect(mark).toHaveAttribute("data-side", "right");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await panel.getByLabel("Spread").selectOption("single");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect.poll(width).toBe(608);
+  await expect
+    .poll(async () => (await spreadLines(page)).map((l) => l.text).join(" "))
+    .toContain(right.text.slice(0, 15));
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute("data-side", "left");
+  const before = await spreadLines(page);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect
+    .poll(async () => (await spreadLines(page)).slice(0, 2).map((l) => l.text))
+    .toEqual(before.slice(-2).map((l) => l.text));
+  await page.getByRole("button", { name: "Previous" }).click();
+  await expect.poll(() => spreadLines(page)).toEqual(before);
+  await expectIntact(page, text!, "after turns");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await panel.getByLabel("Spread").selectOption("two");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await resize(page, { width: 390, height: 800 });
+  await expect.poll(width).toBeLessThan(390);
+  await resize(page, { width: 1280, height: 800 });
+  await expect.poll(width).toBe(1240);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await panel.getByLabel("Spread").selectOption("auto");
+  await resize(page, { width: 1050, height: 800 });
+  await expect.poll(width).toBe(608);
+});

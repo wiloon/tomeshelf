@@ -205,7 +205,7 @@ func (q *Queries) GetReadingPosition(ctx context.Context, arg GetReadingPosition
 }
 
 const getReadingSettings = `-- name: GetReadingSettings :one
-SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines
+SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread
 FROM reading_settings JOIN users ON users.id = reading_settings.user_id
 WHERE users.username = ?
 `
@@ -219,6 +219,7 @@ type GetReadingSettingsRow struct {
 	Font            string
 	WheelTurnsPages bool
 	RepeatedLines   int64
+	Spread          string
 }
 
 func (q *Queries) GetReadingSettings(ctx context.Context, username string) (GetReadingSettingsRow, error) {
@@ -233,6 +234,7 @@ func (q *Queries) GetReadingSettings(ctx context.Context, username string) (GetR
 		&i.Font,
 		&i.WheelTurnsPages,
 		&i.RepeatedLines,
+		&i.Spread,
 	)
 	return i, err
 }
@@ -581,9 +583,9 @@ func (q *Queries) ListCatalogBooks(ctx context.Context, username string) ([]List
 }
 
 const putReadingSettings = `-- name: PutReadingSettings :execrows
-INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines)
-SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
-FROM users WHERE username = ?9
+INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines, spread)
+SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+FROM users WHERE username = ?10
 ON CONFLICT (user_id) DO UPDATE SET
     font_size = excluded.font_size,
     line_height = excluded.line_height,
@@ -592,7 +594,8 @@ ON CONFLICT (user_id) DO UPDATE SET
     layout = excluded.layout,
     font = excluded.font,
     wheel_turns_pages = excluded.wheel_turns_pages,
-    repeated_lines = excluded.repeated_lines
+    repeated_lines = excluded.repeated_lines,
+    spread = excluded.spread
 `
 
 type PutReadingSettingsParams struct {
@@ -604,6 +607,7 @@ type PutReadingSettingsParams struct {
 	Font            string
 	WheelTurnsPages bool
 	RepeatedLines   int64
+	Spread          string
 	Username        string
 }
 
@@ -617,6 +621,7 @@ func (q *Queries) PutReadingSettings(ctx context.Context, arg PutReadingSettings
 		arg.Font,
 		arg.WheelTurnsPages,
 		arg.RepeatedLines,
+		arg.Spread,
 		arg.Username,
 	)
 	if err != nil {

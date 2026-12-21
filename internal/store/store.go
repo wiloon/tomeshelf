@@ -375,6 +375,7 @@ type ReadingSettings struct {
 	Font            string
 	WheelTurnsPages bool
 	RepeatedLines   int64
+	Spread          string
 }
 
 // ReadingSettings returns the user's saved reading settings, and false when
@@ -402,6 +403,7 @@ func (s *Store) SaveReadingSettings(ctx context.Context, username string, rs Rea
 		Font:            rs.Font,
 		WheelTurnsPages: rs.WheelTurnsPages,
 		RepeatedLines:   rs.RepeatedLines,
+		Spread:          rs.Spread,
 		Username:        username,
 	})
 	if err != nil {

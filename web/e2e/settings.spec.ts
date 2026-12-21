@@ -810,6 +810,7 @@ type Settings = {
   font: string;
   wheelTurnsPages: boolean;
   repeatedLines: number;
+  spread: string;
 };
 
 const defaults: Settings = {
@@ -821,6 +822,7 @@ const defaults: Settings = {
   font: "default",
   wheelTurnsPages: true,
   repeatedLines: 1,
+  spread: "auto",
 };
 
 async function saved(api: APIRequestContext): Promise<Settings> {
@@ -896,6 +898,8 @@ test("a change survives a reload and opens on another device, while another user
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await panel.getByRole("radio", { name: "Dark" }).check();
+  await panel.getByRole("radio", { name: "Pages" }).check();
+  await panel.getByLabel("Spread").selectOption("single");
   await panel.getByRole("radio", { name: "Scroll" }).check();
   await panel.getByRole("radio", { name: "Literata" }).check();
   await panel.getByRole("checkbox", { name: "Wheel turns pages" }).uncheck();
@@ -904,6 +908,7 @@ test("a change survives a reload and opens on another device, while another user
     .toEqual({
       ...defaults,
       fontSize: 20,
+      spread: "single",
       theme: "dark",
       layout: "scroll",
       font: "literata",
@@ -961,6 +966,8 @@ test("a change survives a reload and opens on another device, while another user
       name: "Wheel turns pages",
     }),
   ).not.toBeChecked();
+  await second.getByRole("radio", { name: "Pages" }).check();
+  await expect(second.getByLabel("Spread")).toHaveValue("single");
   await device.close();
 
   const other = await browser.newContext({ baseURL: server.url });
@@ -1000,7 +1007,32 @@ test("a change survives a reload and opens on another device, while another user
       name: "Wheel turns pages",
     }),
   ).toBeChecked();
+  await expect(othersPage.getByLabel("Spread")).toHaveValue("auto");
+  await othersPage.getByLabel("Spread").selectOption("two");
+  await expect
+    .poll(() => saved(other.request))
+    .toMatchObject({ spread: "two" });
+  expect(await saved(page.request)).toMatchObject({ spread: "single" });
   await other.close();
+
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  await page.locator("header [aria-haspopup=menu]").click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByLabel("Username").fill("reader");
+  await page.getByLabel("Password").fill("reader password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Import an EPUB")).toBeVisible();
+  await page
+    .getByLabel("Import an EPUB")
+    .setInputFiles(path.join(books, "reader.epub"));
+  await expect(page.getByRole("status")).toHaveText(
+    "Imported A Hand-Made Reading Book.",
+  );
+  await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+  await expect(article(page)).toContainText("Document One");
+  const reopened = await openSettings(page);
+  await reopened.getByRole("radio", { name: "Pages" }).check();
+  await expect(reopened.getByLabel("Spread")).toHaveValue("single");
 });
 
 test("Repeated lines shows only in the pages layout, survives a reload and opens on another device", async ({
@@ -1013,7 +1045,9 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
   const panel = await openSettings(page);
   const repeated = panel.getByRole("status", { name: "Repeated lines" });
   await expect(repeated).toHaveCount(0);
+  await expect(panel.getByLabel("Spread")).toHaveCount(0);
   await panel.getByRole("radio", { name: "Pages" }).check();
+  await panel.getByLabel("Spread").selectOption("two");
   const more = panel.getByRole("button", { name: "Increase repeated lines" });
   await more.click();
   await more.click();
@@ -1021,7 +1055,7 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
   await expect(more).toBeDisabled();
   await expect
     .poll(() => saved(page.request))
-    .toEqual({ ...defaults, repeatedLines: 3 });
+    .toEqual({ ...defaults, repeatedLines: 3, spread: "two" });
 
   await page.reload();
   await expect(article(page)).toContainText(documents.common.text);
@@ -1029,6 +1063,7 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
     (await openSettings(page)).getByRole("status", { name: "Repeated lines" }),
   ).toHaveText("3");
 
+  await expect(page.getByLabel("Spread")).toHaveValue("two");
   const device = await browser.newContext({
     baseURL: server.url,
     storageState: await page.context().storageState(),
