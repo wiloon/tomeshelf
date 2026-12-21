@@ -1,10 +1,11 @@
 import {
   createContext,
-  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -334,139 +335,226 @@ function Stepper({
   );
 }
 
-// The reading settings, in a panel fixed to the bottom of the viewport. It
-// does not block the page, so the text can be read and scrolled while the
-// settings change.
+// A nonmodal panel stays in the viewport even when the reader scrolls.
 export function SettingsPanel({
   id,
-  onClose,
+  trigger,
+  onDismiss,
 }: {
   id: string;
-  onClose: () => void;
+  trigger: RefObject<HTMLButtonElement | null>;
+  onDismiss: () => void;
 }) {
   const { settings, setSettings, loadFailed, saveStatus, retry } =
     useReadingSettings();
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      onClose();
-    }
-  };
+  const panel = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const dialog = panel.current;
+    if (!button || !dialog) return;
+    const position = () => {
+      const box = button.getBoundingClientRect();
+      const margin = 12;
+      const top = Math.min(
+        Math.max(margin, box.bottom + 8),
+        Math.max(margin, window.innerHeight - 180),
+      );
+      const left = Math.max(
+        margin,
+        Math.min(
+          box.right - dialog.offsetWidth,
+          document.documentElement.clientWidth - dialog.offsetWidth - margin,
+        ),
+      );
+      dialog.style.top = `${top}px`;
+      dialog.style.left = `${left}px`;
+      dialog.style.maxHeight = `${window.innerHeight - top - margin}px`;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(button);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position);
+    };
+  }, [trigger]);
+
+  const close = useCallback(() => {
+    onDismiss();
+    trigger.current?.focus({ preventScroll: true });
+  }, [onDismiss, trigger]);
+  useEffect(() => {
+    const outside = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        (panel.current && event.composedPath().includes(panel.current)) ||
+        (trigger.current && event.composedPath().includes(trigger.current))
+      )
+        return;
+      onDismiss();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    };
+    // A reading selection can end without a click. Capture the press too,
+    // leaving the reader and lookup extensions to handle the gesture.
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("click", outside, true);
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("keydown", onEscape);
+    };
+  }, [close, onDismiss, trigger]);
   return (
     <dialog
       open
       id={id}
       aria-label="Reading settings"
-      onKeyDown={onKeyDown}
-      className="fixed inset-x-0 top-auto bottom-0 z-10 m-0 w-full border-t border-(--page-rule) bg-(--panel-bg) p-4 text-(--page-fg) shadow-xl sm:right-4 sm:bottom-4 sm:left-auto sm:w-80 sm:rounded sm:border"
+      ref={panel}
+      className="reading-settings"
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-lg font-semibold">Reading settings</h2>
-          <button type="button" onClick={onClose} className="underline">
-            Close
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close"
+            className="reading-toolbar-control"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            >
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
           </button>
         </div>
-        <Stepper
-          name="Font size"
-          setting="fontSize"
-          format={(v) => `${v} px`}
-        />
-        <Stepper
-          name="Line height"
-          setting="lineHeight"
-          format={(v) => v.toFixed(1)}
-        />
-        <Stepper name="Text width" setting="width" format={(v) => `${v} rem`} />
-        <fieldset className="flex flex-col gap-2">
-          <legend>Font</legend>
-          <div className="flex flex-col gap-1">
-            {fonts.map(({ value, label }) => (
-              <label key={value} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="reading-font"
-                  value={value}
-                  checked={settings.font === value}
-                  onChange={() => setSettings({ ...settings, font: value })}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset className="flex items-center justify-between gap-4">
-          <legend className="float-left">Layout</legend>
-          <div className="flex gap-3">
-            {layouts.map(({ value, label }) => (
-              <label key={value} className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="reading-layout"
-                  value={value}
-                  checked={settings.layout === value}
-                  onChange={() => setSettings({ ...settings, layout: value })}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {settings.layout === "pages" && (
+        <section className="reading-settings-group">
+          <h3>Typography</h3>
+          <Stepper
+            name="Font size"
+            setting="fontSize"
+            format={(v) => `${v} px`}
+          />
+          <Stepper
+            name="Line height"
+            setting="lineHeight"
+            format={(v) => v.toFixed(1)}
+          />
+          <Stepper
+            name="Text width"
+            setting="width"
+            format={(v) => `${v} rem`}
+          />
+          <fieldset className="flex flex-col gap-2">
+            <legend>Font</legend>
+            <div className="flex flex-col gap-1">
+              {fonts.map(({ value, label }) => (
+                <label key={value} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="reading-font"
+                    value={value}
+                    checked={settings.font === value}
+                    onChange={() => setSettings({ ...settings, font: value })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </section>
+        <section className="reading-settings-group">
+          <h3>Reading layout</h3>
+          <fieldset className="flex items-center justify-between gap-4">
+            <legend className="float-left">Layout</legend>
+            <div className="flex gap-3">
+              {layouts.map(({ value, label }) => (
+                <label key={value} className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="reading-layout"
+                    value={value}
+                    checked={settings.layout === value}
+                    onChange={() => setSettings({ ...settings, layout: value })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {settings.layout === "pages" && (
+            <label className="flex items-center justify-between gap-4">
+              Spread
+              <select
+                value={settings.spread}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    spread: event.target.value as Spread,
+                  })
+                }
+                className="rounded border border-(--page-rule) bg-(--panel-bg) p-1"
+              >
+                <option value="auto">Auto</option>
+                <option value="single">Single page</option>
+                <option value="two">Two pages</option>
+              </select>
+            </label>
+          )}
           <label className="flex items-center justify-between gap-4">
-            Spread
-            <select
-              value={settings.spread}
+            Wheel turns pages
+            <input
+              type="checkbox"
+              checked={settings.wheelTurnsPages}
               onChange={(event) =>
                 setSettings({
                   ...settings,
-                  spread: event.target.value as Spread,
+                  wheelTurnsPages: event.target.checked,
                 })
               }
-              className="rounded border border-(--page-rule) bg-(--panel-bg) p-1"
-            >
-              <option value="auto">Auto</option>
-              <option value="single">Single page</option>
-              <option value="two">Two pages</option>
-            </select>
+            />
           </label>
-        )}
-        <label className="flex items-center justify-between gap-4">
-          Wheel turns pages
-          <input
-            type="checkbox"
-            checked={settings.wheelTurnsPages}
-            onChange={(event) =>
-              setSettings({
-                ...settings,
-                wheelTurnsPages: event.target.checked,
-              })
-            }
-          />
-        </label>
-        {settings.layout === "pages" && (
-          <Stepper
-            name="Repeated lines"
-            setting="repeatedLines"
-            format={(v) => String(v)}
-          />
-        )}
-        <fieldset className="flex items-center justify-between gap-4">
-          <legend className="float-left">Theme</legend>
-          <div className="flex gap-3">
-            {themes.map(({ value, label }) => (
-              <label key={value} className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="reading-theme"
-                  value={value}
-                  checked={settings.theme === value}
-                  onChange={() => setSettings({ ...settings, theme: value })}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+          {settings.layout === "pages" && (
+            <Stepper
+              name="Repeated lines"
+              setting="repeatedLines"
+              format={(v) => String(v)}
+            />
+          )}
+        </section>
+        <section className="reading-settings-group">
+          <h3>Appearance</h3>
+          <fieldset className="flex items-center justify-between gap-4">
+            <legend className="float-left">Theme</legend>
+            <div className="flex gap-3">
+              {themes.map(({ value, label }) => (
+                <label key={value} className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="reading-theme"
+                    value={value}
+                    checked={settings.theme === value}
+                    onChange={() => setSettings({ ...settings, theme: value })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </section>
         <div aria-live="polite" className="flex flex-col gap-1 text-sm">
           {loadFailed && <p>Your saved settings could not be loaded.</p>}
           {saveStatus === "saving" && <p>Saving…</p>}

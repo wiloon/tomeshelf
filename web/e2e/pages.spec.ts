@@ -2206,6 +2206,71 @@ test("widening until the last document fits one spread disables Next", async ({
   await expect(next).toBeDisabled();
 });
 
+test("outside clicks dismiss settings and retain the clicked-character behaviour", async ({
+  page,
+}) => {
+  await resize(page, { width: 1280, height: 800 });
+  const id = await openSpreadBook(page);
+  await openSpreads(page, id);
+  const trigger = page.getByRole("button", { name: "Settings" });
+  const panel = page.getByRole("dialog", { name: "Reading settings" });
+  const before = await spreadLines(page);
+  const line = before.find((line) => line.left < 400 && line.text.length > 20)!;
+  const positionWrites: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "PUT" && req.url().endsWith("/position")) {
+      positionWrites.push(req.url());
+    }
+  });
+  await trigger.click();
+  await panel.getByRole("button", { name: "Close" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await panel.getByRole("button", { name: "Close" }).click();
+  expect(await spreadLines(page)).toEqual(before);
+  await page.waitForTimeout(1000);
+  expect(positionWrites).toEqual([]);
+  await trigger.click();
+  await article(page).evaluate((el) => {
+    el.addEventListener(
+      "click",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      { once: true },
+    );
+  });
+  const saved = page.waitForRequest(
+    (req) =>
+      req.method() === "PUT" &&
+      req.url().endsWith("/position") &&
+      Boolean(req.postDataJSON().clicked),
+  );
+  await page.mouse.click(line.left + 4, line.top + 5);
+  await expect(panel).toBeHidden();
+  expect((await saved).postDataJSON().clicked.text.highlight).toBeTruthy();
+  await expect(page.locator("[data-tomeshelf-reading-mark]")).toBeVisible();
+  expect(await spreadLines(page)).toEqual(before);
+  await trigger.click();
+  // A drag can end without a click, for example when the release is outside the window.
+  await page.evaluate(() =>
+    window.addEventListener(
+      "click",
+      (event) => event.stopImmediatePropagation(),
+      { capture: true, once: true },
+    ),
+  );
+  await page.mouse.move(line.left + 4, line.top + 5);
+  await page.mouse.down();
+  await page.mouse.move(line.left + 100, line.top + 5, { steps: 8 });
+  await page.mouse.up();
+  await expect(panel).toBeHidden();
+  expect(await page.evaluate(() => String(document.getSelection()))).not.toBe(
+    "",
+  );
+  expect(await spreadLines(page)).toEqual(before);
+});
+
 test("spread preference reflows pages and preserves the clicked line and repeated lines", async ({
   page,
 }) => {
