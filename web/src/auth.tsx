@@ -221,7 +221,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             item.current?.focus();
           }
         }}
-        className={`block truncate rounded border border-(--page-rule) ${compact ? "h-11 min-w-11 max-w-full px-2 text-sm" : "max-w-40 px-3 py-1.5"}`}
+        className={`truncate ${compact ? "reading-toolbar-control reading-account-control h-11 max-w-full" : "block rounded border border-(--page-rule) max-w-40 px-3 py-1.5"}`}
       >
         {me.data.username}
       </button>
