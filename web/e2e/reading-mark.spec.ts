@@ -416,7 +416,8 @@ test("a click in the blank space beside a line marks that line's last character"
 test("a click after a short line marks it, and paragraph spacing marks the nearer line", async ({
   page,
 }) => {
-  await openBook(page);
+  // Keep the short line and the following line on the same page.
+  await openBook(page, {}, { width: 1280, height: 824 });
   const saves = positionSaves(page);
   await turnTo(page, "#short");
   const short = await charBox(page, "Short line.");

@@ -1753,7 +1753,7 @@ test("Previous from a document's first spread opens the previous one at the spre
 test("scrollIntoView on a later block makes the line holding the first visible character the spread start", async ({
   page,
 }) => {
-  await resize(page, { width: 1280, height: 820 });
+  await resize(page, { width: 1280, height: 844 });
   const id = await openSpreadBook(page);
   await openSpreads(page, id);
   // Preserve the original fixture page height so the first line is indented.
