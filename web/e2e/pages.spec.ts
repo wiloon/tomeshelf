@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { expectQuietControl } from "./control-contrast";
 import {
   article,
   books,
@@ -100,26 +101,13 @@ for (const width of [375, 1280]) {
       );
       await expect(article(page)).toContainText("Document One");
       await expect(nav.getByText(/^\d+(–\d+)? \/ \d+$/)).toBeVisible();
-      await expect(next).toHaveCSS("text-decoration-line", "none");
-      const before = await next.evaluate(
-        (el) => getComputedStyle(el).backgroundColor,
-      );
-      await next.hover();
-      await expect(next).not.toHaveCSS("background-color", before);
-      const hover = await next.evaluate(
-        (el) => getComputedStyle(el).backgroundColor,
-      );
-      await page.mouse.down();
-      await expect(next).not.toHaveCSS("background-color", hover);
-      await page.mouse.move(0, 0);
-      await page.mouse.up();
-      await previous.focus();
-      await page.keyboard.press("Tab");
-      await expect(next).toBeFocused();
-      await expect(next).toHaveCSS("outline-style", "solid");
-      for (const button of [previous, next]) {
-        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      }
+      await previous.click();
+      await expect(previous).toBeDisabled();
+      await expectQuietControl(previous);
+      await next.click();
+      await expect(previous).toBeEnabled();
+      await expectQuietControl(previous);
+      await expectQuietControl(next);
       const g = await pagesGeometry(page);
       expect(g?.windowOverflowX).toBe(0);
       expect(g?.windowOverflowY).toBe(0);

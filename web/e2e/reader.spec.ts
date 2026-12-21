@@ -1,8 +1,9 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
-import { controlContrast } from "./control-contrast";
+import { expectQuietControl } from "./control-contrast";
 import {
   expectToolbarFit,
+  holdIdentity,
   overrideBookTitle,
   saveSettings,
 } from "./reader-book";
@@ -730,6 +731,9 @@ test("reader toolbar controls remain readable and operable across layouts and th
 }) => {
   const id = await openBook(page);
   const shortTitle = "Company of One";
+  const username = "reader".repeat(40);
+  const release = await holdIdentity(page, username);
+  release();
   await overrideBookTitle(page, shortTitle);
   for (const layout of ["pages", "scroll"] as const) {
     for (const theme of ["light", "dark", "sepia"] as const) {
@@ -746,6 +750,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
       await expect(article(page)).toContainText("Document One");
       for (const width of [375, 900, 1280]) {
         await page.setViewportSize({ width, height: 800 });
+        await page.evaluate(() => window.scrollTo(0, 0));
         const surface = await page
           .locator(".reading-shell")
           .evaluate((shell) => {
@@ -796,6 +801,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
           page.getByRole("button", { name: "Settings", exact: true }),
         ];
         for (const item of controls) {
+          await expectQuietControl(item);
           await expect(item).toHaveCSS("text-decoration-line", "none");
           await expect(item.locator("svg[aria-hidden=true]")).toBeVisible();
           const fit = await item.evaluate((el) => {
@@ -811,27 +817,6 @@ test("reader toolbar controls remain readable and operable across layouts and th
             );
           });
           expect(fit).toBe(true);
-          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
-          const background = await item.evaluate(
-            (el) => getComputedStyle(el).backgroundColor,
-          );
-          await item.hover();
-          await expect(item).not.toHaveCSS("background-color", background);
-          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
-          const hover = await item.evaluate(
-            (el) => getComputedStyle(el).backgroundColor,
-          );
-          await page.mouse.down();
-          await expect(item).not.toHaveCSS("background-color", hover);
-          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
-          await page.mouse.move(0, 0);
-          await page.mouse.up();
-          await item.focus();
-          await page.keyboard.press("Tab");
-          await page.keyboard.press("Shift+Tab");
-          await expect(item).toBeFocused();
-          await expect(item).toHaveCSS("outline-style", "solid");
-          await expect(item).toHaveCSS("outline-width", "2px");
         }
         const contents = controls[1];
         await contents.focus();
@@ -848,6 +833,23 @@ test("reader toolbar controls remain readable and operable across layouts and th
           name: "Immersive mode",
           exact: true,
         });
+        await expectQuietControl(enter);
+        expect((await enter.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+        const account = page.getByRole("button", {
+          name: username,
+          exact: true,
+        });
+        await expectQuietControl(account);
+        expect((await account.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+        await expect(account).toHaveCSS("text-overflow", "ellipsis");
+        expect(
+          await account.evaluate((el) => el.scrollWidth > el.clientWidth),
+        ).toBe(true);
+        await account.focus();
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(account).toBeFocused();
         await enter.click();
         const exit = page.getByRole("button", { name: "Exit immersive mode" });
         await expect(exit).toBeInViewport();
@@ -855,8 +857,10 @@ test("reader toolbar controls remain readable and operable across layouts and th
         await expect(controls[0]).toBeHidden();
         await expect(controls[1]).toBeHidden();
         await expect(controls[2]).toBeHidden();
-        expect(await controlContrast(exit)).toBeGreaterThanOrEqual(4.5);
+        await expectQuietControl(exit);
+
         const restoreBox = (await exit.boundingBox())!;
+        expect(restoreBox.width).toBeGreaterThanOrEqual(44);
         const navBox = (await page
           .getByRole("navigation", { name: "Reading order" })
           .boundingBox())!;
@@ -868,6 +872,19 @@ test("reader toolbar controls remain readable and operable across layouts and th
         ).toBe(width);
         await exit.click();
         await expect(enter).toBeVisible();
+        if (layout === "scroll") {
+          const previous = page.getByRole("button", { name: "Previous" });
+          await expect(previous).toBeDisabled();
+          await expectQuietControl(previous);
+          const next = control(page, "Next");
+          await expectQuietControl(next);
+          await next.click();
+          await expect(article(page)).toContainText("Document Two");
+          const back = control(page, "Previous");
+          await expectQuietControl(back);
+          await back.click();
+          await expect(article(page)).toContainText("Document One");
+        }
       }
     }
   }

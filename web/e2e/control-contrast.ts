@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 
 export async function controlContrast(control: Locator) {
   return control.evaluate((element) => {
@@ -22,7 +22,51 @@ export async function controlContrast(control: Locator) {
       return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
     };
     const fg = luminance(style.color);
-    const bg = luminance(style.backgroundColor);
+    let background = style.backgroundColor;
+    for (
+      let parent = element.parentElement;
+      background === "rgba(0, 0, 0, 0)" && parent;
+      parent = parent.parentElement
+    ) {
+      background = getComputedStyle(parent).backgroundColor;
+    }
+    const bg = luminance(background);
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
   });
+}
+
+export async function expectQuietControl(control: Locator) {
+  await control.page().mouse.move(0, 0);
+  await expect(control).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(control).toHaveCSS("border-top-width", "0px");
+  await expect(control).toHaveCSS("text-decoration-line", "none");
+  const box = (await control.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(
+    control.page().viewportSize()!.width,
+  );
+  await control.hover();
+  if (await control.isDisabled()) {
+    await expect(control).toHaveCSS("opacity", "0.5");
+    await expect(control).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    return;
+  }
+  await expect(control).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await controlContrast(control)).toBeGreaterThanOrEqual(4.5);
+  const hover = await control.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  await control.page().mouse.down();
+  await expect(control).not.toHaveCSS("background-color", hover);
+  expect(await controlContrast(control)).toBeGreaterThanOrEqual(4.5);
+  await control.page().mouse.move(0, 0);
+  await control.page().mouse.up();
+  expect(await controlContrast(control)).toBeGreaterThanOrEqual(4.5);
+  await control.focus();
+  await control.page().keyboard.press("Tab");
+  await control.page().keyboard.press("Shift+Tab");
+  await expect(control).toBeFocused();
+  await expect(control).toHaveCSS("outline-style", "solid");
+  await expect(control).toHaveCSS("outline-width", "2px");
 }
