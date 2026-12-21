@@ -86,7 +86,7 @@ for (const width of [375, 1280]) {
     await expect(previous).toBeDisabled();
     await next.click();
     await expect(previous).toBeEnabled();
-    await expect(nav.getByText(/^\d+(–\d+)? of \d+$/)).toBeVisible();
+    await expect(nav.getByText(/^\d+(–\d+)? \/ \d+$/)).toBeVisible();
     for (const theme of ["Light", "Dark", "Sepia"]) {
       await page.getByRole("button", { name: "Settings" }).click();
       const panel = page.getByRole("dialog", { name: "Reading settings" });
@@ -97,7 +97,7 @@ for (const width of [375, 1280]) {
         theme.toLowerCase(),
       );
       await expect(article(page)).toContainText("Document One");
-      await expect(nav.getByText(/^\d+(–\d+)? of \d+$/)).toBeVisible();
+      await expect(nav.getByText(/^\d+(–\d+)? \/ \d+$/)).toBeVisible();
       await expect(next).toHaveCSS("text-decoration-line", "none");
       const before = await next.evaluate(
         (el) => getComputedStyle(el).backgroundColor,
