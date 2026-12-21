@@ -771,8 +771,13 @@ export function ReaderPage() {
   const showDocument =
     settingsReady && doc.data !== undefined && !waitingForRestore;
 
+  const title =
+    typeof manifest.data.metadata.title === "string"
+      ? manifest.data.metadata.title
+      : Object.values(manifest.data.metadata.title)[0];
+
   return (
-    <div className={pages ? "reading-pages" : "flex flex-col gap-6"}>
+    <div className={pages ? "reading-pages" : "flex flex-col gap-2"}>
       <div className={`flex flex-col gap-1 ${pages ? "reading-chrome" : ""}`}>
         <div className="flex flex-wrap justify-between gap-1 text-sm">
           <Link
@@ -838,10 +843,8 @@ export function ReaderPage() {
         {settingsOpen && (
           <SettingsPanel id="reading-settings" onClose={closeSettings} />
         )}
-        <h2 className="text-lg font-semibold">
-          {typeof manifest.data.metadata.title === "string"
-            ? manifest.data.metadata.title
-            : Object.values(manifest.data.metadata.title)[0]}
+        <h2 className="truncate text-sm font-semibold" title={title}>
+          {title}
         </h2>
       </div>
       {positionError && (

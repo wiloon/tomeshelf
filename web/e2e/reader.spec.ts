@@ -740,6 +740,44 @@ test("reader toolbar controls remain readable and operable across layouts and th
       await expect(article(page)).toContainText("Document One");
       for (const width of [375, 1280]) {
         await page.setViewportSize({ width, height: 800 });
+        const surface = await page
+          .locator(".reading-shell")
+          .evaluate((shell) => {
+            const style = getComputedStyle(shell);
+            const rect = shell.getBoundingClientRect();
+            const corners = [
+              [0, 0],
+              [innerWidth - 1, 0],
+              [0, innerHeight - 1],
+              [innerWidth - 1, innerHeight - 1],
+            ];
+            return {
+              coversViewport:
+                rect.left === 0 &&
+                rect.top === 0 &&
+                rect.right === innerWidth &&
+                rect.bottom >= innerHeight,
+              cornersCovered: corners.every(([x, y]) =>
+                document.elementsFromPoint(x, y).includes(shell),
+              ),
+              background: style.backgroundColor,
+              border: style.borderWidth,
+              radius: style.borderRadius,
+              shadow: style.boxShadow,
+            };
+          });
+        expect(surface).toEqual({
+          coversViewport: true,
+          cornersCovered: true,
+          background: {
+            light: "oklch(0.985 0.001 106.423)",
+            dark: "oklch(0.216 0.006 56.043)",
+            sepia: "rgb(244, 236, 216)",
+          }[theme],
+          border: "0px",
+          radius: "0px",
+          shadow: "none",
+        });
         const controls = [
           page.getByRole("link", { name: "My Bookshelf", exact: true }),
           page.getByRole("button", { name: "Contents", exact: true }),

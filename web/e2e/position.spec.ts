@@ -8,6 +8,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
+import { holdIdentity } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const test = base.extend<{ server: TestServer }>({
@@ -453,17 +454,40 @@ test("a failed position save cannot follow a different user into their session",
   expect(puts).toHaveLength(0);
 });
 
-test("a resize after restoring or after moving saves nothing", async ({
+test("late identity and a resize after restoring or after moving save nothing", async ({
   page,
 }) => {
   await setUp(page, "scroll");
   await importChapters(page);
   const id = await openFromLibrary(page);
+  const release = await holdIdentity(page, "reader");
+  await page.reload();
+  await expect(article(page)).toContainText("CHAPTER I.");
+  await expect(
+    page.getByRole("button", { name: "reader", exact: true }),
+  ).toHaveCount(0);
   const puts = positionPuts(page);
 
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith("/position"),
+  );
   await page.evaluate(() => window.scrollTo(0, 800));
+  expect((await saved).ok()).toBe(true);
   await expect.poll(() => puts.length).toBe(1);
   const stored = puts[0]?.postDataJSON().locations.cssSelector;
+  const positionURL = `/api/books/${id}/position`;
+  const locator = await (await page.request.get(positionURL)).json();
+  const before = await article(page).boundingBox();
+  const scroll = await page.evaluate(() => window.scrollY);
+  release();
+  await expect(
+    page.getByRole("button", { name: "reader", exact: true }),
+  ).toBeVisible();
+  expect(await article(page).boundingBox()).toEqual(before);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+  await page.unroute("**/api/me");
 
   await page.setViewportSize({ width: 600, height: 700 });
   await page.waitForTimeout(1200);
@@ -471,6 +495,8 @@ test("a resize after restoring or after moving saves nothing", async ({
   await page.waitForTimeout(1200);
   expect(puts).toHaveLength(1);
   expect(puts[0]?.postDataJSON().locations.cssSelector).toBe(stored);
+
+  expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
 
   // Reopen (restore), resize, and nothing is sent.
   await page.goto("/");
