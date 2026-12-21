@@ -36,7 +36,7 @@ func TestBookshelfMembershipRoutes(t *testing.T) {
 	}
 	requireStatus(t, e.get(t, thumbnailPath(id), admin), http.StatusOK)
 	href := readingOrderHref(t, e, id, admin, 0)
-	const settings = `{"fontSize":24,"lineHeight":1.9,"width":30,"theme":"dark","layout":"scroll","wheelTurnsPages":false,"font":"literata","repeatedLines":0}`
+	const settings = `{"fontSize":24,"lineHeight":1.9,"width":30,"theme":"dark","layout":"scroll","wheelTurnsPages":false,"font":"literata","repeatedLines":0,"spread":"two"}`
 	positions := map[*http.Cookie]string{}
 	for i, reader := range []*http.Cookie{admin, other} {
 		requireStatus(t, e.putSettings(t, reader, settings), http.StatusNoContent)
