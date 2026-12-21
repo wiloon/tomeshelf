@@ -832,7 +832,89 @@ test("reader toolbar controls remain readable and operable across layouts and th
           page.getByRole("dialog", { name: "Contents" }),
         ).toBeHidden();
         await expect(contents).toBeFocused();
+        const enter = page.getByRole("button", {
+          name: "Immersive mode",
+          exact: true,
+        });
+        await enter.click();
+        const exit = page.getByRole("button", { name: "Exit immersive mode" });
+        await expect(exit).toBeInViewport();
+        expect(await controlContrast(exit)).toBeGreaterThanOrEqual(4.5);
+        const restoreBox = (await exit.boundingBox())!;
+        const navBox = (await page
+          .getByRole("navigation", { name: "Reading order" })
+          .boundingBox())!;
+        expect(restoreBox.x).toBeGreaterThanOrEqual(0);
+        expect(restoreBox.x + restoreBox.width).toBeLessThanOrEqual(width);
+        expect(restoreBox.y + restoreBox.height).toBeLessThanOrEqual(navBox.y);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+        await exit.click();
+        await expect(enter).toBeVisible();
       }
     }
   }
+});
+
+for (const width of [375, 1280]) {
+  test(`immersive scroll keeps restore reachable at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const id = await openBook(page, {
+      file: "chapters.epub",
+      title: "A Hand-Made Book of Chapters",
+      text: "CHAPTER I.",
+    });
+    const enter = page.getByRole("button", { name: "Immersive mode" });
+    const exit = page.getByRole("button", { name: "Exit immersive mode" });
+    const top = (await article(page).boundingBox())!.y;
+    await enter.click();
+    expect((await article(page).boundingBox())!.y).toBeLessThan(top);
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await expect(exit).toBeInViewport();
+    await expect(article(page).getByText("Chapter IV ends.")).toBeInViewport();
+    await control(page, "Next").click();
+    await expect(article(page)).toContainText("A short note.");
+    await expect(exit).toBeVisible();
+    await page.reload();
+    await expect(enter).toBeVisible();
+    await page.goto(`/books/${id}/read/1`);
+    await enter.click();
+    const anchor = article(page).getByRole("heading", { name: "CHAPTER III." });
+    await anchor.evaluate((el) => el.scrollIntoView());
+    const before = (await anchor.boundingBox())!.y;
+    await page.waitForTimeout(1000);
+    const saves: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && request.url().endsWith("/position")) {
+        saves.push(request.url());
+      }
+    });
+    await exit.click();
+    expect((await anchor.boundingBox())!.y).toBeCloseTo(before, 0);
+    await expect(article(page)).toBeFocused();
+    await page.waitForTimeout(1000);
+    expect(saves).toEqual([]);
+    await expect(page.getByRole("banner")).toBeVisible();
+  });
+}
+
+test("leaving immersive reading resets it when the bookshelf reopens a book", async ({
+  page,
+}) => {
+  await openBook(page);
+  const enter = page.getByRole("button", {
+    name: "Immersive mode",
+    exact: true,
+  });
+  await enter.click();
+  await page.goBack();
+  await expect(page.getByLabel("Import an EPUB")).toBeVisible();
+  await expect(page.getByRole("banner")).toBeVisible();
+  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(enter).toBeVisible();
 });

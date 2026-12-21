@@ -612,3 +612,37 @@
   :where(h1, h2, h3, h4, h5, h6) {
   break-after: avoid;
 }
+
+/* Immersive reading keeps the restore control in reach without changing the
+   article or the reading-order controls. */
+.reader-shell:has(> main > .reading-immersive) > header,
+.reader-shell
+  > main
+  > .reading-immersive
+  > .reading-chrome
+  > .reading-toolbar
+  > a,
+.reader-shell
+  > main
+  > .reading-immersive
+  > .reading-chrome
+  > .reading-toolbar
+  > div
+  > button:not(.immersive-toggle),
+.reader-shell > main > .reading-immersive > .reading-chrome > h2 {
+  display: none;
+}
+
+.reader-shell > main > .reading-immersive > .reading-chrome > .reading-toolbar {
+  justify-content: flex-end;
+}
+
+:root[data-reading-layout="scroll"]
+  .reader-shell
+  > main
+  > .reading-immersive
+  > .reading-chrome {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}

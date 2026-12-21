@@ -1674,3 +1674,29 @@ for (const width of [375, 900, 1280]) {
     expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
   });
 }
+
+test("immersive re-layout keeps the clicked reading mark without saving", async ({
+  page,
+}) => {
+  await openBook(page);
+  const saves = positionSaves(page);
+  await page.getByRole("button", { name: "Next" }).click();
+  const token = await tokenOnPage(page, 1);
+  const box = await charBox(page, token);
+  await page.mouse.click(center(box).x, center(box).y);
+  await expect
+    .poll(() => saves.at(-1)?.clicked?.text?.highlight ?? "")
+    .toMatch(new RegExp(`^${token}`));
+  await page.waitForTimeout(800);
+  const count = saves.length;
+  for (const name of ["Immersive mode", "Exit immersive mode"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect
+      .poll(async () => (await placeOf(page, token))?.onSpread)
+      .toBe(true);
+    await expect(mark(page)).toHaveCount(1);
+    await expectMarkBeside(page, await charBox(page, token), "right");
+    await page.waitForTimeout(800);
+    expect(saves).toHaveLength(count);
+  }
+});

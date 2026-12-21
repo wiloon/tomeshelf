@@ -2324,3 +2324,82 @@ test("long book titles and late account names fit in both reading layouts", asyn
     }
   }
 });
+
+for (const width of [375, 1280]) {
+  test(`immersive pages reclaim space and retain navigation at ${width}px`, async ({
+    page,
+  }) => {
+    await resize(page, { width, height: 800 });
+    await openBook(page);
+    const enter = page.getByRole("button", { name: "Immersive mode" });
+    const exit = page.getByRole("button", { name: "Exit immersive mode" });
+    const progress = page.getByRole("progressbar", {
+      name: "Estimated reading progress",
+    });
+    await expect(progress).toBeVisible();
+    const total = await progress.getAttribute("max");
+    const saves: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && request.url().endsWith("/position")) {
+        saves.push(request.url());
+      }
+    });
+    await markFirstVisibleCharacter(page);
+    const normal = (await article(page).boundingBox())!.height;
+    await enter.click();
+    await expect(exit).toBeFocused();
+    await expect(page.getByRole("banner")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Settings" })).toBeHidden();
+    expect((await article(page).boundingBox())!.height).toBeGreaterThan(normal);
+    expect((await pagesGeometry(page))?.windowOverflowY).toBe(0);
+    expect((await pagesGeometry(page))?.windowOverflowX).toBe(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(control(page, "Previous")).toBeDisabled();
+    await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    await expect(progress).not.toHaveAttribute("max", total!);
+    await page.waitForTimeout(1000);
+    expect(saves).toEqual([]);
+    // An extension may put its own dialog and input in the main document.
+    await page.evaluate(() => {
+      const dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-label", "Lookup");
+      dialog.append(document.createElement("input"));
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Lookup" })).toBeHidden();
+    await expect(exit).toBeVisible();
+    await page.evaluate(() => {
+      const dialog = document.querySelector('dialog[aria-label="Lookup"]')!;
+      const input = dialog.querySelector("input")!;
+      document.body.append(input);
+      dialog.remove();
+      input.focus();
+    });
+    await page.keyboard.press("Escape");
+    await expect(exit).toBeVisible();
+    await page.evaluate(() => document.activeElement?.remove());
+    await exit.blur();
+    await page.keyboard.press("ArrowRight");
+    await expect(control(page, "Previous")).toBeEnabled();
+    await swipeArticle(page, 80);
+    await expect(control(page, "Previous")).toBeDisabled();
+    await article(page).hover();
+    await page.mouse.wheel(0, 240);
+    await expect(control(page, "Previous")).toBeEnabled();
+    await markFirstVisibleCharacter(page);
+    await page.waitForTimeout(1000);
+    const saved = saves.length;
+    await page.keyboard.press("Escape");
+    await expect(enter).toBeFocused();
+    await expect.poll(() => firstVisibleCharacterOnSpread(page)).toBe(true);
+    await page.waitForTimeout(1000);
+    expect(saves).toHaveLength(saved);
+    await expect(page.getByRole("banner")).toBeVisible();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Reading settings" }),
+    ).toBeVisible();
+  });
+}
