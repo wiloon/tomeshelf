@@ -7,6 +7,8 @@ const minTextPages = 4;
 
 export type DocumentText = { characters: number; pictures: number };
 
+export type PageEstimate = { first: number; last: number; total: number };
+
 export class PageNumbers {
   private readonly docs: DocumentText[];
   private readonly measured = new Map<number, number>();
@@ -25,9 +27,13 @@ export class PageNumbers {
     this.measured.clear();
   }
 
-  // "12–13 of 340" for a spread starting on the document's page `page`
+  // The estimated range for a spread starting on the document's page `page`
   // (from 1) that shows up to `perSpread` pages, or null with no estimate.
-  label(index: number, page: number, perSpread: number): string | null {
+  estimate(
+    index: number,
+    page: number,
+    perSpread: number,
+  ): PageEstimate | null {
     const pages = this.pages();
     if (!pages) {
       return null;
@@ -37,9 +43,7 @@ export class PageNumbers {
     const shown = Math.min(Math.max(1, page), pages[index]);
     const first = before + shown;
     const last = before + Math.min(shown + perSpread - 1, pages[index]);
-    return last > first
-      ? `${first}–${last} of ${total}`
-      : `${first} of ${total}`;
+    return { first, last, total };
   }
 
   // Every document's page count, measured or estimated, or null when an

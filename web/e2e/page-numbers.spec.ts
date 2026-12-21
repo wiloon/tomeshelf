@@ -50,6 +50,10 @@ async function openBook(page: Page, layout: "pages" | "scroll" = "pages") {
 
 async function resize(page: Page, size: { width: number; height: number }) {
   await page.setViewportSize(size);
+  await settleSpread(page);
+}
+
+async function settleSpread(page: Page) {
   await page.evaluate(
     () =>
       new Promise((done) =>
@@ -72,10 +76,19 @@ function pageNumbers(page: Page) {
 
 // The shown numbers: the spread's first and last page and the page count.
 async function numbers(page: Page) {
-  await expect(pageNumbers(page)).toHaveText(/^\d+(–\d+)? of \d+$/);
+  await expect(pageNumbers(page)).toHaveText(/^\d+(–\d+)? \/ \d+$/);
   const text = (await pageNumbers(page).textContent()) ?? "";
   const [, first, last, total] =
-    text.match(/^(\d+)(?:–(\d+))? of (\d+)$/) ?? [];
+    text.match(/^(\d+)(?:–(\d+))? \/ (\d+)$/) ?? [];
+  const progress = nav(page).getByRole("progressbar", {
+    name: "Estimated reading progress",
+  });
+  await expect(progress).toHaveAccessibleDescription(hint);
+  await expect(progress).toHaveAttribute(
+    "value",
+    String(Number(last ?? first)),
+  );
+  await expect(progress).toHaveAttribute("max", String(Number(total)));
   return {
     first: Number(first),
     last: Number(last ?? first),
@@ -88,11 +101,27 @@ test("page numbers count the spread's pages and move with each turn", async ({
 }) => {
   await openBook(page);
   await resize(page, { width: 1280, height: 800 });
-  await expect(pageNumbers(page)).toHaveText(/^1–2 of \d+$/);
+  await expect(pageNumbers(page)).toHaveText(/^1–2 \/ \d+$/);
   const before = await numbers(page);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith("/position"),
+  );
   await nav(page).getByRole("button", { name: "Next" }).click();
-  await expect(pageNumbers(page)).toHaveText(/^3–4 of \d+$/);
+  await expect(pageNumbers(page)).toHaveText(/^3–4 \/ \d+$/);
   expect((await numbers(page)).total).toBeGreaterThanOrEqual(before.total - 2);
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  const positionURL = response.url();
+  const locator = await (await page.request.get(positionURL)).json();
+  const left = await article(page).evaluate((el) => el.scrollLeft);
+  await nav(page).getByRole("progressbar").click();
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(left);
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(pageNumbers(page)).toHaveText(/^3–4 \/ \d+$/);
+  expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
 });
 
 test("reading forward, the next document's first page follows the last page shown", async ({
@@ -105,15 +134,17 @@ test("reading forward, the next document's first page follows the last page show
     const shown = await numbers(page);
     expect(shown.last).toBeLessThanOrEqual(shown.total);
     last = shown.last;
+    const previous = await pageNumbers(page).textContent();
     await nav(page).getByRole("button", { name: "Next" }).click();
     if (/\/read\/2$/.test(page.url())) {
       break;
     }
+    await expect(pageNumbers(page)).not.toHaveText(previous ?? "");
   }
   await expect(page).toHaveURL(/\/read\/2$/);
   await expect(article(page)).toContainText("Document Two");
   await expect(pageNumbers(page)).toHaveText(
-    new RegExp(`^${last + 1}–${last + 2} of \\d+$`),
+    new RegExp(`^${last + 1}–${last + 2} / \\d+$`),
   );
 });
 
@@ -127,7 +158,7 @@ test("resizing to one page and a larger font change the numbers", async ({
 
   // A phone shows one page, narrower than the text width: more pages.
   await resize(page, { width: 390, height: 800 });
-  await expect(pageNumbers(page)).toHaveText(/^1 of \d+$/);
+  await expect(pageNumbers(page)).toHaveText(/^1 \/ \d+$/);
   const narrow = await numbers(page);
   expect(narrow.total).toBeGreaterThan(wide.total);
 
@@ -185,12 +216,7 @@ async function lateImageLoad(page: Page, append?: string) {
     el.prepend(img);
     img.dispatchEvent(new Event("load"));
   }, append);
-  await page.evaluate(
-    () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(done)),
-      ),
-  );
+  await settleSpread(page);
 }
 
 test("a picture loading late keeps the counts of documents read before", async ({
@@ -201,7 +227,9 @@ test("a picture loading late keeps the counts of documents read before", async (
   await readTo(page, 3);
   await expect(article(page)).toContainText("Document Three");
   // The last document's only page is the book's last page.
-  await expect(pageNumbers(page)).toHaveText(/^(\d+) of \1$/);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) \/ \1$/);
+  const final = await numbers(page);
+  expect(final.last).toBe(final.total);
   const before = await pageNumbers(page).textContent();
   await lateImageLoad(page);
   await expect(pageNumbers(page)).toHaveText(before ?? "");
@@ -217,13 +245,40 @@ test("a document ending with a wide pre counts only the pages it shows", async (
   // One line far wider than a page: its box scrolls inside its column.
   await lateImageLoad(page, `${"wide ".repeat(400)}end`);
   // The last document's only page is the book's last page.
-  await expect(pageNumbers(page)).toHaveText(/^(\d+) of \1$/);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) \/ \1$/);
 });
 
 test("the scroll layout shows no page numbers", async ({ page }) => {
   await openBook(page, "scroll");
   await expect(nav(page)).toBeVisible();
   await expect(pageNumbers(page)).toHaveCount(0);
+  await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+});
+
+test("changing Repeated lines keeps measured document counts on the next turn", async ({
+  page,
+}) => {
+  await openBook(page);
+  await resize(page, { width: 1280, height: 800 });
+  await readTo(page, 3);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) \/ \1$/);
+  await nav(page).getByRole("button", { name: "Previous" }).click();
+  await expect(page).toHaveURL(/\/read\/2$/);
+  await expect(article(page)).toContainText("Document Two");
+  const before = await numbers(page);
+  expect(before.last).toBe(before.total - 1);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Increase repeated lines" }).click();
+  await expect(page.getByRole("status", { name: "Repeated lines" })).toHaveText(
+    "2",
+  );
+  await page.getByRole("button", { name: "Close" }).click();
+  await nav(page).getByRole("button", { name: "Next" }).click();
+  await expect(page).toHaveURL(/\/read\/3$/);
+  await expect(pageNumbers(page)).toHaveText(
+    `${before.total} / ${before.total}`,
+  );
+  expect((await numbers(page)).total).toBe(before.total);
 });
 
 test("spread changes update the range and forget measured documents", async ({
@@ -239,16 +294,85 @@ test("spread changes update the range and forget measured documents", async ({
   expect(auto.first).toBe(auto.last);
   const spread = page.getByLabel("Spread");
   await spread.selectOption("two");
-  await expect(pageNumbers(page)).toHaveText(/^1–2 of \d+$/);
+  await expect(pageNumbers(page)).toHaveText(/^1–2 \/ \d+$/);
   await expect
     .poll(async () => (await numbers(page)).total)
     .toBeGreaterThan(auto.total);
   await page.getByRole("button", { name: "Close" }).click();
   await readTo(page, 3);
-  await expect(pageNumbers(page)).toHaveText(/^(\d+) of \1$/);
+  await expect(pageNumbers(page)).toHaveText(/^(\d+) \/ \1$/);
+  const footerBefore = await nav(page).boundingBox();
+  const articleBefore = await article(page).boundingBox();
   await page.getByRole("button", { name: "Settings" }).click();
   await spread.selectOption("single");
   // This short document cannot supply a ratio on its own. Previously
   // measured documents must be forgotten even when their page counts were known.
   await expect(pageNumbers(page)).toHaveCount(0);
+  await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+  await page.getByRole("button", { name: "Close" }).click();
+  expect((await nav(page).boundingBox())?.height).toBe(footerBefore?.height);
+  expect((await article(page).boundingBox())?.height).toBe(
+    articleBefore?.height,
+  );
 });
+
+for (const scenario of ["success", "failure", "resize"] as const) {
+  test(`indicators disappear during document navigation (${scenario})`, async ({
+    page,
+  }) => {
+    const requested: string[] = [];
+    page.on("request", (request) => {
+      if (/\/package\/.*\.xhtml$/.test(request.url()))
+        requested.push(request.url());
+    });
+    await openBook(page);
+    await resize(page, { width: 1280, height: 800 });
+    await expect(pageNumbers(page)).toBeVisible();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const target = scenario === "resize" ? "three" : "two";
+    await page.route(`**/text/${target}.xhtml`, async (route) => {
+      await held;
+      if (scenario === "failure") await route.fulfill({ status: 500 });
+      else await route.continue();
+    });
+    try {
+      if (scenario === "resize") {
+        await page.getByRole("button", { name: "Contents" }).click();
+        await page.getByRole("link", { name: "Three", exact: true }).click();
+      } else {
+        await readTo(page, 2);
+      }
+      await expect(page.getByRole("status")).toHaveText("Loading…");
+      await expect(pageNumbers(page)).toHaveCount(0);
+      await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+      expect(requested).toHaveLength(2);
+      if (scenario === "resize") {
+        await resize(page, { width: 390, height: 800 });
+      }
+    } finally {
+      release();
+    }
+    if (scenario === "resize") {
+      await expect(article(page)).toContainText("Document Three");
+      await expect(
+        nav(page).getByRole("button", { name: "Next" }),
+      ).toBeDisabled();
+      await settleSpread(page);
+      await expect(pageNumbers(page)).toHaveCount(0);
+      await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+    } else if (scenario === "failure") {
+      await expect(
+        page.getByText("This document could not be loaded. Please try again."),
+      ).toBeVisible();
+      await expect(pageNumbers(page)).toHaveCount(0);
+      await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+    } else {
+      await expect(article(page)).toContainText("Document Two");
+      await numbers(page);
+    }
+    expect(requested).toHaveLength(2);
+  });
+}

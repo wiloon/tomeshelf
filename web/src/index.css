@@ -43,7 +43,7 @@
   margin-inline: auto;
 }
 
-/* Both layouts use the same controls; the pages label can wrap on narrow screens. */
+/* Both layouts use the same controls. */
 .reading-order-scroll,
 .reading-order-pages {
   display: grid;
@@ -57,11 +57,48 @@
 }
 
 .reading-order-pages {
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 2fr) minmax(
       max-content,
       1fr
     );
   text-align: center;
+}
+
+/* The footer's controls reserve the height even while estimates are absent. */
+.reading-page-estimate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 44px;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25rem;
+}
+
+.reading-page-estimate progress {
+  appearance: none;
+  width: min(100%, 10rem);
+  height: 0.25rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--text-rule);
+  color: var(--page-fg);
+}
+
+.reading-page-estimate progress::-webkit-progress-bar {
+  background: var(--text-rule);
+}
+
+.reading-page-estimate progress::-webkit-progress-value {
+  background: currentColor;
+}
+
+.reading-page-estimate progress::-moz-progress-bar {
+  background: currentColor;
 }
 
 :is(.reading-order-control, .reading-toolbar-control) {

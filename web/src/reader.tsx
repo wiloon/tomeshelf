@@ -28,7 +28,11 @@ import {
   renderDocument,
   tocEntryURL,
 } from "./navigator";
-import { type DocumentText, PageNumbers } from "./page-numbers";
+import {
+  type DocumentText,
+  type PageEstimate,
+  PageNumbers,
+} from "./page-numbers";
 import type { Turn } from "./pages";
 import {
   attachPagesController,
@@ -155,7 +159,7 @@ function BookDocument({
   onEdges: (edges: { start: boolean; end: boolean }) => void;
   // The shown spread's pages, after every move and re-layout; relaidOut
   // says the layout changed (ADR-0010 Page numbers).
-  onSpread: (spread: SpreadPages, relaidOut: boolean) => void;
+  onSpread: (spread: SpreadPages | null, relaidOut: boolean) => void;
   onExhausted: (direction: Turn) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -189,6 +193,7 @@ function BookDocument({
     if (!article) {
       return;
     }
+    onSpreadRef.current(null, layout !== "pages");
     renderDocument(article, html, { bookId, readingOrder, n });
 
     const pending = restoreRef.current;
@@ -221,9 +226,13 @@ function BookDocument({
     }
 
     // Page numbers are read once a frame at most, after the spread settles.
+    let active = true;
     let spreadFrame = 0;
     let relaidOut = false;
     const reportSpread = (relayout = false) => {
+      if (!active) {
+        return;
+      }
       relaidOut ||= relayout;
       cancelAnimationFrame(spreadFrame);
       spreadFrame = requestAnimationFrame(() => {
@@ -252,6 +261,7 @@ function BookDocument({
         reportSpread();
       },
       onRelayout: (bookWide) => {
+        onSpreadRef.current(null, bookWide);
         reportSpread(bookWide);
         updateEdges();
       },
@@ -289,6 +299,7 @@ function BookDocument({
       article.removeEventListener("scroll", updateEdges);
       window.removeEventListener("resize", onResize);
       document.fonts.removeEventListener("loadingdone", onFontsLoaded);
+      active = false;
       cancelAnimationFrame(spreadFrame);
       controller.destroy();
       if (pagesRef.current === controller) {
@@ -571,13 +582,13 @@ function PagesOrderNav({
   n,
   length,
   edges,
-  pageLabel,
+  estimate,
   onTurn,
 }: {
   n: number;
   length: number;
   edges: { start: boolean; end: boolean };
-  pageLabel: string | null;
+  estimate: PageEstimate | null;
   onTurn: (direction: Turn) => void;
 }) {
   const canPrevious = !(edges.start && n <= 1);
@@ -595,13 +606,24 @@ function PagesOrderNav({
       >
         Previous
       </button>
-      {pageLabel ? (
-        <span title={pageNumbersHint} className="text-sm tabular-nums">
-          {pageLabel}
-        </span>
-      ) : (
-        <span />
-      )}
+      <div className="reading-page-estimate">
+        {estimate && (
+          <>
+            <span title={pageNumbersHint}>
+              {estimate.first === estimate.last
+                ? estimate.first
+                : `${estimate.first}–${estimate.last}`}{" "}
+              / {estimate.total}
+            </span>
+            <progress
+              aria-label="Estimated reading progress"
+              aria-description={pageNumbersHint}
+              value={estimate.last}
+              max={estimate.total}
+            />
+          </>
+        )}
+      </div>
       <button
         type="button"
         onClick={() => onTurn("next")}
@@ -644,7 +666,7 @@ export function ReaderPage() {
   const settingsButton = useRef<HTMLButtonElement>(null);
   const pagesRef = useRef<PagesController | null>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
-  const [pageLabel, setPageLabel] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<PageEstimate | null>(null);
   // One book's page numbers in this tab, kept across its documents.
   const pageNumbers = useMemo(
     () =>
@@ -653,17 +675,43 @@ export function ReaderPage() {
         : null,
     [manifest.data],
   );
-  const onSpread = (spread: SpreadPages, relaidOut: boolean) => {
+  const { settings, load, loadSettled } = useReadingSettings();
+  const measuredLayout = useRef<{
+    settings: ReadingSettings;
+    width: number;
+    height: number;
+  } | null>(null);
+  const onSpread = (spread: SpreadPages | null, relaidOut: boolean) => {
     if (!pageNumbers) {
       return;
     }
     if (relaidOut) {
       pageNumbers.forget();
     }
+    if (!spread) {
+      setEstimate(null);
+      return;
+    }
+    // A resize or settings change can happen while a document is loading,
+    // when there is no controller to report a book-wide re-layout.
+    const layout = {
+      settings,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+    const previous = measuredLayout.current;
+    if (
+      previous &&
+      (previous.width !== layout.width ||
+        previous.height !== layout.height ||
+        changesLayout(previous.settings, settings))
+    ) {
+      pageNumbers.forget();
+    }
+    measuredLayout.current = layout;
     pageNumbers.measure(n - 1, spread.pages);
-    setPageLabel(pageNumbers.label(n - 1, spread.page, spread.perSpread));
+    setEstimate(pageNumbers.estimate(n - 1, spread.page, spread.perSpread));
   };
-  const { settings, load, loadSettled } = useReadingSettings();
   const pagesRestore = useCallback((): PagesRestore | null => {
     const controller = pagesRef.current;
     if (!controller) {
@@ -879,7 +927,7 @@ export function ReaderPage() {
           n={n}
           length={readingOrder.length}
           edges={edges}
-          pageLabel={pageLabel}
+          estimate={showDocument && !doc.isError ? estimate : null}
           onTurn={turn}
         />
       ) : (
