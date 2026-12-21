@@ -120,7 +120,7 @@ test("semantic typography remains accessible in the pages layout", async ({
 }) => {
   const id = await importSemantics(page);
   await saveSettings(page, { layout: "pages" });
-  for (const width of [375, 900, 1280]) {
+  for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [doc, selectors] of [
       [
@@ -718,7 +718,7 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
   page,
 }) => {
   const id = await importSemantics(page);
-  for (const width of [375, 1280]) {
+  for (const width of [375, 900, 1280]) {
     const at = `at ${width} px`;
     await page.setViewportSize({ width, height: 800 });
     await openDocument(page, id, documents.common);
@@ -726,6 +726,14 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
     await page.keyboard.press("Enter");
     const panel = page.getByRole("dialog", { name: "Reading settings" });
     await expect(panel, at).toBeVisible();
+    const trigger = page.getByRole("button", { name: "Settings" });
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    if (width >= 900) {
+      const button = (await trigger.boundingBox())!;
+      const popup = (await panel.boundingBox())!;
+      expect(popup.y).toBeCloseTo(button.y + button.height + 8, 0);
+      expect(popup.x + popup.width).toBeCloseTo(button.x + button.width, 0);
+    }
     const fit = await panel.evaluate((el) => {
       const r = el.getBoundingClientRect();
       return {

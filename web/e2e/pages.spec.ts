@@ -2216,9 +2216,19 @@ test("outside clicks dismiss settings and retain the clicked-character behaviour
   const panel = page.getByRole("dialog", { name: "Reading settings" });
   const before = await spreadLines(page);
   const line = before.find((line) => line.left < 400 && line.text.length > 20)!;
+  const positionWrites: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "PUT" && req.url().endsWith("/position")) {
+      positionWrites.push(req.url());
+    }
+  });
   await trigger.click();
+  await panel.getByRole("button", { name: "Close" }).focus();
+  await page.keyboard.press("ArrowRight");
   await panel.getByRole("button", { name: "Close" }).click();
   expect(await spreadLines(page)).toEqual(before);
+  await page.waitForTimeout(1000);
+  expect(positionWrites).toEqual([]);
   await trigger.click();
   await article(page).evaluate((el) => {
     el.addEventListener(
@@ -2242,6 +2252,14 @@ test("outside clicks dismiss settings and retain the clicked-character behaviour
   await expect(page.locator("[data-tomeshelf-reading-mark]")).toBeVisible();
   expect(await spreadLines(page)).toEqual(before);
   await trigger.click();
+  // A drag can end without a click, for example when the release is outside the window.
+  await page.evaluate(() =>
+    window.addEventListener(
+      "click",
+      (event) => event.stopImmediatePropagation(),
+      { capture: true, once: true },
+    ),
+  );
   await page.mouse.move(line.left + 4, line.top + 5);
   await page.mouse.down();
   await page.mouse.move(line.left + 100, line.top + 5, { steps: 8 });

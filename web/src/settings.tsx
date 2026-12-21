@@ -389,6 +389,7 @@ export function SettingsPanel({
   useEffect(() => {
     const outside = (event: MouseEvent) => {
       if (
+        event.button !== 0 ||
         (panel.current && event.composedPath().includes(panel.current)) ||
         (trigger.current && event.composedPath().includes(trigger.current))
       )
@@ -400,10 +401,13 @@ export function SettingsPanel({
       event.preventDefault();
       close();
     };
-    // Capture sees clicks even when a lookup extension intercepts them.
+    // A reading selection can end without a click. Capture the press too,
+    // leaving the reader and lookup extensions to handle the gesture.
+    document.addEventListener("pointerdown", outside, true);
     document.addEventListener("click", outside, true);
     document.addEventListener("keydown", onEscape);
     return () => {
+      document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", onEscape);
     };
@@ -416,7 +420,7 @@ export function SettingsPanel({
       ref={panel}
       className="reading-settings"
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-lg font-semibold">Reading settings</h2>
           <button
