@@ -29,9 +29,7 @@ export function Shell() {
         <h1
           className={`flex shrink-0 items-center gap-2 font-semibold tracking-tight ${reading ? "text-sm" : "text-xl"}`}
         >
-          {reading && (
-            <img src="/favicon-32.png" alt="" width={16} height={16} />
-          )}
+          {reading && <img src="/brand.svg" alt="" width={24} height={24} />}
           Tomeshelf
         </h1>
         {pathname !== "/signin" && pathname !== "/setup" && (
