@@ -703,7 +703,7 @@ test("settings anchor to the trigger and remain usable in a short viewport", asy
     for (const name of ["Typography", "Reading layout", "Appearance"]) {
       await expect(panel.getByRole("heading", { name })).toBeVisible();
     }
-    await panel.getByRole("checkbox", { name: "Wheel turns pages" }).focus();
+    await panel.getByRole("radio", { name: "Scroll" }).focus();
     await page.keyboard.press("Tab");
     await expect(panel.getByRole("radio", { name: "Light" })).toBeFocused();
     expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
@@ -742,7 +742,7 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
   page,
 }) => {
   const id = await importSemantics(page);
-  for (const width of [375, 900, 1280]) {
+  for (const width of [375, 390, 900, 1280]) {
     const at = `at ${width} px`;
     await page.setViewportSize({ width, height: 800 });
     await openDocument(page, id, documents.common);
@@ -801,7 +801,26 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
       "light",
     );
 
-    const wheel = panel.getByRole("checkbox", { name: "Wheel turns pages" });
+    const wheel = panel.getByRole("switch", { name: "Wheel turns pages" });
+    await expect(panel.getByText("Wheel turns pages"), at).toHaveCount(0);
+    await expect(wheel, at).toHaveCount(0);
+    await panel.getByRole("radio", { name: "Scroll" }).focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(
+      panel.getByRole("radio", { name: "Pages", exact: true }),
+      at,
+    ).toBeChecked();
+    await panel.getByRole("radio", { name: "Auto" }).click();
+    await page.keyboard.press("ArrowRight");
+    await expect(
+      panel.getByRole("radio", { name: "Single page" }),
+      at,
+    ).toBeChecked();
+    await page.keyboard.press("ArrowRight");
+    await expect(
+      panel.getByRole("radio", { name: "Two pages" }),
+      at,
+    ).toBeChecked();
     await expect(wheel, at).toBeChecked();
     await wheel.focus();
     await page.keyboard.press("Space");
@@ -811,8 +830,10 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
 
     // Repeated lines belongs to the pages layout only (ADR-0010).
     const repeated = panel.getByRole("status", { name: "Repeated lines" });
-    await expect(repeated, at).toHaveCount(0);
-    await panel.getByRole("radio", { name: "Pages" }).check();
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+      at,
+    ).toBe(0);
     await expect(repeated, at).toHaveText("1");
     expect(
       (await panel
@@ -838,6 +859,18 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
       .click();
     await panel.getByRole("radio", { name: "Scroll" }).check();
     await expect(repeated, at).toHaveCount(0);
+    await expect(wheel, at).toHaveCount(0);
+    await expect(panel.getByRole("group", { name: "Spread" }), at).toHaveCount(
+      0,
+    );
+    await panel.getByRole("radio", { name: "Pages", exact: true }).check();
+    await expect(repeated, at).toHaveText("1");
+    await expect(wheel, at).toBeChecked();
+    await expect(
+      panel.getByRole("radio", { name: "Two pages" }),
+      at,
+    ).toBeChecked();
+    await panel.getByRole("radio", { name: "Scroll" }).check();
 
     await page.keyboard.press("Escape");
     await expect(panel, at).toBeHidden();
@@ -999,12 +1032,12 @@ test("a change survives a reload and opens on another device, while another user
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await panel.getByRole("button", { name: "Increase font size" }).click();
   await panel.getByRole("radio", { name: "Dark" }).check();
-  await panel.getByRole("radio", { name: "Pages" }).check();
-  await panel.getByLabel("Spread").selectOption("single");
+  await panel.getByRole("radio", { name: "Pages", exact: true }).check();
+  await panel.getByRole("radio", { name: "Single page" }).check();
+  await panel.getByRole("switch", { name: "Wheel turns pages" }).uncheck();
   await panel.getByRole("radio", { name: "Scroll" }).check();
   await panel.getByRole("button", { name: /^Font:/ }).click();
   await panel.getByRole("radio", { name: "Literata" }).check();
-  await panel.getByRole("checkbox", { name: "Wheel turns pages" }).uncheck();
   await expect
     .poll(() => saved(page.request))
     .toEqual({
@@ -1042,10 +1075,10 @@ test("a change survives a reload and opens on another device, while another user
     (await openSettings(page)).getByRole("button", { name: "Font: Literata" }),
   ).toBeVisible();
   await expect(
-    panel.getByRole("checkbox", {
+    panel.getByRole("switch", {
       name: "Wheel turns pages",
     }),
-  ).not.toBeChecked();
+  ).toHaveCount(0);
 
   const device = await browser.newContext({
     baseURL: server.url,
@@ -1067,12 +1100,17 @@ test("a change survives a reload and opens on another device, while another user
     "literata",
   );
   await expect(
-    (await openSettings(second)).getByRole("checkbox", {
+    (await openSettings(second)).getByRole("switch", {
       name: "Wheel turns pages",
     }),
+  ).toHaveCount(0);
+  await second.getByRole("radio", { name: "Pages", exact: true }).check();
+  await expect(
+    second.getByRole("switch", { name: "Wheel turns pages" }),
   ).not.toBeChecked();
-  await second.getByRole("radio", { name: "Pages" }).check();
-  await expect(second.getByLabel("Spread")).toHaveValue("single");
+  await expect(
+    second.getByRole("radio", { name: "Single page" }),
+  ).toBeChecked();
   await device.close();
 
   const other = await browser.newContext({ baseURL: server.url });
@@ -1108,12 +1146,12 @@ test("a change survives a reload and opens on another device, while another user
     "default",
   );
   await expect(
-    (await openSettings(othersPage)).getByRole("checkbox", {
+    (await openSettings(othersPage)).getByRole("switch", {
       name: "Wheel turns pages",
     }),
   ).toBeChecked();
-  await expect(othersPage.getByLabel("Spread")).toHaveValue("auto");
-  await othersPage.getByLabel("Spread").selectOption("two");
+  await expect(othersPage.getByRole("radio", { name: "Auto" })).toBeChecked();
+  await othersPage.getByRole("radio", { name: "Two pages" }).check();
   await expect
     .poll(() => saved(other.request))
     .toMatchObject({ spread: "two" });
@@ -1136,8 +1174,13 @@ test("a change survives a reload and opens on another device, while another user
   await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
   await expect(article(page)).toContainText("Document One");
   const reopened = await openSettings(page);
-  await reopened.getByRole("radio", { name: "Pages" }).check();
-  await expect(reopened.getByLabel("Spread")).toHaveValue("single");
+  await reopened.getByRole("radio", { name: "Pages", exact: true }).check();
+  await expect(
+    reopened.getByRole("radio", { name: "Single page" }),
+  ).toBeChecked();
+  await expect(
+    reopened.getByRole("switch", { name: "Wheel turns pages" }),
+  ).not.toBeChecked();
 });
 
 test("Repeated lines shows only in the pages layout, survives a reload and opens on another device", async ({
@@ -1150,14 +1193,18 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
   const panel = await openSettings(page);
   const repeated = panel.getByRole("status", { name: "Repeated lines" });
   await expect(repeated).toHaveCount(0);
-  await expect(panel.getByLabel("Spread")).toHaveCount(0);
-  await panel.getByRole("radio", { name: "Pages" }).check();
-  await panel.getByLabel("Spread").selectOption("two");
+  await expect(panel.getByRole("group", { name: "Spread" })).toHaveCount(0);
+  await panel.getByRole("radio", { name: "Pages", exact: true }).check();
+  await panel.getByRole("radio", { name: "Two pages" }).check();
   const more = panel.getByRole("button", { name: "Increase repeated lines" });
   await more.click();
   await more.click();
   await expect(repeated).toHaveText("3");
   await expect(more).toBeDisabled();
+  await panel.getByRole("radio", { name: "Scroll" }).check();
+  await expect(repeated).toHaveCount(0);
+  await panel.getByRole("radio", { name: "Pages", exact: true }).check();
+  await expect(repeated).toHaveText("3");
   await expect
     .poll(() => saved(page.request))
     .toEqual({ ...defaults, repeatedLines: 3, spread: "two" });
@@ -1168,7 +1215,7 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
     (await openSettings(page)).getByRole("status", { name: "Repeated lines" }),
   ).toHaveText("3");
 
-  await expect(page.getByLabel("Spread")).toHaveValue("two");
+  await expect(page.getByRole("radio", { name: "Two pages" })).toBeChecked();
   const device = await browser.newContext({
     baseURL: server.url,
     storageState: await page.context().storageState(),

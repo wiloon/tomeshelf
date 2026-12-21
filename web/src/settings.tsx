@@ -331,6 +331,37 @@ function Stepper({
   );
 }
 
+function Segments<K extends "layout" | "spread">({
+  name,
+  setting,
+  choices,
+}: {
+  name: string;
+  setting: K;
+  choices: { value: ReadingSettings[K]; label: string }[];
+}) {
+  const { settings, setSettings } = useReadingSettings();
+  return (
+    <fieldset className="reading-segment-group">
+      <legend>{name}</legend>
+      <div className="reading-segments">
+        {choices.map(({ value, label }) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name={`reading-${setting}`}
+              value={value}
+              checked={settings[setting] === value}
+              onChange={() => setSettings({ ...settings, [setting]: value })}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 // A nonmodal panel stays in the viewport even when the reader scrolls.
 export function SettingsPanel({
   id,
@@ -496,61 +527,39 @@ export function SettingsPanel({
         </section>
         <section className="reading-settings-group">
           <h3>Reading layout</h3>
-          <fieldset className="flex items-center justify-between gap-4">
-            <legend className="float-left">Layout</legend>
-            <div className="flex gap-3">
-              {layouts.map(({ value, label }) => (
-                <label key={value} className="flex items-center gap-1">
-                  <input
-                    type="radio"
-                    name="reading-layout"
-                    value={value}
-                    checked={settings.layout === value}
-                    onChange={() => setSettings({ ...settings, layout: value })}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <Segments name="Layout" setting="layout" choices={layouts} />
           {settings.layout === "pages" && (
-            <label className="flex items-center justify-between gap-4">
-              Spread
-              <select
-                value={settings.spread}
-                onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    spread: event.target.value as Spread,
-                  })
-                }
-                className="rounded border border-(--page-rule) bg-(--panel-bg) p-1"
-              >
-                <option value="auto">Auto</option>
-                <option value="single">Single page</option>
-                <option value="two">Two pages</option>
-              </select>
-            </label>
-          )}
-          <label className="flex items-center justify-between gap-4">
-            Wheel turns pages
-            <input
-              type="checkbox"
-              checked={settings.wheelTurnsPages}
-              onChange={(event) =>
-                setSettings({
-                  ...settings,
-                  wheelTurnsPages: event.target.checked,
-                })
-              }
-            />
-          </label>
-          {settings.layout === "pages" && (
-            <Stepper
-              name="Repeated lines"
-              setting="repeatedLines"
-              format={(v) => String(v)}
-            />
+            <>
+              <Segments
+                name="Spread"
+                setting="spread"
+                choices={[
+                  { value: "auto", label: "Auto" },
+                  { value: "single", label: "Single page" },
+                  { value: "two", label: "Two pages" },
+                ]}
+              />
+              <label className="reading-wheel">
+                Wheel turns pages
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={settings.wheelTurnsPages}
+                  checked={settings.wheelTurnsPages}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      wheelTurnsPages: event.target.checked,
+                    })
+                  }
+                />
+              </label>
+              <Stepper
+                name="Repeated lines"
+                setting="repeatedLines"
+                format={(v) => String(v)}
+              />
+            </>
           )}
         </section>
         <section className="reading-settings-group">

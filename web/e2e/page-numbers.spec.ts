@@ -428,8 +428,8 @@ test("spread changes update the range and forget measured documents", async ({
   }
   const auto = await numbers(page);
   expect(auto.first).toBe(auto.last);
-  const spread = page.getByLabel("Spread");
-  await spread.selectOption("two");
+  const spread = page.getByRole("group", { name: "Spread" });
+  await spread.getByRole("radio", { name: "Two pages" }).check();
   await expect(pageNumbers(page)).toHaveText(/^1–2 \/ \d+$/);
   await expect
     .poll(async () => (await numbers(page)).total)
@@ -440,7 +440,7 @@ test("spread changes update the range and forget measured documents", async ({
   const footerBefore = await nav(page).boundingBox();
   const articleBefore = await article(page).boundingBox();
   await page.getByRole("button", { name: "Settings" }).click();
-  await spread.selectOption("single");
+  await spread.getByRole("radio", { name: "Single page" }).check();
   // This short document cannot supply a ratio on its own. Previously
   // measured documents must be forgotten even when their page counts were known.
   await expect(pageNumbers(page)).toHaveCount(0);

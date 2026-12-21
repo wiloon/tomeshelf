@@ -802,3 +802,112 @@
 .reading-stepper button:disabled {
   opacity: 0.4;
 }
+
+.reading-segment-group {
+  min-width: 0;
+}
+
+.reading-segment-group legend {
+  margin-bottom: 4px;
+}
+
+.reading-segments {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--text-rule);
+  border-radius: 8px;
+  background: var(--page-bg);
+}
+
+.reading-segments label {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 4px;
+  border-radius: 5px;
+  text-align: center;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.reading-segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.reading-segments label:hover {
+  background: color-mix(in srgb, var(--page-fg) 12%, var(--page-bg));
+}
+
+.reading-segments label:has(:checked) {
+  background: var(--page-fg);
+  color: var(--page-bg);
+}
+
+.reading-segments label:has(:focus-visible) {
+  outline: 2px solid var(--text-link);
+  outline-offset: 2px;
+}
+
+.reading-wheel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  cursor: pointer;
+}
+
+.reading-wheel input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  flex: 0 0 44px;
+  height: 26px;
+  padding: 3px;
+  border: 1px solid var(--page-fg);
+  border-radius: 999px;
+  background: var(--panel-bg);
+  cursor: pointer;
+}
+
+.reading-wheel input::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--page-fg);
+}
+
+.reading-wheel input:checked {
+  background: var(--page-fg);
+}
+
+.reading-wheel input:checked::before {
+  justify-self: end;
+  background: var(--page-bg);
+}
+
+.reading-wheel:hover input {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--page-fg) 25%, transparent);
+}
+
+@media (forced-colors: active) {
+  .reading-segments input,
+  .reading-wheel input {
+    appearance: auto;
+    opacity: 1;
+    position: static;
+    width: auto;
+    height: auto;
+  }
+
+  .reading-wheel input::before {
+    display: none;
+  }
+}

@@ -648,7 +648,7 @@ test("choosing the current contents entry, then switching layout, saves nothing"
 
   await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Reading settings" });
-  await settings.getByRole("radio", { name: "Pages" }).check();
+  await settings.getByRole("radio", { name: "Pages", exact: true }).check();
   await page.waitForTimeout(1200);
   expect(puts).toHaveLength(0);
 });
@@ -789,7 +789,7 @@ test("opening Next in another tab then switching layout saves nothing", async ({
   await page.getByRole("button", { name: "Settings" }).click();
   await page
     .getByRole("dialog", { name: "Reading settings" })
-    .getByRole("radio", { name: "Pages" })
+    .getByRole("radio", { name: "Pages", exact: true })
     .check();
   await page.waitForTimeout(1200);
   expect(puts).toHaveLength(0);
@@ -1451,7 +1451,9 @@ test("clicking the current fragment then changing layout does not save", async (
   // that scroll is a reading move that saves the document's top. Dispatch
   // the Settings click and force the radio to keep the window where it is.
   await page.getByRole("button", { name: "Settings" }).dispatchEvent("click");
-  await page.getByRole("radio", { name: "Pages" }).check({ force: true });
+  await page
+    .getByRole("radio", { name: "Pages", exact: true })
+    .check({ force: true });
   await page.waitForTimeout(900);
   expect(puts).toHaveLength(0);
 });
