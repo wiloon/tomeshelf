@@ -774,16 +774,42 @@ export function ReaderPage() {
   return (
     <div className={pages ? "reading-pages" : "flex flex-col gap-6"}>
       <div className={`flex flex-col gap-1 ${pages ? "reading-chrome" : ""}`}>
-        <div className="flex justify-between gap-4 text-sm">
-          <Link to="/" className="underline" onClick={() => flushDeparting()}>
+        <div className="flex flex-wrap justify-between gap-1 text-sm">
+          <Link
+            to="/"
+            className="reading-toolbar-control"
+            onClick={() => flushDeparting()}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m9 6-6 6 6 6M3 12h18" />
+            </svg>
             My Bookshelf
           </Link>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-1">
             <button
               type="button"
               onClick={() => setContentsOpen(true)}
-              className="underline"
+              className="reading-toolbar-control"
             >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />
+              </svg>
               Contents
             </button>
             <button
@@ -792,8 +818,19 @@ export function ReaderPage() {
               aria-expanded={settingsOpen}
               aria-controls={settingsOpen ? "reading-settings" : undefined}
               onClick={() => setSettingsOpen(!settingsOpen)}
-              className="underline"
+              className="reading-toolbar-control"
             >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 6h5m4 0h7M4 12h9m4 0h3M4 18h2m4 0h10M9 3v6m8 0v6M6 15v6" />
+              </svg>
               Settings
             </button>
           </div>

@@ -256,6 +256,34 @@ test("leaving a document flushes its pending position", async ({ page }) => {
   expect(last?.href).toContain("book.xhtml");
 });
 
+test("My Bookshelf flushes a pending spread position before the debounce", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setUp(page);
+  await importChapters(page);
+  await openFromLibrary(page);
+  const puts = positionPuts(page);
+  await page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByRole("button", { name: "Next" })
+    .click();
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(
+    0,
+  );
+  expect(puts).toHaveLength(0);
+  const departing = page.waitForRequest(
+    (req) => req.method() === "PUT" && req.url().endsWith("/position"),
+    { timeout: 300 },
+  );
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  const saved = (await departing).postDataJSON();
+  expect(saved.href).toContain("book.xhtml");
+  expect(saved.locations.progression).toBeGreaterThan(0);
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("list", { name: "All books" })).toBeVisible();
+});
+
 // Records the keepalive flag of every position PUT the page sends.
 async function recordKeepalive(page: Page) {
   await page.addInitScript(() => {
