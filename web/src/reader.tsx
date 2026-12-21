@@ -675,6 +675,12 @@ export function ReaderPage() {
         : null,
     [manifest.data],
   );
+  const { settings, load, loadSettled } = useReadingSettings();
+  const measuredLayout = useRef<{
+    settings: ReadingSettings;
+    width: number;
+    height: number;
+  } | null>(null);
   const onSpread = (spread: SpreadPages | null, relaidOut: boolean) => {
     if (!pageNumbers) {
       return;
@@ -686,10 +692,27 @@ export function ReaderPage() {
       setEstimate(null);
       return;
     }
+    // A resize or settings change can happen while a document is loading,
+    // when there is no controller to report a book-wide re-layout.
+    const layout = {
+      settings,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+    const previous = measuredLayout.current;
+    if (
+      previous &&
+      (previous.width !== layout.width ||
+        previous.height !== layout.height ||
+        changesLayout(previous.settings, settings) ||
+        previous.settings.repeatedLines !== settings.repeatedLines)
+    ) {
+      pageNumbers.forget();
+    }
+    measuredLayout.current = layout;
     pageNumbers.measure(n - 1, spread.pages);
     setEstimate(pageNumbers.estimate(n - 1, spread.page, spread.perSpread));
   };
-  const { settings, load, loadSettled } = useReadingSettings();
   const pagesRestore = useCallback((): PagesRestore | null => {
     const controller = pagesRef.current;
     if (!controller) {
