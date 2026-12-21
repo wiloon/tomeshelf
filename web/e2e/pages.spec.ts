@@ -4,8 +4,10 @@ import {
   article,
   books,
   type defaults,
+  expectToolbarFit,
   holdIdentity,
   openBook,
+  overrideBookTitle,
   saveSettings,
   test,
 } from "./reader-book";
@@ -1754,7 +1756,7 @@ test("Previous from a document's first spread opens the previous one at the spre
 test("scrollIntoView on a later block makes the line holding the first visible character the spread start", async ({
   page,
 }) => {
-  await resize(page, { width: 1280, height: 789 });
+  await resize(page, { width: 1280, height: 765 });
   const id = await openSpreadBook(page);
   await openSpreads(page, id);
   // Preserve the original fixture page height so the first line is indented.
@@ -2287,21 +2289,26 @@ test("long book titles and late account names fit in both reading layouts", asyn
   const id = await openBook(page);
   const title = "LongBookTitle".repeat(20);
   const username = "reader".repeat(40);
-  await page.route("**/manifest", async (route) => {
-    const response = await route.fetch();
-    const manifest = await response.json();
-    manifest.metadata.title = title;
-    await route.fulfill({ response, json: manifest });
-  });
+  await overrideBookTitle(page, title);
   for (const layout of ["pages", "scroll"] as const) {
     await saveSettings(page, { layout });
-    for (const width of [375, 1280]) {
+    for (const width of [375, 900, 1280]) {
       await resize(page, { width, height: 800 });
       const release = await holdIdentity(page, username);
       await page.goto(`/books/${id}/read/1`);
       await expect(article(page)).toContainText("Document One");
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      await expectToolbarFit(page, title, width);
+      await expect(page.getByRole("heading", { name: title })).toHaveAttribute(
+        "title",
+        title,
+      );
       const before = await article(page).boundingBox();
+      if (layout === "pages") {
+        expect(before!.height).toBeGreaterThan(200);
+        await expect(control(page, "Next")).toBeInViewport();
+        await expect(control(page, "Previous")).toBeInViewport();
+      }
       release();
       const account = page.getByRole("button", { name: username });
       await expect(account).toBeVisible();

@@ -450,6 +450,35 @@
   padding-block: 0.5rem;
 }
 
+/* Equal outer tracks keep the title centered independently of the controls. */
+.reading-toolbar {
+  display: grid;
+  grid-template-columns: minmax(20rem, 1fr) minmax(0, 2fr) minmax(20rem, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.reading-toolbar > a {
+  justify-self: start;
+}
+
+@media (max-width: 849px) {
+  .reading-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .reading-title {
+    order: -1;
+    width: 100%;
+  }
+
+  .reading-toolbar-actions {
+    margin-inline-start: auto;
+  }
+}
+
 /* Paginated reading (ADR-0010): the article is a horizontal multicol scroll
    container; the window itself does not scroll. */
 :root[data-reading-layout="pages"],
@@ -629,11 +658,12 @@
   > .reading-toolbar
   > div
   > button:not(.immersive-toggle),
-.reader-shell > main > .reading-immersive > .reading-chrome > h2 {
+.reading-immersive > .reading-chrome > .reading-toolbar > .reading-title {
   display: none;
 }
 
 .reader-shell > main > .reading-immersive > .reading-chrome > .reading-toolbar {
+  display: flex;
   justify-content: flex-end;
 }
 

@@ -882,7 +882,7 @@ function BookReader() {
       className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
     >
       <div className="reading-chrome flex flex-col gap-1">
-        <div className="reading-toolbar flex flex-wrap justify-between gap-1 text-sm">
+        <div className="reading-toolbar">
           <Link
             to="/"
             className="reading-toolbar-control"
@@ -901,7 +901,13 @@ function BookReader() {
             </svg>
             My Bookshelf
           </Link>
-          <div className="flex flex-wrap gap-1">
+          <h2
+            className="reading-title truncate text-center text-base font-semibold"
+            title={title}
+          >
+            {title}
+          </h2>
+          <div className="reading-toolbar-actions flex flex-wrap justify-end gap-1">
             <button
               type="button"
               onClick={() => setContentsOpen(true)}
@@ -954,9 +960,6 @@ function BookReader() {
         {settingsOpen && (
           <SettingsPanel id="reading-settings" onClose={closeSettings} />
         )}
-        <h2 className="truncate text-sm font-semibold" title={title}>
-          {title}
-        </h2>
       </div>
       {positionError && (
         <p role="alert" className="text-red-700">
