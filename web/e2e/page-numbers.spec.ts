@@ -1,5 +1,11 @@
 import path from "node:path";
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { controlContrast } from "./control-contrast";
 import { startServer, type TestServer } from "./server";
 
 // Estimated page numbers below the spread (ADR-0010 Page numbers, issue #128).
@@ -95,6 +101,136 @@ async function numbers(page: Page) {
     total: Number(total),
   };
 }
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error(`Missing bounding box for ${locator}`);
+  return box;
+}
+
+test("reading progress has a slim contrasting track and readable labels in every theme", async ({
+  page,
+}) => {
+  await openBook(page);
+  await resize(page, { width: 1280, height: 800 });
+  const progress = nav(page).getByRole("progressbar");
+  await expect(progress).toBeVisible();
+  const session = await page.context().newCDPSession(page);
+  await session.send("DOM.enable");
+  await session.send("CSS.enable");
+  const { root } = await session.send("DOM.getDocument");
+  const { nodeId } = await session.send("DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector: "progress",
+  });
+  // Chromium exposes the rendered progress pseudo-elements through its UA shadow tree.
+  const { node } = await session.send("DOM.describeNode", {
+    nodeId,
+    depth: -1,
+    pierce: true,
+  });
+  const bar = node.shadowRoots?.[0].children?.[0].children?.[0];
+  const value = bar?.children?.[0];
+  if (!bar || !value) throw new Error("Missing native progress track or fill");
+  const { nodeIds } = await session.send(
+    "DOM.pushNodesByBackendIdsToFrontend",
+    { backendNodeIds: [bar.backendNodeId, value.backendNodeId] },
+  );
+  async function background(id: number) {
+    const { computedStyle } = await session.send(
+      "CSS.getComputedStyleForNode",
+      { nodeId: id },
+    );
+    const color = computedStyle.find(({ name }) => name === "background-color");
+    if (!color) throw new Error("Missing progress background color");
+    return color.value;
+  }
+  for (const theme of ["Light", "Dark", "Sepia"]) {
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("radio", { name: theme }).check();
+    await page.getByRole("button", { name: "Close" }).click();
+    const height = (await boxOf(progress)).height;
+    expect(height).toBeGreaterThanOrEqual(3);
+    expect(height).toBeLessThanOrEqual(4);
+    const colors = {
+      foreground: await background(nodeIds[1]),
+      background: await background(nodeIds[0]),
+    };
+    expect(
+      await controlContrast(progress, colors),
+      theme,
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      await controlContrast(pageNumbers(page)),
+      theme,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(colors.foreground, theme).toBe(
+      theme === "Dark" ? "rgb(145, 171, 196)" : "rgb(74, 103, 131)",
+    );
+    await expect(pageNumbers(page)).toHaveCSS("font-size", "12px");
+  }
+  await session.detach();
+});
+
+test("progress stays centered and footer controls stay aligned through turns and re-layout", async ({
+  page,
+}) => {
+  await openBook(page);
+  const previous = nav(page).getByRole("button", { name: "Previous" });
+  const next = nav(page).getByRole("button", { name: "Next" });
+  const progress = nav(page).getByRole("progressbar");
+  async function geometry(width: number) {
+    await expect(progress).toBeVisible();
+    const footer = await boxOf(nav(page));
+    const group = await boxOf(progress.locator(".."));
+    const label = await boxOf(pageNumbers(page));
+    const bar = await boxOf(progress);
+    const buttons = [await boxOf(previous), await boxOf(next)];
+    expect(footer.x).toBeGreaterThanOrEqual(0);
+    expect(footer.x + footer.width).toBeLessThanOrEqual(width);
+    for (const box of [...buttons, group, label, bar]) {
+      expect(box.x).toBeGreaterThanOrEqual(footer.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        footer.x + footer.width + 1,
+      );
+      expect(box.y).toBeGreaterThanOrEqual(footer.y - 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        footer.y + footer.height + 1,
+      );
+      expect(box.y + box.height).toBeLessThanOrEqual(800);
+    }
+    expect(buttons[0].x + buttons[0].width).toBeLessThanOrEqual(group.x);
+    expect(group.x + group.width).toBeLessThanOrEqual(buttons[1].x);
+    if (width >= 900) {
+      for (const box of [group, label, bar]) {
+        expect(
+          Math.abs(box.x + box.width / 2 - (footer.x + footer.width / 2)),
+        ).toBeLessThanOrEqual(1);
+      }
+    }
+    return buttons;
+  }
+  for (const width of [900, 1280, 375]) {
+    await resize(page, { width, height: 800 });
+    const before = await geometry(width);
+    const shown = await pageNumbers(page).textContent();
+    await next.click();
+    await expect(pageNumbers(page)).not.toHaveText(shown ?? "");
+    expect(await geometry(width)).toEqual(before);
+    await previous.click();
+    await expect(pageNumbers(page)).toHaveText(shown ?? "");
+    const { total } = await numbers(page);
+    await page.getByRole("button", { name: "Settings" }).click();
+    for (let i = 0; i < 3; i++) {
+      await page.getByRole("button", { name: "Increase font size" }).click();
+    }
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect
+      .poll(async () => (await numbers(page)).total)
+      .toBeGreaterThan(total);
+    expect(await geometry(width)).toEqual(before);
+  }
+});
 
 test("page numbers count the spread's pages and move with each turn", async ({
   page,
