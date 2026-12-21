@@ -4,6 +4,7 @@ import {
   article,
   books,
   type defaults,
+  holdIdentity,
   openBook,
   saveSettings,
   test,
@@ -2266,4 +2267,60 @@ test("spread preference reflows pages and preserves the clicked line and repeate
   await panel.getByLabel("Spread").selectOption("auto");
   await resize(page, { width: 1050, height: 800 });
   await expect.poll(width).toBe(608);
+});
+
+test("the loaded reader leaves more height for the article", async ({
+  page,
+}) => {
+  await resize(page, { width: 1280, height: 800 });
+  await openBook(page);
+  await expect(
+    page.getByRole("button", { name: "reader", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect((await article(page).boundingBox())!.y).toBeLessThanOrEqual(140);
+});
+
+test("long book titles and late account names fit in both reading layouts", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const title = "LongBookTitle".repeat(20);
+  const username = "reader".repeat(40);
+  await page.route("**/manifest", async (route) => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.metadata.title = title;
+    await route.fulfill({ response, json: manifest });
+  });
+  for (const layout of ["pages", "scroll"] as const) {
+    await saveSettings(page, { layout });
+    for (const width of [375, 1280]) {
+      await resize(page, { width, height: 800 });
+      const release = await holdIdentity(page, username);
+      await page.goto(`/books/${id}/read/1`);
+      await expect(article(page)).toContainText("Document One");
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      const before = await article(page).boundingBox();
+      release();
+      const account = page.getByRole("button", { name: username });
+      await expect(account).toBeVisible();
+      expect(await article(page).boundingBox()).toEqual(before);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      const heading = (await page
+        .getByRole("heading", { name: title })
+        .boundingBox())!;
+      const accountBox = (await account.boundingBox())!;
+      expect(heading.x + heading.width).toBeLessThanOrEqual(width);
+      expect(accountBox.y + accountBox.height).toBeLessThanOrEqual(heading.y);
+      await account.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(account).toBeFocused();
+      await page.unroute("**/api/me");
+    }
+  }
 });

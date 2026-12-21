@@ -1,5 +1,6 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
+import { holdIdentity } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // The clicked character and the reading mark (ADR-0005 Clicked character,
@@ -1610,3 +1611,66 @@ test("the scroll layout stores no clicked character, shows no mark and ignores a
     .poll(() => saves.at(-1)?.clicked === undefined && saves.length > 1)
     .toBe(true);
 });
+
+for (const width of [375, 900, 1280]) {
+  test(`late identity keeps the clicked line and spread at ${width}px`, async ({
+    page,
+  }) => {
+    const id = await openBook(page, {}, { width, height: 800 });
+    const longName = "reader".repeat(40);
+    const release = await holdIdentity(page, longName);
+    await page.reload();
+    await expect(article(page)).toContainText("Clicked Lines");
+    await expect(page.getByRole("button", { name: longName })).toHaveCount(0);
+    await page.getByRole("button", { name: "Next" }).click();
+    const saves = positionSaves(page);
+    const token = await tokenOnPage(page, 0);
+    const box = await charBox(page, token);
+    await page.mouse.click(center(box).x, center(box).y);
+    await expect
+      .poll(() => saves.at(-1)?.clicked?.text?.highlight)
+      .toMatch(new RegExp(`^${token}`));
+    const saved = structuredClone(saves.at(-1));
+    const positionURL = `/api/books/${id}/position`;
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(positionURL)).json()).clicked?.text
+            ?.highlight,
+      )
+      .toBe(saved?.clicked?.text?.highlight);
+    const locator = await (await page.request.get(positionURL)).json();
+    const media = () =>
+      article(page)
+        .locator("img, svg, video")
+        .evaluateAll((elements) =>
+          elements.map((el) => el.getBoundingClientRect().toJSON()),
+        );
+    const mediaBefore = await media();
+    expect(mediaBefore.length).toBeGreaterThan(0);
+    for (const box of mediaBefore) {
+      expect(box.height).toBeGreaterThan(0);
+      expect(box.width).toBeGreaterThan(0);
+    }
+    const start = await spreadStartQuote(page);
+    const geometry = await article(page).boundingBox();
+    const count = saves.length;
+    release();
+    await expect(page.getByRole("button", { name: longName })).toBeVisible();
+    expect(await article(page).boundingBox()).toEqual(geometry);
+    expect(await media()).toEqual(mediaBefore);
+    expect(await spreadStartQuote(page)).toBe(start);
+    await expectMarkBeside(page, box, "left");
+    await page.setViewportSize({
+      width: width === 1280 ? 900 : 1280,
+      height: 800,
+    });
+    await expect
+      .poll(async () => (await placeOf(page, token))?.onSpread)
+      .toBe(true);
+    await page.waitForTimeout(800);
+    expect(saves.length).toBe(count);
+    expect(saves.at(-1)).toEqual(saved);
+    expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
+  });
+}

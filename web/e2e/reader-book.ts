@@ -69,3 +69,20 @@ export async function openBook(
 export function article(page: Page) {
   return page.locator("article#tomeshelf-content");
 }
+
+// Hold the identity response until the reader has laid out its document.
+export async function holdIdentity(page: Page, username: string) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), username },
+    });
+  });
+  return release;
+}

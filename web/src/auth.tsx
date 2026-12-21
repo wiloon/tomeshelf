@@ -148,7 +148,7 @@ export function isAdministrator(me: ReturnType<typeof useIdentity>) {
   return me.isSuccess && me.data.role === "administrator";
 }
 
-export function AccountMenu() {
+export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const queryClient = useQueryClient();
   const positions = usePositionQueue();
   const { reset } = useReadingSettings();
@@ -203,7 +203,10 @@ export function AccountMenu() {
   const administrator = isAdministrator(me);
 
   return (
-    <div ref={container} className="relative min-w-0">
+    <div
+      ref={container}
+      className={`relative min-w-0 ${compact ? "max-w-40" : ""}`}
+    >
       <button
         ref={button}
         type="button"
@@ -218,7 +221,7 @@ export function AccountMenu() {
             item.current?.focus();
           }
         }}
-        className="block max-w-40 truncate rounded border border-(--page-rule) px-3 py-1.5"
+        className={`block truncate rounded border border-(--page-rule) ${compact ? "h-11 min-w-11 max-w-full px-2 text-sm" : "max-w-40 px-3 py-1.5"}`}
       >
         {me.data.username}
       </button>
