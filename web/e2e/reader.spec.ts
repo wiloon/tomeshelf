@@ -1,5 +1,7 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
+import { controlContrast } from "./control-contrast";
+import { saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -717,4 +719,82 @@ test("a note reference opens the endnote, and Back returns to the reference", as
   await expect(article(page)).toContainText("CHAPTER I.");
   await expect(reference).toBeInViewport();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+test("reader toolbar controls remain readable and operable across layouts and themes", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  for (const layout of ["pages", "scroll"] as const) {
+    for (const theme of ["light", "dark", "sepia"] as const) {
+      await saveSettings(page, { layout, theme });
+      await page.goto(`/books/${id}/read/1`);
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-layout",
+        layout,
+      );
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-theme",
+        theme,
+      );
+      await expect(article(page)).toContainText("Document One");
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        const controls = [
+          page.getByRole("link", { name: "My Bookshelf", exact: true }),
+          page.getByRole("button", { name: "Contents", exact: true }),
+          page.getByRole("button", { name: "Settings", exact: true }),
+        ];
+        for (const item of controls) {
+          await expect(item).toHaveCSS("text-decoration-line", "none");
+          await expect(item.locator("svg[aria-hidden=true]")).toBeVisible();
+          const fit = await item.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return (
+              r.height >= 44 &&
+              r.width >= 44 &&
+              r.left >= 0 &&
+              r.right <= innerWidth &&
+              el.scrollWidth <= el.clientWidth &&
+              !el.closest("article") &&
+              document.documentElement.scrollWidth <= innerWidth
+            );
+          });
+          expect(fit).toBe(true);
+          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
+          const background = await item.evaluate(
+            (el) => getComputedStyle(el).backgroundColor,
+          );
+          await item.hover();
+          await expect(item).not.toHaveCSS("background-color", background);
+          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
+          const hover = await item.evaluate(
+            (el) => getComputedStyle(el).backgroundColor,
+          );
+          await page.mouse.down();
+          await expect(item).not.toHaveCSS("background-color", hover);
+          expect(await controlContrast(item)).toBeGreaterThanOrEqual(4.5);
+          await page.mouse.move(0, 0);
+          await page.mouse.up();
+          await item.focus();
+          await page.keyboard.press("Tab");
+          await page.keyboard.press("Shift+Tab");
+          await expect(item).toBeFocused();
+          await expect(item).toHaveCSS("outline-style", "solid");
+          await expect(item).toHaveCSS("outline-width", "2px");
+        }
+        const contents = controls[1];
+        await contents.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.getByRole("dialog", { name: "Contents" }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(
+          page.getByRole("dialog", { name: "Contents" }),
+        ).toBeHidden();
+        await expect(contents).toBeFocused();
+      }
+    }
+  }
 });

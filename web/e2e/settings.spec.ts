@@ -748,9 +748,17 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
 
     await page.keyboard.press("Escape");
     await expect(panel, at).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Settings" }),
+      at,
+    ).toBeFocused();
     await openSettings(page);
     await panel.getByRole("button", { name: "Close" }).click();
     await expect(panel, at).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Settings" }),
+      at,
+    ).toBeFocused();
   }
 });
 
