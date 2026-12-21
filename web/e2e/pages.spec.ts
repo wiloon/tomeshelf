@@ -465,7 +465,8 @@ test("scrollIntoView on a later block shows its spread", async ({ page }) => {
 
 test("an odd final page starts its own spread", async ({ page }) => {
   await openBook(page);
-  await resize(page, { width: 1280, height: 800 });
+  // Leave room for the 44px footer while retaining the fixture’s indented page start.
+  await resize(page, { width: 1280, height: 840 });
   await article(page).evaluate((el) => {
     el.replaceChildren();
     for (let i = 0; i < 5; i++) {
@@ -1753,9 +1754,11 @@ test("Previous from a document's first spread opens the previous one at the spre
 test("scrollIntoView on a later block makes the line holding the first visible character the spread start", async ({
   page,
 }) => {
-  await resize(page, { width: 1280, height: 800 });
+  await resize(page, { width: 1280, height: 820 });
   const id = await openSpreadBook(page);
   await openSpreads(page, id);
+  // Preserve the original fixture page height so the first line is indented.
+  await expect(article(page)).toHaveCSS("height", "597px");
   const text = (await article(page).textContent()) ?? "";
   await page
     .locator("#later")
