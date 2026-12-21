@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { setNavigationIntent, takeNavigationIntent } from "./navigation-intent";
 import {
@@ -365,7 +366,7 @@ function BookDocument({
     return () => article.removeEventListener("click", onClick, true);
   }, [navigate, flushDeparting]);
 
-  return <article id={contentId} ref={ref} />;
+  return <article id={contentId} ref={ref} tabIndex={-1} />;
 }
 
 // The book's table of contents, in a panel over the page and outside the
@@ -637,6 +638,11 @@ function PagesOrderNav({
 }
 
 export function ReaderPage() {
+  const { id } = route.useParams();
+  return <BookReader key={id} />;
+}
+
+function BookReader() {
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
@@ -661,6 +667,8 @@ export function ReaderPage() {
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const [immersive, setImmersive] = useState(false);
+  const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -764,6 +772,51 @@ export function ReaderPage() {
     settingsButton.current?.focus({ preventScroll: true });
   };
 
+  const toggleImmersive = useCallback(() => {
+    const apply = () => {
+      flushSync(() => {
+        setImmersive(!immersive);
+        setSettingsOpen(false);
+      });
+    };
+    withoutCapture(() => {
+      if (pagesRef.current) {
+        pagesRef.current.relayout(apply);
+      } else {
+        pageNumbers?.forget();
+        keepingAnchor(document.getElementById(contentId), apply);
+      }
+    });
+    syncLocator();
+    const button = immersiveButton.current;
+    const box = button?.getBoundingClientRect();
+    if (box && box.bottom > 0 && box.top < window.innerHeight) {
+      button?.focus({ preventScroll: true });
+    } else {
+      document.getElementById(contentId)?.focus({ preventScroll: true });
+    }
+  }, [immersive, pageNumbers, withoutCapture, syncLocator]);
+
+  useEffect(() => {
+    if (!immersive) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open]") ||
+        (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable ||
+            event.target.closest("input, textarea, select")))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      toggleImmersive();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [immersive, toggleImmersive]);
+
   const onExhausted = (direction: Turn) => {
     if (direction === "next" && n < readingOrder.length) {
       flushDeparting();
@@ -825,9 +878,11 @@ export function ReaderPage() {
       : Object.values(manifest.data.metadata.title)[0];
 
   return (
-    <div className={pages ? "reading-pages" : "flex flex-col gap-2"}>
-      <div className={`flex flex-col gap-1 ${pages ? "reading-chrome" : ""}`}>
-        <div className="flex flex-wrap justify-between gap-1 text-sm">
+    <div
+      className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
+    >
+      <div className="reading-chrome flex flex-col gap-1">
+        <div className="reading-toolbar flex flex-wrap justify-between gap-1 text-sm">
           <Link
             to="/"
             className="reading-toolbar-control"
@@ -885,6 +940,14 @@ export function ReaderPage() {
                 <path d="M4 6h5m4 0h7M4 12h9m4 0h3M4 18h2m4 0h10M9 3v6m8 0v6M6 15v6" />
               </svg>
               Settings
+            </button>
+            <button
+              ref={immersiveButton}
+              type="button"
+              onClick={toggleImmersive}
+              className="reading-toolbar-control immersive-toggle"
+            >
+              {immersive ? "Exit immersive mode" : "Immersive mode"}
             </button>
           </div>
         </div>
