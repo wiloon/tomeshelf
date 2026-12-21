@@ -282,7 +282,8 @@ for (const layout of ["scroll", "pages"] as const) {
 test("normalized pages preserve text and restore the spread start", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 375, height: 800 });
+  // Keep the fixture’s spread start within a numbered block with the taller footer.
+  await page.setViewportSize({ width: 375, height: 820 });
   const id = await openBook(page, normalizationBook);
   const article = readerArticle(page);
   const text = await article.textContent();

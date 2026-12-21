@@ -533,29 +533,35 @@ function ScrollOrderNav({
   return (
     <nav
       aria-label="Reading order"
-      className="reading-column flex justify-between gap-4"
+      className="reading-column reading-order-scroll"
     >
       {n > 1 ? (
         <Link
           to="/books/$id/read/$n"
           params={{ id, n: String(n - 1) }}
-          className="underline"
+          className="reading-order-control"
           onClick={(event) => onNavigate(event.currentTarget.href)}
         >
           Previous
         </Link>
       ) : (
-        <span />
+        <button type="button" className="reading-order-control" disabled>
+          Previous
+        </button>
       )}
-      {n < length && (
+      {n < length ? (
         <Link
           to="/books/$id/read/$n"
           params={{ id, n: String(n + 1) }}
-          className="underline"
+          className="reading-order-control"
           onClick={(event) => onNavigate(event.currentTarget.href)}
         >
           Next
         </Link>
+      ) : (
+        <button type="button" className="reading-order-control" disabled>
+          Next
+        </button>
       )}
     </nav>
   );
@@ -574,24 +580,21 @@ function PagesOrderNav({
   pageLabel: string | null;
   onTurn: (direction: Turn) => void;
 }) {
-  const showPrevious = !(edges.start && n <= 1);
-  const showNext = !(edges.end && n >= length);
+  const canPrevious = !(edges.start && n <= 1);
+  const canNext = !(edges.end && n >= length);
   return (
     <nav
       aria-label="Reading order"
-      className="reading-column grid grid-cols-[1fr_auto_1fr] items-baseline gap-4"
+      className="reading-column reading-order-pages"
     >
-      {showPrevious ? (
-        <button
-          type="button"
-          onClick={() => onTurn("previous")}
-          className="justify-self-start underline"
-        >
-          Previous
-        </button>
-      ) : (
-        <span />
-      )}
+      <button
+        type="button"
+        onClick={() => onTurn("previous")}
+        className="reading-order-control"
+        disabled={!canPrevious}
+      >
+        Previous
+      </button>
       {pageLabel ? (
         <span title={pageNumbersHint} className="text-sm tabular-nums">
           {pageLabel}
@@ -599,17 +602,14 @@ function PagesOrderNav({
       ) : (
         <span />
       )}
-      {showNext ? (
-        <button
-          type="button"
-          onClick={() => onTurn("next")}
-          className="justify-self-end underline"
-        >
-          Next
-        </button>
-      ) : (
-        <span />
-      )}
+      <button
+        type="button"
+        onClick={() => onTurn("next")}
+        className="reading-order-control"
+        disabled={!canNext}
+      >
+        Next
+      </button>
     </nav>
   );
 }
