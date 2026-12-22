@@ -600,10 +600,30 @@ test("theme previews match the reader and show selection and keyboard focus", as
     );
   };
 
+  await radio("Pages").check();
+  await radio("Auto").check();
   const palettes = new Map<string, Awaited<ReturnType<typeof palette>>>();
   for (const name of ["Dark", "Light", "Sepia"]) {
     await radio(name).click();
     await assertSelection(name);
+    for (const choice of ["Pages", "Auto"]) {
+      const segment = card(choice);
+      await expect(radio(choice)).toBeChecked();
+      await radio(choice).hover();
+      const fill = await segment.evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      await page.mouse.down();
+      try {
+        await expect(segment).not.toHaveCSS("background-color", fill);
+        expect(
+          await controlContrast(segment),
+          `${name} pressed ${choice}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      } finally {
+        await page.mouse.up();
+      }
+    }
     const colors = await palette();
     palettes.set(name, colors);
     const { foreground, background } = colors;
@@ -625,6 +645,7 @@ test("theme previews match the reader and show selection and keyboard focus", as
     ).toBeGreaterThanOrEqual(3);
   }
 
+  await radio("Scroll").check();
   for (const forcedColors of ["none", "active"] as const) {
     await page.emulateMedia({ forcedColors });
     await panel.getByRole("radio", { name: "Scroll" }).focus();
