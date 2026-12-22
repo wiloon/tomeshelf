@@ -476,7 +476,53 @@
   justify-self: start;
 }
 
-@media (max-width: 849px) {
+.reading-toolbar svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+/* An icon-only control exposes its name to both pointer and keyboard users. */
+.reading-toolbar-actions button {
+  position: relative;
+}
+
+.reading-toolbar-actions button::after {
+  content: attr(aria-label);
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--page-rule);
+  border-radius: 0.25rem;
+  background: var(--page-bg);
+  color: var(--page-fg);
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+  z-index: 3;
+}
+
+.immersive-toggle:is(:hover, :focus-visible)::after {
+  visibility: visible;
+}
+
+@media (max-width: 1023px) {
+  .reading-toolbar {
+    grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr) minmax(10rem, 1fr);
+  }
+
+  .reading-wide-label,
+  .reading-toolbar-actions button > span {
+    display: none;
+  }
+
+  .reading-toolbar-actions
+    button:is(:hover, :focus-visible):not([aria-expanded="true"])::after {
+    visibility: visible;
+  }
+}
+
+@media (max-width: 599px) {
   .reading-toolbar {
     display: flex;
     flex-wrap: wrap;

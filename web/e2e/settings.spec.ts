@@ -1034,11 +1034,19 @@ test("settings anchor to the trigger and remain usable in a short viewport", asy
   page,
 }) => {
   const id = await importSemantics(page);
-  for (const width of [900, 1280]) {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await openDocument(page, id, documents.long);
+  const trigger = page.getByRole("button", { name: "Settings" });
+  const panel = await openSettings(page);
+  for (const width of [768, 1280]) {
     await page.setViewportSize({ width, height: 420 });
-    await openDocument(page, id, documents.long);
-    const trigger = page.getByRole("button", { name: "Settings" });
-    const panel = await openSettings(page);
+    await expect
+      .poll(async () => {
+        const button = (await trigger.boundingBox())!;
+        const popup = (await panel.boundingBox())!;
+        return Math.abs(popup.x + popup.width - button.x - button.width);
+      })
+      .toBeLessThan(1);
     const button = (await trigger.boundingBox())!;
     const popup = (await panel.boundingBox())!;
     expect(popup.y - button.y - button.height).toBeGreaterThanOrEqual(0);
@@ -1046,6 +1054,10 @@ test("settings anchor to the trigger and remain usable in a short viewport", asy
     expect(popup.x + popup.width).toBeCloseTo(button.x + button.width, 0);
     expect(popup.width).toBeGreaterThanOrEqual(340);
     expect(popup.y + popup.height).toBeLessThanOrEqual(420);
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(width);
+  }
+  {
     for (const name of ["Typography", "Reading layout", "Appearance"]) {
       await expect(panel.getByRole("heading", { name })).toBeVisible();
     }

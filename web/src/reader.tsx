@@ -911,6 +911,7 @@ function BookReader() {
           <Link
             to="/"
             className="reading-toolbar-control"
+            aria-label="My Bookshelf"
             onClick={() => flushDeparting()}
           >
             <svg
@@ -924,7 +925,9 @@ function BookReader() {
             >
               <path d="m9 6-6 6 6 6M3 12h18" />
             </svg>
-            My Bookshelf
+            <span>
+              <span className="reading-wide-label">My </span>Bookshelf
+            </span>
           </Link>
           <h2
             className="reading-title truncate text-center text-base font-semibold"
@@ -932,10 +935,11 @@ function BookReader() {
           >
             {title}
           </h2>
-          <div className="reading-toolbar-actions flex flex-wrap justify-end gap-1">
+          <div className="reading-toolbar-actions flex justify-end gap-1">
             <button
               type="button"
               onClick={() => setContentsOpen(true)}
+              aria-label="Contents"
               className="reading-toolbar-control"
             >
               <svg
@@ -949,7 +953,7 @@ function BookReader() {
               >
                 <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />
               </svg>
-              Contents
+              <span>Contents</span>
             </button>
             <button
               ref={settingsButton}
@@ -957,6 +961,7 @@ function BookReader() {
               aria-expanded={settingsOpen}
               aria-controls={settingsOpen ? "reading-settings" : undefined}
               onClick={() => setSettingsOpen(!settingsOpen)}
+              aria-label="Settings"
               className="reading-toolbar-control"
             >
               <svg
@@ -970,15 +975,32 @@ function BookReader() {
               >
                 <path d="M4 6h5m4 0h7M4 12h9m4 0h3M4 18h2m4 0h10M9 3v6m8 0v6M6 15v6" />
               </svg>
-              Settings
+              <span>Settings</span>
             </button>
             <button
               ref={immersiveButton}
               type="button"
               onClick={toggleImmersive}
+              aria-label={immersive ? "Exit immersive mode" : "Immersive mode"}
               className="reading-toolbar-control immersive-toggle"
             >
-              {immersive ? "Exit immersive mode" : "Immersive mode"}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path
+                  d={
+                    immersive
+                      ? "M3 9h6V3m12 6h-6V3M3 15h6v6m12-6h-6v6"
+                      : "M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"
+                  }
+                />
+              </svg>
             </button>
           </div>
         </div>

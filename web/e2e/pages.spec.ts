@@ -2429,7 +2429,7 @@ test("long book titles and late account names fit in both reading layouts", asyn
   await overrideBookTitle(page, title);
   for (const layout of ["pages", "scroll"] as const) {
     await saveSettings(page, { layout });
-    for (const width of [375, 900, 1280]) {
+    for (const width of [390, 768, 800, 900, 1280]) {
       await resize(page, { width, height: 800 });
       const release = await holdIdentity(page, username);
       await page.goto(`/books/${id}/read/1`);
@@ -2440,6 +2440,11 @@ test("long book titles and late account names fit in both reading layouts", asyn
         "title",
         title,
       );
+      const headingTitle = page.getByRole("heading", { name: title });
+      await expect(headingTitle).toHaveCSS("text-overflow", "ellipsis");
+      expect(
+        await headingTitle.evaluate((el) => el.scrollWidth > el.clientWidth),
+      ).toBe(true);
       const before = await article(page).boundingBox();
       if (layout === "pages") {
         expect(before!.height).toBeGreaterThan(200);

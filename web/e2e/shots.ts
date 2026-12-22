@@ -22,9 +22,10 @@ export type ShootOptions = {
   // Wait for every <img> to load or fail. Fonts are always awaited.
   waitForImages?: boolean;
   imageTimeoutMs?: number;
+  viewports?: { width: number; height: number }[];
 };
 
-const viewports = [
+const defaultViewports = [
   { width: 390, height: 844 },
   { width: 1280, height: 800 },
 ];
@@ -48,7 +49,7 @@ export async function openShots(): Promise<Shots> {
     browser = await chromium.launch();
     const context = await browser.newContext({
       baseURL: server.url,
-      viewport: viewports[0],
+      viewport: defaultViewports[0],
       deviceScaleFactor: 2,
     });
     const page = await context.newPage();
@@ -135,9 +136,8 @@ async function settleImages(page: Page, timeoutMs: number): Promise<string[]> {
   }, timeoutMs);
 }
 
-// Shoots the page's current state at 390 and 1280 px and writes
-// `<name>-390.png` and `<name>-1280.png` to $SHOTS_DIR (default tmp/shots),
-// only once both are captured.
+// Shoots the current state at the requested widths (390 and 1280 by default).
+// Writes `<name>-<width>.png` to $SHOTS_DIR only once all are captured.
 export async function shoot(
   page: Page,
   name: string,
@@ -148,6 +148,7 @@ export async function shoot(
     scrollToBottom = false,
     waitForImages = true,
     imageTimeoutMs = 10_000,
+    viewports = defaultViewports,
   } = options;
   const scale = await page.evaluate(() => window.devicePixelRatio);
   if (scale !== 2) {
