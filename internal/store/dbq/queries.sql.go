@@ -205,7 +205,7 @@ func (q *Queries) GetReadingPosition(ctx context.Context, arg GetReadingPosition
 }
 
 const getReadingSettings = `-- name: GetReadingSettings :one
-SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread
+SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread, reading_settings.theme_preference
 FROM reading_settings JOIN users ON users.id = reading_settings.user_id
 WHERE users.username = ?
 `
@@ -220,6 +220,7 @@ type GetReadingSettingsRow struct {
 	WheelTurnsPages bool
 	RepeatedLines   int64
 	Spread          string
+	ThemePreference string
 }
 
 func (q *Queries) GetReadingSettings(ctx context.Context, username string) (GetReadingSettingsRow, error) {
@@ -235,6 +236,7 @@ func (q *Queries) GetReadingSettings(ctx context.Context, username string) (GetR
 		&i.WheelTurnsPages,
 		&i.RepeatedLines,
 		&i.Spread,
+		&i.ThemePreference,
 	)
 	return i, err
 }
@@ -628,6 +630,21 @@ func (q *Queries) PutReadingSettings(ctx context.Context, arg PutReadingSettings
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const putThemePreference = `-- name: PutThemePreference :exec
+UPDATE reading_settings SET theme_preference = ?1
+WHERE user_id = (SELECT id FROM users WHERE username = ?2)
+`
+
+type PutThemePreferenceParams struct {
+	ThemePreference string
+	Username        string
+}
+
+func (q *Queries) PutThemePreference(ctx context.Context, arg PutThemePreferenceParams) error {
+	_, err := q.db.ExecContext(ctx, putThemePreference, arg.ThemePreference, arg.Username)
+	return err
 }
 
 const setAccountEnabled = `-- name: SetAccountEnabled :one

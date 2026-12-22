@@ -376,6 +376,7 @@ type ReadingSettings struct {
 	WheelTurnsPages bool
 	RepeatedLines   int64
 	Spread          string
+	ThemePreference string
 }
 
 // ReadingSettings returns the user's saved reading settings, and false when
@@ -394,25 +395,27 @@ func (s *Store) ReadingSettings(ctx context.Context, username string) (ReadingSe
 // SaveReadingSettings replaces the user's saved reading settings. It returns
 // ErrUnknownUser when no such user exists.
 func (s *Store) SaveReadingSettings(ctx context.Context, username string, rs ReadingSettings) error {
-	n, err := s.q.PutReadingSettings(ctx, dbq.PutReadingSettingsParams{
-		FontSize:        rs.FontSize,
-		LineHeight:      rs.LineHeight,
-		Width:           rs.Width,
-		Theme:           rs.Theme,
-		Layout:          rs.Layout,
-		Font:            rs.Font,
-		WheelTurnsPages: rs.WheelTurnsPages,
-		RepeatedLines:   rs.RepeatedLines,
-		Spread:          rs.Spread,
-		Username:        username,
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		n, err := q.PutReadingSettings(ctx, dbq.PutReadingSettingsParams{
+			FontSize:        rs.FontSize,
+			LineHeight:      rs.LineHeight,
+			Width:           rs.Width,
+			Theme:           rs.Theme,
+			Layout:          rs.Layout,
+			Font:            rs.Font,
+			WheelTurnsPages: rs.WheelTurnsPages,
+			RepeatedLines:   rs.RepeatedLines,
+			Spread:          rs.Spread,
+			Username:        username,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrUnknownUser
+		}
+		return q.PutThemePreference(ctx, dbq.PutThemePreferenceParams{ThemePreference: rs.ThemePreference, Username: username})
 	})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrUnknownUser
-	}
-	return nil
 }
 
 // ReadingPosition is a user's stored reading position for one book, shaped as

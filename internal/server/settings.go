@@ -21,9 +21,11 @@ type Settings interface {
 // defaultSettings are the reading settings of a user who saved none: the
 // reading page's look before settings existed. Layout defaults to pages
 // (ADR-0010). Font defaults to default (the system stack).
-var defaultSettings = store.ReadingSettings{FontSize: 18, LineHeight: 1.6, Width: 38, Theme: "light", Layout: "pages", Font: "default", WheelTurnsPages: true, RepeatedLines: 1, Spread: "auto"}
+var defaultSettings = store.ReadingSettings{FontSize: 18, LineHeight: 1.6, Width: 38, Theme: "light", ThemePreference: "explicit", Layout: "pages", Font: "default", WheelTurnsPages: true, RepeatedLines: 1, Spread: "auto"}
 
 var themes = []string{"light", "dark", "sepia"}
+
+var themePreferences = []string{"explicit", "system"}
 
 var layouts = []string{"pages", "scroll"}
 
@@ -32,6 +34,7 @@ var fonts = []string{"default", "literata", "charter", "source-serif-4"}
 var spreads = []string{"auto", "single", "two"}
 
 type settingsJSON struct {
+	ThemePreference *string  `json:"themePreference,omitempty"`
 	Spread          *string  `json:"spread"`
 	WheelTurnsPages *bool    `json:"wheelTurnsPages"`
 	FontSize        *float64 `json:"fontSize"`
@@ -58,6 +61,7 @@ func validSettings(s settingsJSON) (store.ReadingSettings, bool) {
 	if !stepped(s.FontSize, 14, 28, 1) ||
 		!stepped(s.LineHeight, 1.2, 2, 0.1) ||
 		!stepped(s.Width, 28, 48, 2) ||
+		s.ThemePreference == nil || !slices.Contains(themePreferences, *s.ThemePreference) ||
 		s.Theme == nil || !slices.Contains(themes, *s.Theme) ||
 		s.Spread == nil || !slices.Contains(spreads, *s.Spread) ||
 		s.Layout == nil || !slices.Contains(layouts, *s.Layout) ||
@@ -71,6 +75,7 @@ func validSettings(s settingsJSON) (store.ReadingSettings, bool) {
 		LineHeight:      math.Round(*s.LineHeight*10) / 10,
 		Width:           int64(math.Round(*s.Width)),
 		Theme:           *s.Theme,
+		ThemePreference: *s.ThemePreference,
 		Layout:          *s.Layout,
 		Font:            *s.Font,
 		WheelTurnsPages: *s.WheelTurnsPages,
@@ -116,7 +121,11 @@ func (s *site) getSettings(w http.ResponseWriter, r *http.Request) {
 	layout := layoutOrPages(rs.Layout)
 	font := fontOrDefault(rs.Font)
 	repeatedLines := float64(rs.RepeatedLines)
-	writeJSON(w, http.StatusOK, settingsJSON{FontSize: &fontSize, LineHeight: &lineHeight, Width: &width, Theme: &rs.Theme, Layout: &layout, Font: &font, WheelTurnsPages: &rs.WheelTurnsPages, RepeatedLines: &repeatedLines, Spread: &rs.Spread})
+	response := settingsJSON{FontSize: &fontSize, LineHeight: &lineHeight, Width: &width, Theme: &rs.Theme, Layout: &layout, Font: &font, WheelTurnsPages: &rs.WheelTurnsPages, RepeatedLines: &repeatedLines, Spread: &rs.Spread}
+	if r.URL.Query().Get("themePreference") == "1" {
+		response.ThemePreference = &rs.ThemePreference
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // putSettings replaces the signed-in user's reading settings with the
@@ -127,7 +136,8 @@ func (s *site) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spread := "auto"
-	body := settingsJSON{Spread: &spread}
+	preference := "explicit"
+	body := settingsJSON{Spread: &spread, ThemePreference: &preference}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&body)
@@ -139,7 +149,7 @@ func (s *site) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	rs, valid := validSettings(body)
 	if err != nil || !valid {
-		writeError(w, http.StatusBadRequest, "the body must be a JSON object with fontSize 14–28, lineHeight 1.2–2.0 in steps of 0.1, width 28–48 in steps of 2, theme light, dark or sepia, layout pages or scroll, wheelTurnsPages boolean, font default, literata, charter or source-serif-4, repeatedLines 0–3, and optional spread auto, single or two")
+		writeError(w, http.StatusBadRequest, "the body must be a JSON object with fontSize 14–28, lineHeight 1.2–2.0 in steps of 0.1, width 28–48 in steps of 2, theme light, dark or sepia, layout pages or scroll, wheelTurnsPages boolean, font default, literata, charter or source-serif-4, repeatedLines 0–3, and optional spread auto, single or two and themePreference explicit or system")
 		return
 	}
 	if err := s.settings.SaveReadingSettings(r.Context(), user, rs); err != nil {
