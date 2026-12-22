@@ -596,7 +596,9 @@ test("theme previews match the reader and show selection and keyboard focus", as
   const cards = panel.locator(".reading-theme-cards");
   await expect(cards.getByRole("radio")).toHaveCount(names.length);
   for (const [index, name] of names.entries()) {
-    await expect(cards.getByRole("radio").nth(index)).toHaveAccessibleName(name);
+    await expect(cards.getByRole("radio").nth(index)).toHaveAccessibleName(
+      name,
+    );
     const box = (await card(name).boundingBox())!;
     const first = (await card(names[0]).boundingBox())!;
     expect(box.y).toBe(first.y);
