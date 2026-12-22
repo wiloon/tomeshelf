@@ -965,6 +965,32 @@ test("reader toolbar controls remain readable and operable across layouts and th
   await expect(page).toHaveURL(/\/$/);
 });
 
+test("switching immersive mode dismisses the visible tooltip in both directions", async ({
+  page,
+}) => {
+  await openBook(page);
+  const tooltip = page.getByRole("tooltip");
+  const enter = page.getByRole("button", {
+    name: "Immersive mode",
+    exact: true,
+  });
+  const exit = page.getByRole("button", {
+    name: "Exit immersive mode",
+    exact: true,
+  });
+  await enter.hover();
+  await expect(tooltip).toHaveText("Immersive mode");
+  await enter.click();
+  await expect(exit).toBeVisible();
+  await expect(tooltip).toBeHidden();
+  await page.mouse.move(0, 0);
+  await exit.hover();
+  await expect(tooltip).toHaveText("Exit immersive mode");
+  await exit.click();
+  await expect(enter).toBeVisible();
+  await expect(tooltip).toBeHidden();
+});
+
 test("tooltips follow the effective System theme and disappear when panels open", async ({
   page,
 }) => {
