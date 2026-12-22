@@ -481,29 +481,19 @@
   height: 1.25rem;
 }
 
-/* An icon-only control exposes its name to both pointer and keyboard users. */
-.reading-toolbar-actions button {
-  position: relative;
-}
-
-.reading-toolbar-actions button::after {
-  content: attr(aria-label);
-  position: absolute;
-  inset-inline-end: 0;
-  top: 100%;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--page-rule);
-  border-radius: 0.25rem;
-  background: var(--page-bg);
-  color: var(--page-fg);
+.reading-toolbar-tooltip {
+  position: fixed;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--page-fg);
+  color: var(--page-bg);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
   white-space: nowrap;
+  box-shadow: 0 2px 6px #0003;
   pointer-events: none;
-  visibility: hidden;
   z-index: 3;
-}
-
-.immersive-toggle:is(:hover, :focus-visible)::after {
-  visibility: visible;
 }
 
 @media (max-width: 1023px) {
@@ -514,11 +504,6 @@
   .reading-wide-label,
   .reading-toolbar-actions button > span {
     display: none;
-  }
-
-  .reading-toolbar-actions
-    button:is(:hover, :focus-visible):not([aria-expanded="true"])::after {
-    visibility: visible;
   }
 }
 

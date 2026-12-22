@@ -6,7 +6,9 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import {
+  type FocusEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -797,6 +799,70 @@ function BookReader() {
   useEffect(() => load(), [load]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
+  const [tooltipTrigger, setTooltipTrigger] =
+    useState<HTMLButtonElement | null>(null);
+  const tooltipTimer = useRef<number | undefined>(undefined);
+  const tooltip = useRef<HTMLDivElement>(null);
+  const dismissTooltip = useCallback(() => {
+    window.clearTimeout(tooltipTimer.current);
+    setTooltipTrigger(null);
+  }, []);
+  useEffect(() => () => window.clearTimeout(tooltipTimer.current), []);
+
+  const canShowTooltip = (button: HTMLButtonElement) =>
+    !contentsOpen &&
+    !settingsOpen &&
+    (button.classList.contains("immersive-toggle") ||
+      window.matchMedia("(max-width: 1023px)").matches);
+
+  const tooltipEvents = {
+    onPointerEnter(event: ReactPointerEvent<HTMLButtonElement>) {
+      const button = event.currentTarget;
+      if (event.pointerType === "touch" || !canShowTooltip(button)) return;
+      window.clearTimeout(tooltipTimer.current);
+      tooltipTimer.current = window.setTimeout(
+        () => setTooltipTrigger(button),
+        400,
+      );
+    },
+    onPointerLeave: dismissTooltip,
+    onFocus(event: FocusEvent<HTMLButtonElement>) {
+      const button = event.currentTarget;
+      if (button.matches(":focus-visible") && canShowTooltip(button)) {
+        window.clearTimeout(tooltipTimer.current);
+        setTooltipTrigger(button);
+      }
+    },
+    onBlur: dismissTooltip,
+    onClickCapture: dismissTooltip,
+  };
+
+  useLayoutEffect(() => {
+    if (!tooltipTrigger || !tooltip.current) return;
+    const position = () => {
+      const label = tooltip.current;
+      if (!label) return;
+      const trigger = tooltipTrigger.getBoundingClientRect();
+      const width = label.getBoundingClientRect().width;
+      const left = Math.max(
+        4,
+        Math.min(
+          trigger.left + (trigger.width - width) / 2,
+          document.documentElement.clientWidth - width - 4,
+        ),
+      );
+      label.style.left = `${left}px`;
+      label.style.top = `${trigger.bottom + 8}px`;
+    };
+    position();
+    window.addEventListener("scroll", position);
+    window.addEventListener("resize", dismissTooltip);
+    return () => {
+      window.removeEventListener("scroll", position);
+      window.removeEventListener("resize", dismissTooltip);
+    };
+  }, [tooltipTrigger, dismissTooltip]);
+
   const toggleImmersive = useCallback(() => {
     const apply = () => {
       flushSync(() => {
@@ -820,10 +886,10 @@ function BookReader() {
     } else {
       document.getElementById(contentId)?.focus({ preventScroll: true });
     }
-  }, [immersive, pageNumbers, withoutCapture, syncLocator]);
+    dismissTooltip();
+  }, [immersive, pageNumbers, withoutCapture, syncLocator, dismissTooltip]);
 
   useEffect(() => {
-    if (!immersive) return;
     const onEscape = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -835,12 +901,18 @@ function BookReader() {
       ) {
         return;
       }
+      if (tooltipTrigger) {
+        event.preventDefault();
+        dismissTooltip();
+        return;
+      }
+      if (!immersive) return;
       event.preventDefault();
       toggleImmersive();
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [immersive, toggleImmersive]);
+  }, [immersive, toggleImmersive, tooltipTrigger, dismissTooltip]);
 
   const onExhausted = (direction: Turn) => {
     if (direction === "next" && n < readingOrder.length) {
@@ -939,6 +1011,7 @@ function BookReader() {
             <button
               type="button"
               onClick={() => setContentsOpen(true)}
+              {...tooltipEvents}
               aria-label="Contents"
               className="reading-toolbar-control"
             >
@@ -961,6 +1034,7 @@ function BookReader() {
               aria-expanded={settingsOpen}
               aria-controls={settingsOpen ? "reading-settings" : undefined}
               onClick={() => setSettingsOpen(!settingsOpen)}
+              {...tooltipEvents}
               aria-label="Settings"
               className="reading-toolbar-control"
             >
@@ -981,6 +1055,7 @@ function BookReader() {
               ref={immersiveButton}
               type="button"
               onClick={toggleImmersive}
+              {...tooltipEvents}
               aria-label={immersive ? "Exit immersive mode" : "Immersive mode"}
               className="reading-toolbar-control immersive-toggle"
             >
@@ -1002,6 +1077,15 @@ function BookReader() {
                 />
               </svg>
             </button>
+            {tooltipTrigger && !settingsOpen && !contentsOpen && (
+              <div
+                ref={tooltip}
+                role="tooltip"
+                className="reading-toolbar-tooltip"
+              >
+                {tooltipTrigger.getAttribute("aria-label")}
+              </div>
+            )}
           </div>
         </div>
         {settingsOpen && (
