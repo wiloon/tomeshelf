@@ -1165,6 +1165,11 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
       "sepia",
     );
     await page.keyboard.press("ArrowLeft");
+    await expect(
+      panel.getByRole("radio", { name: "System" }),
+      at,
+    ).toBeChecked();
+    await page.keyboard.press("ArrowLeft");
     await expect(panel.getByRole("radio", { name: "Dark" }), at).toBeChecked();
     await page.keyboard.press("ArrowLeft");
     await expect(panel.getByRole("radio", { name: "Light" }), at).toBeChecked();
