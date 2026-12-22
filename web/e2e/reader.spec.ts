@@ -807,6 +807,10 @@ test("reader toolbar controls remain readable and operable across layouts and th
           page.getByRole("button", { name: "Contents", exact: true }),
           page.getByRole("button", { name: "Settings", exact: true }),
         ];
+        await expect(controls[0]).toHaveText(
+          width < 1024 ? "Bookshelf" : "My Bookshelf",
+          { useInnerText: true },
+        );
         for (const item of controls) {
           await expectQuietControl(item);
           await expect(item).toHaveCSS("text-decoration-line", "none");

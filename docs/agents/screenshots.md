@@ -31,13 +31,14 @@ SHOTS_DIR=/path/from/the/runner task shots -- tmp/shots.ts
 
 - `openShots()` starts the built binary on a fresh data directory and returns a `page` signed in as a new admin. Its password is random per run and never shown.
 - `importBooks(page, ...files)` imports fixtures from `testdata/books` through the library's import control.
-- `shoot(page, "NN-slug", options)` shoots the current state at 390 and 1280 px, device scale 2, and writes `NN-slug-390.png` and `NN-slug-1280.png`. Options:
+- `shoot(page, "NN-slug", options)` shoots the current state at 390 and 1280 px by default, device scale 2, and writes `NN-slug-<width>.png` for each viewport. Options:
+  - `viewports: [{ width: 768, height: 800 }, { width: 900, height: 800 }]` replaces the default viewport list.
   - `fullPage: true` shoots the whole page instead of the viewport.
   - `scrollToBottom: true` scrolls to the bottom first.
   - `waitForImages: false` skips the image wait, for a deliberately held image. Fonts are still awaited.
   - `imageTimeoutMs` changes the 10 s image timeout.
 
-`shoot` waits for fonts and for every `<img>` to load or fail, so a broken image or its placeholder is a legitimate shot. An image still pending after the timeout makes `shoot` reject, naming its URL, and that call writes no PNG at either width.
+`shoot` waits for fonts and for every `<img>` to load or fail, so a broken image or its placeholder is a legitimate shot. An image still pending after the timeout makes `shoot` reject, naming its URL, and that call writes no PNG at any requested width.
 
 Make states the server cannot produce on demand (loading, a failed fetch, a held request) with `page.route` in the script, as the specs in `web/e2e/` do.
 
