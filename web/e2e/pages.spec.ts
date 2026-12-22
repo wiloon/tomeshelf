@@ -235,7 +235,7 @@ test("arrow keys turn a spread; settings radios and switch keep their keys", asy
   await expect(panel).toBeVisible();
   await panel.getByLabel("Dark").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(panel.getByLabel("Sepia")).toBeChecked();
+  await expect(panel.getByLabel("System")).toBeChecked();
   expect((await pagesGeometry(page))?.articleScrollLeft).toBe(mid);
 
   await panel.getByRole("radio", { name: "Auto" }).focus();

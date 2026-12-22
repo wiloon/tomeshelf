@@ -587,12 +587,26 @@ test("theme previews match the reader and show selection and keyboard focus", as
   await importSemantics(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   const panel = await openSettings(page);
-  const names = ["Light", "Dark", "Sepia", "System"];
+  const names = ["Light", "Dark", "System", "Sepia"];
   await page.emulateMedia({ colorScheme: "light" });
   const radio = (name: string) =>
     panel.getByRole("radio", { name, exact: true });
   const card = (name: string) => radio(name).locator("..");
   const sample = (name: string) => card(name).getByText("Aa", { exact: true });
+  const cards = panel.locator(".reading-theme-cards");
+  await expect(cards.getByRole("radio")).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
+    await expect(cards.getByRole("radio").nth(index)).toHaveAccessibleName(
+      name,
+    );
+    const box = (await card(name).boundingBox())!;
+    const first = (await card(names[0]).boundingBox())!;
+    expect(box.y).toBe(first.y);
+    if (index > 0) {
+      const previous = (await card(names[index - 1]).boundingBox())!;
+      expect(box.x).toBeGreaterThan(previous.x);
+    }
+  }
   const palette = async () => ({
     foreground: await article(page).evaluate(
       (el) => getComputedStyle(el).color,
@@ -675,7 +689,7 @@ test("theme previews match the reader and show selection and keyboard focus", as
     await panel.getByRole("radio", { name: "Scroll" }).focus();
     await page.keyboard.press("Tab");
     await expect(radio("Sepia")).toBeFocused();
-    for (const name of ["System", "Light", "Dark", "Sepia"]) {
+    for (const name of ["Light", "Dark", "System", "Sepia"]) {
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("Space");
       await assertSelection(name);
@@ -899,7 +913,7 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   const bookText = await article(page).textContent();
   await openSettings(page);
   await panel.getByRole("radio", { name: "Light" }).focus();
-  for (const name of ["Dark", "Sepia", "System", "Light"]) {
+  for (const name of ["Dark", "System", "Sepia", "Light"]) {
     await page.keyboard.press("ArrowRight");
     await expect(panel.getByRole("radio", { name })).toBeChecked();
     await expect(numbers).toHaveText(count);
@@ -1150,6 +1164,11 @@ test("the settings panel fits and works by click and keyboard at phone and deskt
       "data-reading-theme",
       "sepia",
     );
+    await page.keyboard.press("ArrowLeft");
+    await expect(
+      panel.getByRole("radio", { name: "System" }),
+      at,
+    ).toBeChecked();
     await page.keyboard.press("ArrowLeft");
     await expect(panel.getByRole("radio", { name: "Dark" }), at).toBeChecked();
     await page.keyboard.press("ArrowLeft");
