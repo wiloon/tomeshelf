@@ -144,6 +144,7 @@ function BookDocument({
   noteArrival,
   flushDeparting,
   onMove,
+  rememberView,
   onEdges,
   onSpread,
   onExhausted,
@@ -159,6 +160,7 @@ function BookDocument({
   noteArrival: (kind: "restore" | "address" | "move") => void;
   flushDeparting: () => void;
   onMove: () => void;
+  rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
   // The shown spread's pages, after every move and re-layout; relaidOut
   // says the layout changed (ADR-0010 Page numbers).
@@ -267,6 +269,7 @@ function BookDocument({
         onSpreadRef.current(null, bookWide);
         reportSpread(bookWide);
         updateEdges();
+        rememberView();
       },
     });
     pagesRef.current = controller;
@@ -333,6 +336,7 @@ function BookDocument({
     withoutCapture,
     markProgrammatic,
     noteArrival,
+    rememberView,
   ]);
 
   // Links to other documents (or fragments) move within the app and count as
@@ -526,9 +530,7 @@ function useSettingsOnPage(
         withoutCapture(() => {
           pagesRef.current?.relayout(() => applyToPage(settings));
         });
-        if (previous.layout !== settings.layout) {
-          reapplyLocator();
-        } else {
+        if (previous.layout === settings.layout || !reapplyLocator()) {
           syncLocator();
         }
       } else {
@@ -540,9 +542,7 @@ function useSettingsOnPage(
           applyToPage(settings),
         );
       });
-      if (previous.layout !== settings.layout) {
-        reapplyLocator();
-      } else {
+      if (previous.layout === settings.layout || !reapplyLocator()) {
         syncLocator();
       }
     } else {
@@ -770,6 +770,7 @@ function BookReader() {
     applyRestore,
     withoutCapture,
     syncLocator,
+    rememberView,
     reapplyLocator,
     recordMove,
     noteArrival,
@@ -781,6 +782,7 @@ function BookReader() {
     layout: settings.layout,
     enabled: Boolean(href),
     pagesRestore,
+    loadSettled,
   });
   const applyRestoreOnce = useCallback(
     (content: HTMLElement, locator: Locator) => {
@@ -1118,6 +1120,7 @@ function BookReader() {
           noteArrival={noteArrival}
           flushDeparting={flushDeparting}
           onMove={recordMove}
+          rememberView={rememberView}
           onEdges={setEdges}
           onSpread={onSpread}
           onExhausted={onExhausted}

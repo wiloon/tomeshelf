@@ -224,6 +224,44 @@ test("scroll layout saves and restores to the stored text", async ({
   await other.close();
 });
 
+test("scroll reload recovers the tab's text without replacing a newer remote position", async ({
+  page,
+  context,
+}) => {
+  await setUp(page, "scroll");
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  const puts = positionPuts(page);
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await expect.poll(() => puts.length).toBe(1);
+  const before = await page.evaluate(() => window.scrollY);
+  const anchor = puts[0]?.postDataJSON().locations.cssSelector as string;
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(article(other)).toContainText("CHAPTER I.");
+  const otherPuts = positionPuts(other);
+  const saved = other.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith("/position"),
+  );
+  await other.evaluate(() => window.scrollTo(0, 1600));
+  expect((await saved).ok()).toBe(true);
+  expect(otherPuts).toHaveLength(1);
+  const url = `/api/books/${id}/position`;
+  const newer = await (await other.request.get(url)).json();
+  expect(newer.locations.cssSelector).not.toBe(anchor);
+  await page.reload();
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(before - 50);
+  await expect(article(page).locator(anchor)).toBeInViewport();
+  await page.waitForTimeout(800);
+  expect(puts).toHaveLength(1);
+  expect(await (await page.request.get(url)).json()).toEqual(newer);
+  await other.close();
+});
+
 test("a document address never jumps to the stored position", async ({
   page,
 }) => {
@@ -237,6 +275,11 @@ test("a document address never jumps to the stored position", async ({
   await page.goto(`/books/${id}/read/1`);
   await expect(article(page)).toContainText("CHAPTER I.");
   await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.reload();
+  await expect(article(page)).toContainText("CHAPTER I.");
+  await expect(
+    article(page).getByText("CHAPTER I.", { exact: true }).first(),
+  ).toBeInViewport();
 });
 
 test("leaving a document flushes its pending position", async ({ page }) => {
@@ -585,6 +628,31 @@ test("arriving at the next document saves the arrival without any scrolling", as
   await expect.poll(() => puts.length).toBe(1);
   const stored = await page.request.get(`/api/books/${id}/position`);
   expect((await stored.json()).href).toBe(puts[0]?.postDataJSON().href);
+});
+
+test("reload immediately after Previous recovers the previous document's last spread", async ({
+  page,
+}) => {
+  await setUp(page, "pages");
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/books/${id}/read/2`);
+  await expect(article(page)).toContainText("A short note");
+  await page.getByRole("button", { name: "reader" }).waitFor();
+  const puts = positionPuts(page);
+  await page.getByRole("button", { name: "Previous" }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+  await expect(article(page)).toContainText("CHAPTER I.");
+  const lastBlock = article(page).locator("[data-tomeshelf-block]").last();
+  await expect(lastBlock).toBeInViewport();
+  await page.reload();
+  await expect(lastBlock).toBeInViewport();
+  const arrivalPuts = puts.length;
+  await page.waitForTimeout(800);
+  expect(puts).toHaveLength(arrivalPuts);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
 });
 
 test("pages layout: a position saved at two pages restores at one page and after leaving and returning", async ({
@@ -1338,7 +1406,7 @@ test("scroll layout: end of a long document and a short document save nothing af
   expect(afterShort).toHaveLength(0);
 });
 
-test("a document address in pages never restores; reload and contents stay put", async ({
+test("a document address replaces the older view; reload and contents stay put", async ({
   page,
 }) => {
   await setUp(page, "pages");
