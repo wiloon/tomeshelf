@@ -1021,10 +1021,12 @@ test("a resize that keeps the clicked line on the spread keeps the spread start"
   await page.mouse.click(center(box).x, center(box).y);
   await page.waitForTimeout(800);
   const start = await spreadStartQuote(page);
-  await page.setViewportSize({ width: 1270, height: 780 });
-  await expect.poll(() => spreadStartQuote(page)).toBe(start);
-  const quote = (await lineEndBox(page, token)) && token;
-  expect((await placeOf(page, quote))?.onSpread).toBe(true);
+  for (const width of [800, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    await expect.poll(() => spreadStartQuote(page)).toBe(start);
+    const quote = (await lineEndBox(page, token)) && token;
+    expect((await placeOf(page, quote))?.onSpread).toBe(true);
+  }
 });
 
 for (const repeated of [0, 1, 3]) {
@@ -1054,6 +1056,13 @@ for (const repeated of [0, 1, 3]) {
       .toEqual({ onSpread: true, linesAbove: repeated });
     const place = await placeOf(page, token);
     await expectMarkBeside(page, place?.box ?? box, "left");
+    await page.waitForTimeout(800);
+    const start = await spreadStartQuote(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(() => spreadStartQuote(page)).toBe(start);
+    await expect
+      .poll(async () => (await placeOf(page, token))?.onSpread)
+      .toBe(true);
     await page.waitForTimeout(800);
     expect(saves.length, "re-layout saved a position").toBe(count);
   });

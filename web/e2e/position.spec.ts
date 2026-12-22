@@ -489,9 +489,9 @@ test("late identity and a resize after restoring or after moving save nothing", 
   expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
   await page.unroute("**/api/me");
 
-  await page.setViewportSize({ width: 600, height: 700 });
+  await page.setViewportSize({ width: 768, height: 700 });
   await page.waitForTimeout(1200);
-  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(1200);
   expect(puts).toHaveLength(1);
   expect(puts[0]?.postDataJSON().locations.cssSelector).toBe(stored);
@@ -506,7 +506,7 @@ test("late identity and a resize after restoring or after moving save nothing", 
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(100);
   const after = positionPuts(page);
-  await page.setViewportSize({ width: 700, height: 600 });
+  await page.setViewportSize({ width: 800, height: 600 });
   await page.waitForTimeout(1200);
   expect(after).toHaveLength(0);
 });
@@ -523,7 +523,7 @@ test("pages layout: a resize saves nothing", async ({ page }) => {
     .click();
   await expect.poll(() => puts.length).toBe(1);
   await page.waitForTimeout(700);
-  await page.setViewportSize({ width: 700, height: 800 });
+  await page.setViewportSize({ width: 768, height: 800 });
   await page.waitForTimeout(1200);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(1200);

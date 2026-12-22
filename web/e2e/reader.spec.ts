@@ -755,7 +755,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
         theme,
       );
       await expect(article(page)).toContainText("Document One");
-      for (const width of [375, 900, 1280]) {
+      for (const width of [390, 768, 800, 900, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         await page.evaluate(() => window.scrollTo(0, 0));
         const surface = await page
@@ -807,6 +807,10 @@ test("reader toolbar controls remain readable and operable across layouts and th
           page.getByRole("button", { name: "Contents", exact: true }),
           page.getByRole("button", { name: "Settings", exact: true }),
         ];
+        await expect(controls[0]).toHaveText(
+          width < 1024 ? "Bookshelf" : "My Bookshelf",
+          { useInnerText: true },
+        );
         for (const item of controls) {
           await expectQuietControl(item);
           await expect(item).toHaveCSS("text-decoration-line", "none");
@@ -841,6 +845,32 @@ test("reader toolbar controls remain readable and operable across layouts and th
           exact: true,
         });
         await expectQuietControl(enter);
+        await expect(enter.locator("svg")).toBeVisible();
+        for (const button of [...controls.slice(1), enter]) {
+          const compact = width < 1024;
+          await expect(button).toHaveAttribute("aria-label", /.+/);
+          if (button !== enter) {
+            if (compact) await expect(button.locator("span")).toBeHidden();
+            else await expect(button.locator("span")).toBeVisible();
+          }
+          if (compact || button === enter) {
+            await button.hover();
+            expect(
+              await button.evaluate(
+                (el) => getComputedStyle(el, "::after").visibility,
+              ),
+            ).toBe("visible");
+            await page.mouse.move(0, 0);
+            await button.focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Shift+Tab");
+            expect(
+              await button.evaluate(
+                (el) => getComputedStyle(el, "::after").visibility,
+              ),
+            ).toBe("visible");
+          }
+        }
         expect((await enter.boundingBox())!.width).toBeGreaterThanOrEqual(44);
         const account = page.getByRole("button", {
           name: username,
@@ -895,6 +925,9 @@ test("reader toolbar controls remain readable and operable across layouts and th
       }
     }
   }
+  await page.setViewportSize({ width: 768, height: 800 });
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
 });
 
 for (const width of [375, 1280]) {
