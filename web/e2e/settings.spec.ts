@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   type APIRequestContext,
+  type Browser,
   test as base,
   expect,
   type Page,
@@ -60,6 +61,19 @@ async function importSemantics(page: Page): Promise<string> {
   await expect(article(page)).toContainText(documents.poetry.text);
   await settingsLoaded;
   return new URL(page.url()).pathname.split("/")[2];
+}
+
+async function secondDevice(
+  browser: Browser,
+  page: Page,
+  server: TestServer,
+  colorScheme?: "light" | "dark",
+) {
+  return browser.newContext({
+    baseURL: server.url,
+    storageState: await page.context().storageState(),
+    colorScheme,
+  });
 }
 
 async function openDocument(
@@ -573,7 +587,8 @@ test("theme previews match the reader and show selection and keyboard focus", as
   await importSemantics(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   const panel = await openSettings(page);
-  const names = ["Light", "Dark", "Sepia"];
+  const names = ["Light", "Dark", "Sepia", "System"];
+  await page.emulateMedia({ colorScheme: "light" });
   const radio = (name: string) =>
     panel.getByRole("radio", { name, exact: true });
   const card = (name: string) => radio(name).locator("..");
@@ -596,7 +611,7 @@ test("theme previews match the reader and show selection and keyboard focus", as
     }
     await expect(page.locator("html")).toHaveAttribute(
       "data-reading-theme",
-      name.toLowerCase(),
+      name === "System" ? "light" : name.toLowerCase(),
     );
   };
 
@@ -645,13 +660,22 @@ test("theme previews match the reader and show selection and keyboard focus", as
     ).toBeGreaterThanOrEqual(3);
   }
 
+  for (const [name, { foreground, background }] of palettes) {
+    if (name === "Sepia") continue;
+    const half = card("System").locator(
+      `[data-theme-preview="${name.toLowerCase()}"]`,
+    );
+    await expect(half).toHaveCSS("color", foreground);
+    await expect(half).toHaveCSS("background-color", background);
+    expect(await controlContrast(half)).toBeGreaterThanOrEqual(4.5);
+  }
   await radio("Scroll").check();
   for (const forcedColors of ["none", "active"] as const) {
     await page.emulateMedia({ forcedColors });
     await panel.getByRole("radio", { name: "Scroll" }).focus();
     await page.keyboard.press("Tab");
     await expect(radio("Sepia")).toBeFocused();
-    for (const name of ["Light", "Dark", "Sepia"]) {
+    for (const name of ["System", "Light", "Dark", "Sepia"]) {
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("Space");
       await assertSelection(name);
@@ -684,6 +708,117 @@ test("theme previews match the reader and show selection and keyboard focus", as
   await openSettings(page);
   await expect(radio("Sepia")).toBeChecked();
 });
+
+test("System follows the browser and keeps the concrete saved theme", async ({
+  page,
+  browser,
+  server,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  const id = await importSemantics(page);
+  const panel = await openSettings(page);
+  await panel.getByRole("radio", { name: "Sepia" }).check();
+  const system = panel.getByRole("radio", { name: "System" });
+  await system.check();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-reading-theme", "light");
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ theme: "sepia", themePreference: "system" });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(root).toHaveAttribute("data-reading-theme", colorScheme);
+    await expect(system).toBeChecked();
+  }
+  await panel.getByRole("button", { name: "Increase font size" }).click();
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ fontSize: 19, theme: "sepia", themePreference: "system" });
+  await page.reload();
+  await expect(root).toHaveAttribute("data-reading-theme", "light");
+  await openSettings(page);
+  await expect(system).toBeChecked();
+  const device = await secondDevice(browser, page, server, "dark");
+  try {
+    const second = await device.newPage();
+    await openDocument(second, id, documents.common);
+    await expect(second.locator("html")).toHaveAttribute(
+      "data-reading-theme",
+      "dark",
+    );
+    await expect(
+      (await openSettings(second)).getByRole("radio", { name: "System" }),
+    ).toBeChecked();
+  } finally {
+    await device.close();
+  }
+  for (const name of ["Light", "Dark", "Sepia"]) {
+    await panel.getByRole("radio", { name, exact: true }).check();
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(root).toHaveAttribute(
+        "data-reading-theme",
+        name.toLowerCase(),
+      );
+    }
+    await expect
+      .poll(() => saved(page.request))
+      .toMatchObject({
+        theme: name.toLowerCase(),
+        themePreference: "explicit",
+      });
+  }
+  await system.check();
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(root).not.toHaveAttribute("data-reading-theme");
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ themePreference: "system" });
+  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(root).toHaveAttribute("data-reading-theme", "dark");
+  await openSettings(page);
+  await expect(system).toBeChecked();
+});
+
+// Wait past the settings and position save debounce before comparing the
+// persisted state, and again after the media changes to catch queued writes.
+async function assertLivePalette<T>(
+  page: Page,
+  id: string,
+  capturePosition: () => Promise<T>,
+) {
+  const settings = await saved(page.request);
+  expect(settings.themePreference).toBe("system");
+  const positionURL = `/api/books/${id}/position`;
+  await page.waitForTimeout(650);
+  const locator = await (await page.request.get(positionURL)).json();
+  const position = await capturePosition();
+  const puts: Request[] = [];
+  const record = (request: Request) => {
+    if (isSettings(request, "PUT")) puts.push(request);
+  };
+  page.on("request", record);
+  try {
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-theme",
+        colorScheme,
+      );
+      expect<unknown>(await capturePosition()).toEqual(position);
+    }
+    await page.waitForTimeout(650);
+    expect(puts).toHaveLength(0);
+    expect(await saved(page.request)).toEqual(settings);
+    expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
+    expect<unknown>(await capturePosition()).toEqual(position);
+    return position;
+  } finally {
+    page.off("request", record);
+  }
+}
 
 test("a font size, line height or width change keeps the block at the top edge, and a theme change does not scroll", async ({
   page,
@@ -718,6 +853,22 @@ test("a font size, line height or width change keeps the block at the top edge, 
     );
     expect(await scrollY(page)).toBe(before);
   }
+  await panel.getByRole("radio", { name: "System" }).check();
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ themePreference: "system" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  for (const immersive of [false, true]) {
+    if (immersive)
+      await page
+        .getByRole("button", { name: "Immersive mode", exact: true })
+        .click();
+    const at = await scrollInto(page, block, fraction);
+    await assertLivePalette(page, id, async () => {
+      await expectAtTop(page, block, at);
+      return scrollY(page);
+    });
+  }
 });
 
 test("theme cards preserve page counts, spread starts and spread memory", async ({
@@ -748,7 +899,7 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   const bookText = await article(page).textContent();
   await openSettings(page);
   await panel.getByRole("radio", { name: "Light" }).focus();
-  for (const name of ["Dark", "Sepia", "Light"]) {
+  for (const name of ["Dark", "Sepia", "System", "Light"]) {
     await page.keyboard.press("ArrowRight");
     await expect(panel.getByRole("radio", { name })).toBeChecked();
     await expect(numbers).toHaveText(count);
@@ -764,6 +915,34 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   await expect.poll(offset).toBe(second);
   expect(await article(page).innerHTML()).toBe(secondMarkup);
   await expect(numbers).toHaveText(count);
+  await openSettings(page);
+  await panel.getByRole("radio", { name: "System" }).check();
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ themePreference: "system" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  for (const immersive of [false, true]) {
+    if (immersive)
+      await page
+        .getByRole("button", { name: "Immersive mode", exact: true })
+        .click();
+    await previous.click();
+    const previousOffset = await offset();
+    const previousMarkup = await article(page).innerHTML();
+    await next.click();
+    const current = await assertLivePalette(page, id, async () => ({
+      offset: await offset(),
+      markup: await article(page).innerHTML(),
+      count: await numbers.innerText(),
+    }));
+    await previous.click();
+    await expect.poll(offset).toBe(previousOffset);
+    expect(await article(page).innerHTML()).toBe(previousMarkup);
+    await next.click();
+    await expect.poll(offset).toBe(current.offset);
+    expect(await article(page).innerHTML()).toBe(current.markup);
+    await expect(numbers).toHaveText(current.count);
+  }
 });
 
 test("the anchor is the image, the table or the next block at the top edge, and the header keeps its offset", async ({
@@ -1103,6 +1282,7 @@ test("returning to a cached document scrolls its fragment after retained setting
 });
 
 type Settings = {
+  themePreference: string;
   fontSize: number;
   lineHeight: number;
   width: number;
@@ -1115,6 +1295,7 @@ type Settings = {
 };
 
 const defaults: Settings = {
+  themePreference: "explicit",
   fontSize: 18,
   lineHeight: 1.6,
   width: 38,
@@ -1127,7 +1308,7 @@ const defaults: Settings = {
 };
 
 async function saved(api: APIRequestContext): Promise<Settings> {
-  const res = await api.get("/api/settings");
+  const res = await api.get("/api/settings?themePreference=1");
   expect(res.status()).toBe(200);
   return res.json();
 }
@@ -1150,7 +1331,7 @@ function isSettings(request: Request, method: string) {
 // through.
 async function hold(page: Page, method: "GET" | "PUT"): Promise<Route[]> {
   const held: Route[] = [];
-  await page.route("**/api/settings", (route) => {
+  await page.route(/\/api\/settings(?:\?.*)?$/, (route) => {
     if (route.request().method() !== method) {
       return route.fallback();
     }
@@ -1247,10 +1428,7 @@ test("a change survives a reload and opens on another device, while another user
     }),
   ).toHaveCount(0);
 
-  const device = await browser.newContext({
-    baseURL: server.url,
-    storageState: await page.context().storageState(),
-  });
+  const device = await secondDevice(browser, page, server);
   const second = await device.newPage();
   await openDocument(second, id, documents.common);
   await expect(article(second)).toHaveCSS("font-size", "20px");
@@ -1383,10 +1561,7 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
   ).toHaveText("3");
 
   await expect(page.getByRole("radio", { name: "Two pages" })).toBeChecked();
-  const device = await browser.newContext({
-    baseURL: server.url,
-    storageState: await page.context().storageState(),
-  });
+  const device = await secondDevice(browser, page, server);
   const second = await device.newPage();
   await openDocument(second, id, documents.common);
   await expect(
@@ -1493,7 +1668,7 @@ test("a failed save shows Not saved with Retry, and quick changes end with the l
 }) => {
   const id = await importSemantics(page);
   await openDocument(page, id, documents.common);
-  await page.route("**/api/settings", (route) =>
+  await page.route(/\/api\/settings(?:\?.*)?$/, (route) =>
     route.request().method() === "PUT"
       ? route.fulfill({ status: 500, json: { error: "internal server error" } })
       : route.fallback(),
@@ -1537,7 +1712,7 @@ test("a failed settings save is resent on hide and on pagehide", async ({
   await openDocument(page, id, documents.common);
   let failing = true;
   const puts: Request[] = [];
-  await page.route("**/api/settings", async (route) => {
+  await page.route(/\/api\/settings(?:\?.*)?$/, async (route) => {
     if (route.request().method() !== "PUT") {
       await route.fallback();
       return;
@@ -1583,7 +1758,7 @@ test("when the saved settings cannot be loaded, the defaults apply, the panel sa
 }) => {
   const id = await importSemantics(page);
   await save(page.request, { fontSize: 24 });
-  await page.route("**/api/settings", (route) =>
+  await page.route(/\/api\/settings(?:\?.*)?$/, (route) =>
     route.request().method() === "GET"
       ? route.fulfill({ status: 500, json: { error: "internal server error" } })
       : route.fallback(),
@@ -1736,7 +1911,7 @@ test("a failed save cannot follow a different user into their session", async ({
   server,
 }) => {
   await importSemantics(page);
-  await page.route("**/api/settings", (route) =>
+  await page.route(/\/api\/settings(?:\?.*)?$/, (route) =>
     route.request().method() === "PUT"
       ? route.fulfill({ status: 500 })
       : route.fallback(),

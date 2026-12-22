@@ -336,7 +336,7 @@ test("switching members on one page keeps reading state personal", async ({
   await expect(article).toHaveCSS("font-size", "19px");
   await expect(article).toContainText("Document Two");
   const aliceURL = page.url();
-  await page.route("**/api/settings", (route) =>
+  await page.route(/\/api\/settings(?:\?.*)?$/, (route) =>
     route.request().method() === "PUT"
       ? route.fulfill({ status: 500 })
       : route.continue(),
@@ -362,7 +362,7 @@ test("switching members on one page keeps reading state personal", async ({
   await page.evaluate(() => window.scrollTo(0, 500));
   await failedPosition;
   await switchTo("alice", "bob");
-  await page.unroute("**/api/settings");
+  await page.unroute(/\/api\/settings(?:\?.*)?$/);
   await page.unroute("**/api/books/*/position");
   const staleWrites: string[] = [];
   page.on("request", (request) => {

@@ -23,6 +23,7 @@ export type ReadingSettings = {
   lineHeight: number;
   width: number;
   theme: Theme;
+  themePreference: "explicit" | "system";
   layout: Layout;
   spread: Spread;
   font: Font;
@@ -39,6 +40,7 @@ export const defaultSettings: ReadingSettings = {
   lineHeight: 1.6,
   width: 38,
   theme: "light",
+  themePreference: "explicit",
   layout: "pages",
   spread: "auto",
   font: "default",
@@ -68,10 +70,11 @@ const ranges: Record<Stepped, { min: number; max: number; step: number }> = {
   repeatedLines: { min: 0, max: 3, step: 1 },
 };
 
-const themes: { value: Theme; label: string }[] = [
+const themes: { value: Theme | "system"; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "sepia", label: "Sepia" },
+  { value: "system", label: "System" },
 ];
 
 const layouts: { value: Layout; label: string }[] = [
@@ -105,7 +108,7 @@ type SettingsState = {
 const SettingsContext = createContext<SettingsState | null>(null);
 
 async function fetchSettings(): Promise<ReadingSettings> {
-  const res = await fetch("/api/settings");
+  const res = await fetch("/api/settings?themePreference=1");
   if (!res.ok) {
     throw new Error(`/api/settings answered ${res.status}`);
   }
@@ -263,7 +266,6 @@ export function applyToPage(settings: ReadingSettings) {
     "--reading-font-family",
     fontFamilyStack(settings.font),
   );
-  root.dataset.readingTheme = settings.theme;
   root.dataset.readingLayout = settings.layout;
   root.dataset.readingFont = settings.font;
 }
@@ -573,15 +575,36 @@ export function SettingsPanel({
                     type="radio"
                     name="reading-theme"
                     value={value}
-                    checked={settings.theme === value}
-                    onChange={() => setSettings({ ...settings, theme: value })}
+                    checked={
+                      (settings.themePreference === "system"
+                        ? "system"
+                        : settings.theme) === value
+                    }
+                    onChange={() =>
+                      setSettings(
+                        value === "system"
+                          ? { ...settings, themePreference: "system" }
+                          : {
+                              ...settings,
+                              theme: value,
+                              themePreference: "explicit",
+                            },
+                      )
+                    }
                   />
                   <span
                     aria-hidden="true"
                     className="reading-theme-sample"
                     data-theme-preview={value}
                   >
-                    Aa
+                    {value === "system" ? (
+                      <>
+                        <span data-theme-preview="light">Aa</span>
+                        <span data-theme-preview="dark">Aa</span>
+                      </>
+                    ) : (
+                      "Aa"
+                    )}
                   </span>
                   {label}
                 </label>
