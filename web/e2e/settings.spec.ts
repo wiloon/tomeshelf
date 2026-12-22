@@ -784,16 +784,17 @@ test("System follows the browser and keeps the concrete saved theme", async ({
 
 // Wait past the settings and position save debounce before comparing the
 // persisted state, and again after the media changes to catch queued writes.
-async function assertLivePalette(
+async function assertLivePalette<T>(
   page: Page,
   id: string,
-  assertPosition: () => Promise<void>,
+  capturePosition: () => Promise<T>,
 ) {
   const settings = await saved(page.request);
   expect(settings.themePreference).toBe("system");
   const positionURL = `/api/books/${id}/position`;
   await page.waitForTimeout(650);
   const locator = await (await page.request.get(positionURL)).json();
+  const position = await capturePosition();
   const puts: Request[] = [];
   const record = (request: Request) => {
     if (isSettings(request, "PUT")) puts.push(request);
@@ -806,13 +807,14 @@ async function assertLivePalette(
         "data-reading-theme",
         colorScheme,
       );
-      await assertPosition();
+      expect<unknown>(await capturePosition()).toEqual(position);
     }
     await page.waitForTimeout(650);
     expect(puts).toHaveLength(0);
     expect(await saved(page.request)).toEqual(settings);
     expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
-    await assertPosition();
+    expect<unknown>(await capturePosition()).toEqual(position);
+    return position;
   } finally {
     page.off("request", record);
   }
@@ -862,10 +864,9 @@ test("a font size, line height or width change keeps the block at the top edge, 
         .getByRole("button", { name: "Immersive mode", exact: true })
         .click();
     const at = await scrollInto(page, block, fraction);
-    const scroll = await scrollY(page);
     await assertLivePalette(page, id, async () => {
-      expect(await scrollY(page)).toBe(scroll);
       await expectAtTop(page, block, at);
+      return scrollY(page);
     });
   }
 });
@@ -929,21 +930,18 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
     const previousOffset = await offset();
     const previousMarkup = await article(page).innerHTML();
     await next.click();
-    const currentOffset = await offset();
-    const currentMarkup = await article(page).innerHTML();
-    const currentCount = await numbers.innerText();
-    await assertLivePalette(page, id, async () => {
-      await expect(numbers).toHaveText(currentCount);
-      expect(await offset()).toBe(currentOffset);
-      expect(await article(page).innerHTML()).toBe(currentMarkup);
-    });
+    const current = await assertLivePalette(page, id, async () => ({
+      offset: await offset(),
+      markup: await article(page).innerHTML(),
+      count: await numbers.innerText(),
+    }));
     await previous.click();
     await expect.poll(offset).toBe(previousOffset);
     expect(await article(page).innerHTML()).toBe(previousMarkup);
     await next.click();
-    await expect.poll(offset).toBe(currentOffset);
-    expect(await article(page).innerHTML()).toBe(currentMarkup);
-    await expect(numbers).toHaveText(currentCount);
+    await expect.poll(offset).toBe(current.offset);
+    expect(await article(page).innerHTML()).toBe(current.markup);
+    await expect(numbers).toHaveText(current.count);
   }
 });
 
