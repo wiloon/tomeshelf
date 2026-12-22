@@ -1085,6 +1085,89 @@ test("when a page-tall picture before the clicked line would hide it, the spread
     .toBe(true);
 });
 
+test("reload recovers the current spread and clicked mark before the save debounce", async ({
+  page,
+}) => {
+  await openBook(page);
+  await page.getByRole("button", { name: "reader" }).waitFor();
+  const saves = positionSaves(page);
+  await page.getByRole("button", { name: "Next" }).click();
+  const token = await tokenOnPage(page, 1);
+  const box = await charBox(page, token);
+  await page.mouse.click(center(box).x, center(box).y);
+  const start = await spreadStartQuote(page);
+  await page.reload();
+  await expect.poll(() => spreadStartQuote(page)).toBe(start);
+  await expectMarkBeside(page, await charBox(page, token), "right");
+  const count = saves.length;
+  await page.waitForTimeout(800);
+  expect(saves.length).toBe(count);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.reload();
+  await expect
+    .poll(async () => (await placeOf(page, token))?.onSpread)
+    .toBe(true);
+  await expectMarkBeside(page, await charBox(page, token), "left");
+  await page.waitForTimeout(800);
+  expect(saves.length).toBe(count);
+});
+
+test("reload ignores absent or invalid recovery and views from other accounts or documents", async ({
+  page,
+  context,
+}) => {
+  await openBook(page);
+  await page.getByRole("button", { name: "reader" }).waitFor();
+  const start = await spreadStartQuote(page);
+  const next = page.getByRole("button", { name: "Next" });
+  await next.click();
+  const moved = await spreadStartQuote(page);
+  expect(moved).not.toBe(start);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect.poll(() => spreadStartQuote(other)).toBe(start);
+  await other.reload();
+  await expect.poll(() => spreadStartQuote(other)).toBe(start);
+  await other.close();
+
+  const state = await page.evaluate(() =>
+    sessionStorage.getItem("tomeshelf-reading-view"),
+  );
+  expect(state).not.toBeNull();
+  for (const variant of [
+    "absent",
+    "invalid",
+    "user",
+    "book",
+    "document",
+    "href",
+  ]) {
+    await page.evaluate(
+      ({ state, variant }) => {
+        const key = "tomeshelf-reading-view";
+        if (variant === "absent") {
+          sessionStorage.removeItem(key);
+          return;
+        }
+        const view = JSON.parse(state ?? "null");
+        if (variant === "user") view.user = "someone else";
+        if (variant === "book")
+          view.address = view.address.replace(/books\/[^/]+/, "books/another");
+        if (variant === "document")
+          view.address = view.address.replace(/read\/1$/, "read/2");
+        if (variant === "href") view.locator.href = "other.xhtml";
+        sessionStorage.setItem(
+          key,
+          variant === "invalid" ? "{" : JSON.stringify(view),
+        );
+      },
+      { state, variant },
+    );
+    await page.reload();
+    await expect.poll(() => spreadStartQuote(page)).toBe(start);
+  }
+});
+
 test("reopening the book restores the clicked line and its mark, at the same width and narrower", async ({
   page,
 }) => {
@@ -1626,7 +1709,10 @@ for (const width of [375, 900, 1280]) {
     page,
   }) => {
     const id = await openBook(page, {}, { width, height: 800 });
-    const longName = "reader".repeat(40);
+    await page.getByRole("button", { name: "reader" }).waitFor();
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    const longName = width === 900 ? "reader" : "reader".repeat(40);
     const release = await holdIdentity(page, longName);
     await page.reload();
     await expect(article(page)).toContainText("Clicked Lines");
