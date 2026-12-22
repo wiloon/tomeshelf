@@ -22,9 +22,13 @@ func (e env) putSettings(t *testing.T, c *http.Cookie, body string) *http.Respon
 
 // requireSettings checks that GET /api/settings answers want for the cookie's
 // user.
-func requireSettings(t *testing.T, e env, c *http.Cookie, want string) {
+func requireSettings(t *testing.T, e env, c *http.Cookie, want string, optedIn ...bool) {
 	t.Helper()
-	res := e.get(t, "/api/settings", c)
+	path := "/api/settings"
+	if len(optedIn) > 0 && optedIn[0] {
+		path += "?themePreference=1"
+	}
+	res := e.get(t, path, c)
 	requireStatus(t, res, http.StatusOK)
 	var got, expected map[string]any
 	if err := json.Unmarshal([]byte(body(t, res)), &got); err != nil {
@@ -246,4 +250,48 @@ func TestOneUsersSettingsNeverShowForAnother(t *testing.T) {
 	requireJSONError(t, e.get(t, "/api/settings", other), http.StatusUnauthorized)
 	requireSettings(t, e, admin, adminSettings)
 
+}
+
+func withPreference(settings, preference string) string {
+	return strings.TrimSuffix(settings, "}") + `,"themePreference":` + preference + "}"
+}
+
+func TestThemePreferenceRoundTrip(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	requireStatus(t, e.accountRequest(t, http.MethodPost, credentials("other", "pw"), admin), http.StatusCreated)
+	other := sessionCookie(t, signIn(t, e, "other", "pw"))
+	requireSettings(t, e, admin, withPreference(defaultSettings, `"explicit"`), true)
+	saved := `{"fontSize":26,"lineHeight":1.4,"width":32,"theme":"dark","layout":"scroll","wheelTurnsPages":false,"font":"charter","repeatedLines":3,"spread":"two"}`
+	for _, preference := range []string{`"system"`, `"system"`, `"explicit"`, `"system"`, ""} {
+		input, expected := saved, preference
+		if preference == "" {
+			expected = `"explicit"`
+		} else {
+			input = withPreference(saved, preference)
+		}
+		requireStatus(t, e.putSettings(t, admin, input), http.StatusNoContent)
+		requireSettings(t, e, admin, withPreference(saved, expected), true)
+		requireSettings(t, e, admin, saved)
+		requireSettings(t, e, other, withPreference(defaultSettings, `"explicit"`), true)
+	}
+}
+
+func TestInvalidThemePreferencesLeaveSettingsIntact(t *testing.T) {
+	e := newEnv(t, buildFS())
+	c := e.setup(t)
+	saved := withPreference(defaultSettings, `"system"`)
+	requireStatus(t, e.putSettings(t, c, saved), http.StatusNoContent)
+	for _, value := range []string{`null`, `""`, `"System"`, `"dark"`, `1`, `true`, `{}`, `[]`} {
+		t.Run(value, func(t *testing.T) {
+			changed := strings.Replace(defaultSettings, `"theme":"light"`, `"theme":"dark"`, 1)
+			requireJSONError(t, e.putSettings(t, c, withPreference(changed, value)), http.StatusBadRequest)
+			requireSettings(t, e, c, saved, true)
+		})
+	}
+	for _, theme := range []string{`"system"`, `"blue"`, `null`} {
+		bad := strings.Replace(saved, `"theme":"light"`, `"theme":`+theme, 1)
+		requireJSONError(t, e.putSettings(t, c, bad), http.StatusBadRequest)
+		requireSettings(t, e, c, saved, true)
+	}
 }

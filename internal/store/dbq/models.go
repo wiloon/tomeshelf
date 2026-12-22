@@ -57,6 +57,7 @@ type ReadingSetting struct {
 	WheelTurnsPages bool
 	RepeatedLines   int64
 	Spread          string
+	ThemePreference string
 }
 
 type Session struct {

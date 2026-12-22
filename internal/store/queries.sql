@@ -77,7 +77,7 @@ SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?);
 DELETE FROM catalog_books WHERE id = ?;
 
 -- name: GetReadingSettings :one
-SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread
+SELECT reading_settings.font_size, reading_settings.line_height, reading_settings.width, reading_settings.theme, reading_settings.layout, reading_settings.font, reading_settings.wheel_turns_pages, reading_settings.repeated_lines, reading_settings.spread, reading_settings.theme_preference
 FROM reading_settings JOIN users ON users.id = reading_settings.user_id
 WHERE users.username = ?;
 
@@ -95,6 +95,10 @@ ON CONFLICT (user_id) DO UPDATE SET
     wheel_turns_pages = excluded.wheel_turns_pages,
     repeated_lines = excluded.repeated_lines,
     spread = excluded.spread;
+
+-- name: PutThemePreference :exec
+UPDATE reading_settings SET theme_preference = sqlc.arg(theme_preference)
+WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username));
 
 -- name: GetAvailableBookForUser :one
 SELECT catalog_books.id FROM users CROSS JOIN catalog_books
