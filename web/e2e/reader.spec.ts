@@ -1,6 +1,11 @@
 import path from "node:path";
-import { test as base, expect, type Page } from "@playwright/test";
-import { expectQuietControl } from "./control-contrast";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { controlContrast, expectQuietControl } from "./control-contrast";
 import {
   expectToolbarFit,
   holdIdentity,
@@ -730,12 +735,52 @@ test("a note reference opens the endnote, and Back returns to the reference", as
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
 });
 
+async function expectIconTooltip(page: Page, button: Locator, width: number) {
+  const tooltip = page.getByRole("tooltip");
+  const name = (await button.getAttribute("aria-label"))!;
+  const toolbar = page.locator(".reading-toolbar");
+  const before = await toolbar.boundingBox();
+  const bookBefore = await article(page).boundingBox();
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await button.hover();
+  await expect(tooltip).toBeHidden();
+  await page.waitForTimeout(250);
+  await expect(tooltip).toBeHidden();
+  await expect(tooltip).toHaveText(name, { timeout: 1000 });
+  const trigger = (await button.boundingBox())!;
+  const box = (await tooltip.boundingBox())!;
+  expect(box.y - trigger.y - trigger.height).toBeCloseTo(8, 0);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  if (trigger.x + trigger.width / 2 + box.width / 2 <= width - 4) {
+    expect(box.x + box.width / 2).toBeCloseTo(trigger.x + trigger.width / 2, 0);
+  }
+  await expect(tooltip).toHaveCSS("font-size", "12px");
+  await expect(tooltip).toHaveCSS("padding", "4px 8px");
+  await expect(tooltip).toHaveCSS("border-radius", "6px");
+  expect(await controlContrast(tooltip)).toBeGreaterThanOrEqual(4.5);
+  expect(await toolbar.boundingBox()).toEqual(before);
+  expect(await article(page).boundingBox()).toEqual(bookBefore);
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+  await button.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  expect(await tooltip.isVisible()).toBe(true);
+  await expect(tooltip).toHaveText(name);
+  await expect(button).toHaveCSS("outline-width", "2px");
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+  await expect(button).toBeFocused();
+}
+
 test("reader toolbar controls remain readable and operable across layouts and themes", async ({
   page,
 }) => {
   // One pass per layout, theme and width. That matrix exceeds the 30s
   // default on CI while checking the Previous control.
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   const id = await openBook(page);
   const shortTitle = "Company of One";
   const username = "reader".repeat(40);
@@ -854,21 +899,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
             else await expect(button.locator("span")).toBeVisible();
           }
           if (compact || button === enter) {
-            await button.hover();
-            expect(
-              await button.evaluate(
-                (el) => getComputedStyle(el, "::after").visibility,
-              ),
-            ).toBe("visible");
-            await page.mouse.move(0, 0);
-            await button.focus();
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Shift+Tab");
-            expect(
-              await button.evaluate(
-                (el) => getComputedStyle(el, "::after").visibility,
-              ),
-            ).toBe("visible");
+            await expectIconTooltip(page, button, width);
           }
         }
         expect((await enter.boundingBox())!.width).toBeGreaterThanOrEqual(44);
@@ -894,6 +925,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
         await expect(controls[0]).toBeHidden();
         await expect(controls[1]).toBeHidden();
         await expect(controls[2]).toBeHidden();
+        await expect(page.getByRole("tooltip")).toBeHidden();
         await expectQuietControl(exit);
 
         const restoreBox = (await exit.boundingBox())!;
@@ -907,7 +939,10 @@ test("reader toolbar controls remain readable and operable across layouts and th
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(width);
-        await exit.click();
+        await expectIconTooltip(page, exit, width);
+        await expect(exit).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("tooltip")).toBeHidden();
         await expect(enter).toBeVisible();
         if (layout === "scroll") {
           const previous = page.getByRole("button", { name: "Previous" });
@@ -928,6 +963,65 @@ test("reader toolbar controls remain readable and operable across layouts and th
   await page.setViewportSize({ width: 768, height: 800 });
   await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("switching immersive mode dismisses the visible tooltip in both directions", async ({
+  page,
+}) => {
+  await openBook(page);
+  const tooltip = page.getByRole("tooltip");
+  const enter = page.getByRole("button", {
+    name: "Immersive mode",
+    exact: true,
+  });
+  const exit = page.getByRole("button", {
+    name: "Exit immersive mode",
+    exact: true,
+  });
+  await enter.hover();
+  await expect(tooltip).toHaveText("Immersive mode");
+  await enter.click();
+  await expect(exit).toBeVisible();
+  await expect(tooltip).toBeHidden();
+  await page.mouse.move(0, 0);
+  await exit.hover();
+  await expect(tooltip).toHaveText("Exit immersive mode");
+  await exit.click();
+  await expect(enter).toBeVisible();
+  await expect(tooltip).toBeHidden();
+});
+
+test("tooltips follow the effective System theme and disappear when panels open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await openBook(page);
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  const contents = page.getByRole("button", { name: "Contents", exact: true });
+  const tooltip = page.getByRole("tooltip");
+  await settings.hover();
+  await expect(tooltip).toHaveText("Settings");
+  await settings.click();
+  const panel = page.getByRole("dialog", { name: "Reading settings" });
+  await expect(panel).toBeVisible();
+  await expect(tooltip).toBeHidden();
+  await panel.getByRole("radio", { name: "System" }).check();
+  await panel.getByRole("button", { name: "Close" }).click();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-theme",
+      colorScheme,
+    );
+    await expectIconTooltip(page, contents, 800);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(tooltip).toHaveText("Contents");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "Contents" })).toBeVisible();
+    await expect(tooltip).toBeHidden();
+    await page.keyboard.press("Escape");
+  }
 });
 
 for (const width of [375, 1280]) {

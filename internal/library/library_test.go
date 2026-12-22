@@ -390,11 +390,11 @@ func TestDeletionsRacingImportsAndThumbnailsKeepRowsAndFilesTogether(t *testing.
 		for _, u := range users {
 			b, err := tl.Import(ctx, u, bytes.NewReader(book))
 			if errors.Is(err, store.ErrBookExists) {
-				books, berr := tl.Books(ctx, u)
-				if berr != nil || len(books) != 1 {
-					t.Fatalf("Books = %v, %v", books, berr)
-				}
-				b, err = books[0], nil
+				// Delete, started for the other user, takes this book's lock as
+				// soon as Import returns and can remove the shared row before
+				// Books would see it. The id is the content hash either way.
+				b = store.Book{ID: sha(book)}
+				err = nil
 			}
 			if err != nil {
 				t.Fatal(err)
