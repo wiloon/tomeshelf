@@ -73,8 +73,8 @@ const ranges: Record<Stepped, { min: number; max: number; step: number }> = {
 const themes: { value: Theme | "system"; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
-  { value: "sepia", label: "Sepia" },
   { value: "system", label: "System" },
+  { value: "sepia", label: "Sepia" },
 ];
 
 const layouts: { value: Layout; label: string }[] = [
