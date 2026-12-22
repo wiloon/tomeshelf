@@ -5,7 +5,7 @@
    The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */
 :root,
-.reading-settings .reading-theme-sample[data-theme-preview="light"] {
+.reading-settings [data-theme-preview="light"] {
   --action-accent: #1d4ed8;
   --page-bg: var(--color-stone-50);
   --page-fg: var(--color-stone-900);
@@ -19,7 +19,7 @@
 }
 
 :root[data-reading-theme="dark"],
-.reading-settings .reading-theme-sample[data-theme-preview="dark"] {
+.reading-settings [data-theme-preview="dark"] {
   color-scheme: dark;
   --page-bg: var(--color-stone-900);
   --page-fg: var(--color-stone-200);
@@ -32,7 +32,7 @@
 }
 
 :root[data-reading-theme="sepia"],
-.reading-settings .reading-theme-sample[data-theme-preview="sepia"] {
+.reading-settings [data-theme-preview="sepia"] {
   --page-bg: #f4ecd8;
   --page-fg: #433422;
   --page-rule: #e2d4b6;
@@ -923,7 +923,7 @@
 /* Samples use the same palette declarations as the reading page. */
 .reading-theme-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -953,6 +953,21 @@
   font:
     1.5rem Georgia,
     serif;
+}
+
+.reading-theme-sample[data-theme-preview="system"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  font-size: 1rem;
+}
+
+.reading-theme-sample[data-theme-preview="system"] > span {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  justify-self: stretch;
+  background: var(--page-bg);
+  color: var(--page-fg);
 }
 
 @media (forced-colors: active) {

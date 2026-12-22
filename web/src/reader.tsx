@@ -496,6 +496,22 @@ function useSettingsOnPage(
   const applied = useRef<ReadingSettings | null>(null);
   const [ready, setReady] = useState(false);
 
+  const { theme, themePreference } = settings;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (themePreference !== "system") {
+      root.dataset.readingTheme = theme;
+      return;
+    }
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      root.dataset.readingTheme = media.matches ? "dark" : "light";
+    };
+    media.addEventListener("change", apply);
+    apply();
+    return () => media.removeEventListener("change", apply);
+  }, [theme, themePreference]);
+
   useLayoutEffect(() => {
     const previous = applied.current;
     applied.current = settings;
