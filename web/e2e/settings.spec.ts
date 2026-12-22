@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   type APIRequestContext,
+  type Browser,
   test as base,
   expect,
   type Page,
@@ -60,6 +61,19 @@ async function importSemantics(page: Page): Promise<string> {
   await expect(article(page)).toContainText(documents.poetry.text);
   await settingsLoaded;
   return new URL(page.url()).pathname.split("/")[2];
+}
+
+async function secondDevice(
+  browser: Browser,
+  page: Page,
+  server: TestServer,
+  colorScheme?: "light" | "dark",
+) {
+  return browser.newContext({
+    baseURL: server.url,
+    storageState: await page.context().storageState(),
+    colorScheme,
+  });
 }
 
 async function openDocument(
@@ -724,11 +738,7 @@ test("System follows the browser and keeps the concrete saved theme", async ({
   await expect(root).toHaveAttribute("data-reading-theme", "light");
   await openSettings(page);
   await expect(system).toBeChecked();
-  const device = await browser.newContext({
-    baseURL: server.url,
-    storageState: await page.context().storageState(),
-    colorScheme: "dark",
-  });
+  const device = await secondDevice(browser, page, server, "dark");
   try {
     const second = await device.newPage();
     await openDocument(second, id, documents.common);
@@ -763,6 +773,13 @@ test("System follows the browser and keeps the concrete saved theme", async ({
   await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(root).not.toHaveAttribute("data-reading-theme");
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ themePreference: "system" });
+  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(root).toHaveAttribute("data-reading-theme", "dark");
+  await openSettings(page);
+  await expect(system).toBeChecked();
 });
 
 // Wait past the settings and position save debounce before comparing the
@@ -1413,10 +1430,7 @@ test("a change survives a reload and opens on another device, while another user
     }),
   ).toHaveCount(0);
 
-  const device = await browser.newContext({
-    baseURL: server.url,
-    storageState: await page.context().storageState(),
-  });
+  const device = await secondDevice(browser, page, server);
   const second = await device.newPage();
   await openDocument(second, id, documents.common);
   await expect(article(second)).toHaveCSS("font-size", "20px");
@@ -1549,10 +1563,7 @@ test("Repeated lines shows only in the pages layout, survives a reload and opens
   ).toHaveText("3");
 
   await expect(page.getByRole("radio", { name: "Two pages" })).toBeChecked();
-  const device = await browser.newContext({
-    baseURL: server.url,
-    storageState: await page.context().storageState(),
-  });
+  const device = await secondDevice(browser, page, server);
   const second = await device.newPage();
   await openDocument(second, id, documents.common);
   await expect(
