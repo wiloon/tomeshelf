@@ -5,7 +5,7 @@
    The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */
 :root,
-[data-theme-preview="light"] {
+.reading-settings .reading-theme-sample[data-theme-preview="light"] {
   --action-accent: #1d4ed8;
   --page-bg: var(--color-stone-50);
   --page-fg: var(--color-stone-900);
@@ -19,7 +19,7 @@
 }
 
 :root[data-reading-theme="dark"],
-[data-theme-preview="dark"] {
+.reading-settings .reading-theme-sample[data-theme-preview="dark"] {
   color-scheme: dark;
   --page-bg: var(--color-stone-900);
   --page-fg: var(--color-stone-200);
@@ -32,7 +32,7 @@
 }
 
 :root[data-reading-theme="sepia"],
-[data-theme-preview="sepia"] {
+.reading-settings .reading-theme-sample[data-theme-preview="sepia"] {
   --page-bg: #f4ecd8;
   --page-fg: #433422;
   --page-rule: #e2d4b6;

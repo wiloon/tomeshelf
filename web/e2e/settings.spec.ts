@@ -10,6 +10,7 @@ import {
   type Request,
   type Route,
 } from "@playwright/test";
+import { controlContrast } from "./control-contrast";
 import { saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
@@ -609,6 +610,19 @@ test("theme previews match the reader and show selection and keyboard focus", as
     await expect(sample(name)).toHaveCSS("color", foreground);
     await expect(sample(name)).toHaveCSS("background-color", background);
     expect((await card(name).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await controlContrast(sample(name))).toBeGreaterThanOrEqual(4.5);
+    const selection = await card(name).evaluate(
+      (el) => getComputedStyle(el).borderTopColor,
+    );
+    const panelBackground = await panel.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    expect(
+      await controlContrast(card(name), {
+        foreground: selection,
+        background: panelBackground,
+      }),
+    ).toBeGreaterThanOrEqual(3);
   }
 
   for (const forcedColors of ["none", "active"] as const) {
@@ -703,9 +717,11 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   await next.click();
   await expect(start).toHaveCount(1);
   const first = await offset();
+  const firstMarkup = await article(page).innerHTML();
   await next.click();
   await expect.poll(offset).toBeGreaterThan(first);
   const second = await offset();
+  const secondMarkup = await article(page).innerHTML();
   const count = await numbers.innerText();
   const marker = await start.elementHandle();
   const bookText = await article(page).textContent();
@@ -722,8 +738,10 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   await panel.getByRole("button", { name: "Close" }).click();
   await previous.click();
   await expect.poll(offset).toBe(first);
+  expect(await article(page).innerHTML()).toBe(firstMarkup);
   await next.click();
   await expect.poll(offset).toBe(second);
+  expect(await article(page).innerHTML()).toBe(secondMarkup);
   await expect(numbers).toHaveText(count);
 });
 
