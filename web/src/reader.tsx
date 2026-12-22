@@ -530,9 +530,7 @@ function useSettingsOnPage(
         withoutCapture(() => {
           pagesRef.current?.relayout(() => applyToPage(settings));
         });
-        if (previous.layout !== settings.layout) {
-          reapplyLocator();
-        } else {
+        if (previous.layout === settings.layout || !reapplyLocator()) {
           syncLocator();
         }
       } else {
@@ -544,9 +542,7 @@ function useSettingsOnPage(
           applyToPage(settings),
         );
       });
-      if (previous.layout !== settings.layout) {
-        reapplyLocator();
-      } else {
+      if (previous.layout === settings.layout || !reapplyLocator()) {
         syncLocator();
       }
     } else {

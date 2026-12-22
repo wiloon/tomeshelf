@@ -23,7 +23,7 @@ function contentEl(): HTMLElement | null {
 
 export type NavigationKind = "restore" | "address" | "move";
 
-// Tracks and restores the reading position for the open book (ADR-0005).
+// Tracks and restores the reading position for the open book (ADR-0019).
 export function useReadingPosition({
   bookId,
   href,
@@ -238,6 +238,13 @@ export function useReadingPosition({
   // Arrival may precede the identity response. A move clears the candidate
   // immediately, so late identity can only persist the view the user chose.
   useEffect(() => {
+    if (address.current !== window.location.href) {
+      if (recovery.current !== null) {
+        recovery.current = null;
+        discardReloadView();
+      }
+      return;
+    }
     if (
       !needsPersist.current ||
       !me.isSuccess ||
@@ -247,12 +254,7 @@ export function useReadingPosition({
     )
       return;
     const content = contentEl();
-    if (
-      !content ||
-      currentView.current.href !== href ||
-      address.current !== window.location.href
-    )
-      return;
+    if (!content || currentView.current.href !== href) return;
     const locator = recoveryLocator(
       recovery.current,
       me.data.username,
