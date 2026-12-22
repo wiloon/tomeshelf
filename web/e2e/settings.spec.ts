@@ -913,7 +913,7 @@ test("theme cards preserve page counts, spread starts and spread memory", async 
   const bookText = await article(page).textContent();
   await openSettings(page);
   await panel.getByRole("radio", { name: "Light" }).focus();
-  for (const name of ["Dark", "Sepia", "System", "Light"]) {
+  for (const name of ["Dark", "System", "Sepia", "Light"]) {
     await page.keyboard.press("ArrowRight");
     await expect(panel.getByRole("radio", { name })).toBeChecked();
     await expect(numbers).toHaveText(count);
