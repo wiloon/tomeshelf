@@ -452,7 +452,7 @@ export function SettingsPanel({
     >
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-lg font-semibold">Reading settings</h2>
+          <h2 className="text-base font-semibold">Reading settings</h2>
           <button
             type="button"
             onClick={close}
@@ -564,11 +564,11 @@ export function SettingsPanel({
         </section>
         <section className="reading-settings-group">
           <h3>Appearance</h3>
-          <fieldset className="flex items-center justify-between gap-4">
-            <legend className="float-left">Theme</legend>
-            <div className="flex gap-3">
+          <fieldset className="reading-segment-group">
+            <legend>Theme</legend>
+            <div className="reading-theme-cards">
               {themes.map(({ value, label }) => (
-                <label key={value} className="flex items-center gap-1">
+                <label key={value} className="reading-theme-card">
                   <input
                     type="radio"
                     name="reading-theme"
@@ -576,6 +576,13 @@ export function SettingsPanel({
                     checked={settings.theme === value}
                     onChange={() => setSettings({ ...settings, theme: value })}
                   />
+                  <span
+                    aria-hidden="true"
+                    className="reading-theme-sample"
+                    data-theme-preview={value}
+                  >
+                    Aa
+                  </span>
                   {label}
                 </label>
               ))}
