@@ -10,6 +10,7 @@ import {
   type Request,
   type Route,
 } from "@playwright/test";
+import { controlContrast } from "./control-contrast";
 import { saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
@@ -566,6 +567,124 @@ test("each setting changes the reading page through its control, and other pages
   ).toBe(light.page);
 });
 
+test("theme previews match the reader and show selection and keyboard focus", async ({
+  page,
+}) => {
+  await importSemantics(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const panel = await openSettings(page);
+  const names = ["Light", "Dark", "Sepia"];
+  const radio = (name: string) =>
+    panel.getByRole("radio", { name, exact: true });
+  const card = (name: string) => radio(name).locator("..");
+  const sample = (name: string) => card(name).getByText("Aa", { exact: true });
+  const palette = async () => ({
+    foreground: await article(page).evaluate(
+      (el) => getComputedStyle(el).color,
+    ),
+    background: await page
+      .locator("header")
+      .evaluate((el) => getComputedStyle(el.parentElement!).backgroundColor),
+  });
+  const assertSelection = async (name: string) => {
+    for (const choice of names) {
+      await expect(radio(choice)).toBeChecked({ checked: choice === name });
+      await expect(card(choice)).toHaveCSS(
+        "border-top-style",
+        choice === name ? "double" : "solid",
+      );
+    }
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-theme",
+      name.toLowerCase(),
+    );
+  };
+
+  await radio("Pages").check();
+  await radio("Auto").check();
+  const palettes = new Map<string, Awaited<ReturnType<typeof palette>>>();
+  for (const name of ["Dark", "Light", "Sepia"]) {
+    await radio(name).click();
+    await assertSelection(name);
+    for (const choice of ["Pages", "Auto"]) {
+      const segment = card(choice);
+      await expect(radio(choice)).toBeChecked();
+      await radio(choice).hover();
+      const fill = await segment.evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      await page.mouse.down();
+      try {
+        await expect(segment).not.toHaveCSS("background-color", fill);
+        expect(
+          await controlContrast(segment),
+          `${name} pressed ${choice}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      } finally {
+        await page.mouse.up();
+      }
+    }
+    const colors = await palette();
+    palettes.set(name, colors);
+    const { foreground, background } = colors;
+    await expect(sample(name)).toHaveCSS("color", foreground);
+    await expect(sample(name)).toHaveCSS("background-color", background);
+    expect((await card(name).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await controlContrast(sample(name))).toBeGreaterThanOrEqual(4.5);
+    const selection = await card(name).evaluate(
+      (el) => getComputedStyle(el).borderTopColor,
+    );
+    const panelBackground = await panel.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    expect(
+      await controlContrast(card(name), {
+        foreground: selection,
+        background: panelBackground,
+      }),
+    ).toBeGreaterThanOrEqual(3);
+  }
+
+  await radio("Scroll").check();
+  for (const forcedColors of ["none", "active"] as const) {
+    await page.emulateMedia({ forcedColors });
+    await panel.getByRole("radio", { name: "Scroll" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(radio("Sepia")).toBeFocused();
+    for (const name of ["Light", "Dark", "Sepia"]) {
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Space");
+      await assertSelection(name);
+      if (forcedColors === "none") {
+        for (const [choice, { foreground, background }] of palettes) {
+          await expect(sample(choice)).toHaveCSS("color", foreground);
+          await expect(sample(choice)).toHaveCSS(
+            "background-color",
+            background,
+          );
+        }
+      }
+      await expect(radio(name)).toBeFocused();
+      await expect(card(name)).toHaveCSS("outline-style", "solid");
+      await expect(card(name)).toHaveCSS("outline-width", "2px");
+    }
+  }
+  await page.emulateMedia({ forcedColors: "none" });
+  await expect
+    .poll(() => saved(page.request))
+    .toMatchObject({ theme: "sepia" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  await openSettings(page);
+  await expect(radio("Sepia")).toBeChecked();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-reading-theme",
+    "sepia",
+  );
+  await openSettings(page);
+  await expect(radio("Sepia")).toBeChecked();
+});
+
 test("a font size, line height or width change keeps the block at the top edge, and a theme change does not scroll", async ({
   page,
 }) => {
@@ -591,12 +710,60 @@ test("a font size, line height or width change keeps the block at the top edge, 
   }
 
   const before = await scrollY(page);
-  await panel.getByRole("radio", { name: "Dark" }).check();
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-reading-theme",
-    "dark",
-  );
-  expect(await scrollY(page)).toBe(before);
+  for (const name of ["Dark", "Sepia", "Light"]) {
+    await panel.getByRole("radio", { name }).check();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-theme",
+      name.toLowerCase(),
+    );
+    expect(await scrollY(page)).toBe(before);
+  }
+});
+
+test("theme cards preserve page counts, spread starts and spread memory", async ({
+  page,
+}) => {
+  const id = await importSemantics(page);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openDocument(page, id, documents.long);
+  const panel = await openSettings(page);
+  await panel.getByRole("radio", { name: "Pages", exact: true }).check();
+  await panel.getByRole("button", { name: "Close" }).click();
+  const order = page.getByRole("navigation", { name: "Reading order" });
+  const numbers = order.getByText(/^\d+(–\d+)? \/ \d+$/);
+  const next = order.getByRole("button", { name: "Next" });
+  const previous = order.getByRole("button", { name: "Previous" });
+  const offset = () => article(page).evaluate((el) => el.scrollLeft);
+  const start = article(page).locator("[data-tomeshelf-page-start]");
+  await next.click();
+  await expect(start).toHaveCount(1);
+  const first = await offset();
+  const firstMarkup = await article(page).innerHTML();
+  await next.click();
+  await expect.poll(offset).toBeGreaterThan(first);
+  const second = await offset();
+  const secondMarkup = await article(page).innerHTML();
+  const count = await numbers.innerText();
+  const marker = await start.elementHandle();
+  const bookText = await article(page).textContent();
+  await openSettings(page);
+  await panel.getByRole("radio", { name: "Light" }).focus();
+  for (const name of ["Dark", "Sepia", "Light"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(panel.getByRole("radio", { name })).toBeChecked();
+    await expect(numbers).toHaveText(count);
+    expect(await offset()).toBe(second);
+    expect(await marker!.evaluate((el) => el.isConnected)).toBe(true);
+    expect(await article(page).textContent()).toBe(bookText);
+  }
+  await panel.getByRole("button", { name: "Close" }).click();
+  await previous.click();
+  await expect.poll(offset).toBe(first);
+  expect(await article(page).innerHTML()).toBe(firstMarkup);
+  await next.click();
+  await expect.poll(offset).toBe(second);
+  expect(await article(page).innerHTML()).toBe(secondMarkup);
+  await expect(numbers).toHaveText(count);
 });
 
 test("the anchor is the image, the table or the next block at the top edge, and the header keeps its offset", async ({

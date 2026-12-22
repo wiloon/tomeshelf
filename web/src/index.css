@@ -4,7 +4,8 @@
 /* The default module has no page text or background theme rules.
    The page colours. Only the reading page sets a theme on the root element;
    every other page keeps the light colours. */
-:root {
+:root,
+.reading-settings .reading-theme-sample[data-theme-preview="light"] {
   --action-accent: #1d4ed8;
   --page-bg: var(--color-stone-50);
   --page-fg: var(--color-stone-900);
@@ -17,7 +18,8 @@
   --reading-progress-label: var(--color-stone-600);
 }
 
-:root[data-reading-theme="dark"] {
+:root[data-reading-theme="dark"],
+.reading-settings .reading-theme-sample[data-theme-preview="dark"] {
   color-scheme: dark;
   --page-bg: var(--color-stone-900);
   --page-fg: var(--color-stone-200);
@@ -29,7 +31,8 @@
   --reading-progress-label: var(--color-stone-400);
 }
 
-:root[data-reading-theme="sepia"] {
+:root[data-reading-theme="sepia"],
+.reading-settings .reading-theme-sample[data-theme-preview="sepia"] {
   --page-bg: #f4ecd8;
   --page-fg: #433422;
   --page-rule: #e2d4b6;
@@ -716,7 +719,9 @@
   z-index: 10;
   margin: 0;
   width: min(360px, calc(100% - 24px));
-  padding: 20px;
+  padding: 12px 16px;
+  font-size: 0.875rem;
+  accent-color: var(--reading-progress-fill);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--page-rule);
@@ -729,7 +734,7 @@
 .reading-settings-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   border-top: 1px solid var(--page-rule);
   padding-top: 8px;
 }
@@ -752,7 +757,7 @@
   min-height: 34px;
   width: 10rem;
   padding: 0 8px;
-  border: 1px solid var(--page-rule);
+  border: 1px solid var(--text-rule);
   border-radius: 8px;
 }
 
@@ -760,7 +765,7 @@
   display: grid;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--page-rule);
+  border: 1px solid var(--text-rule);
   border-radius: 8px;
 }
 
@@ -776,15 +781,29 @@
 
 .reading-font-trigger:hover,
 .reading-font-choices label:hover,
+.reading-theme-card:hover,
+.reading-stepper button:enabled:hover {
+  background: color-mix(in srgb, var(--page-fg) 8%, var(--panel-bg));
+}
+
+.reading-font-trigger[aria-expanded="true"],
 .reading-font-choices label:has(:checked) {
-  background: color-mix(in srgb, var(--page-fg) 10%, var(--panel-bg));
+  background: color-mix(
+    in srgb,
+    var(--reading-progress-fill) 16%,
+    var(--panel-bg)
+  );
+}
+
+.reading-settings :is(button:enabled, label):active {
+  background: color-mix(in srgb, var(--page-fg) 16%, var(--panel-bg));
 }
 
 .reading-stepper {
   display: flex;
   align-items: center;
   flex: 0 0 10rem;
-  border: 1px solid var(--page-rule);
+  border: 1px solid var(--text-rule);
   border-radius: 8px;
 }
 
@@ -793,10 +812,6 @@
   height: 32px;
   border-radius: 7px;
   font-size: 1.125rem;
-}
-
-.reading-stepper button:enabled:hover {
-  background: color-mix(in srgb, var(--page-fg) 10%, var(--panel-bg));
 }
 
 .reading-stepper button:disabled {
@@ -831,7 +846,7 @@
   cursor: pointer;
 }
 
-.reading-segments input {
+:is(.reading-segments, .reading-theme-cards) input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -845,11 +860,19 @@
 }
 
 .reading-segments label:has(:checked) {
-  background: var(--page-fg);
+  background: var(--reading-progress-fill);
   color: var(--page-bg);
 }
 
-.reading-segments label:has(:focus-visible) {
+.reading-segments label:has(:checked):active {
+  background: color-mix(
+    in srgb,
+    var(--page-fg) 16%,
+    var(--reading-progress-fill)
+  );
+}
+
+:is(.reading-segments label, .reading-theme-card):has(:focus-visible) {
   outline: 2px solid var(--text-link);
   outline-offset: 2px;
 }
@@ -885,7 +908,7 @@
 }
 
 .reading-wheel input:checked {
-  background: var(--page-fg);
+  background: var(--reading-progress-fill);
 }
 
 .reading-wheel input:checked::before {
@@ -897,7 +920,50 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--page-fg) 25%, transparent);
 }
 
+/* Samples use the same palette declarations as the reading page. */
+.reading-theme-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.reading-theme-card {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 7px;
+  border: 1px solid var(--text-rule);
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.reading-theme-card:has(:checked) {
+  padding: 5px;
+  border: 3px double var(--reading-progress-fill);
+}
+
+.reading-theme-sample {
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  border-radius: 4px;
+  background: var(--page-bg);
+  color: var(--page-fg);
+  font:
+    1.5rem Georgia,
+    serif;
+}
+
 @media (forced-colors: active) {
+  .reading-theme-card:has(:checked) {
+    border-color: Highlight;
+  }
+
+  .reading-theme-card:has(:focus-visible) {
+    outline-color: Highlight;
+  }
+
   .reading-segments input,
   .reading-wheel input {
     appearance: auto;
