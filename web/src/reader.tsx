@@ -45,6 +45,7 @@ import {
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
 import type { Locator, PagesRestore } from "./position";
+import { fetchPosition } from "./position-api";
 import {
   applyToPage,
   changesLayout,
@@ -680,6 +681,12 @@ function BookReader() {
   const [restore, setRestore] = useState<Locator | null>(
     () => pending?.locator ?? null,
   );
+  const durablePosition = useQuery({
+    queryKey: ["position", id],
+    queryFn: () => fetchPosition(id),
+    enabled: pending === null,
+    retry: false,
+  });
   const [positionError] = useState(() => pending?.error ?? false);
   const manifest = useQuery({
     queryKey: ["manifest", id],
@@ -783,6 +790,13 @@ function BookReader() {
     enabled: Boolean(href),
     pagesRestore,
     loadSettled,
+    durableResume: pending
+      ? pending.locator
+      : durablePosition.isFetching
+        ? undefined
+        : durablePosition.isError
+          ? null
+          : durablePosition.data,
   });
   const applyRestoreOnce = useCallback(
     (content: HTMLElement, locator: Locator) => {

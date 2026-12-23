@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIdentity } from "./auth";
+import {
+  initialLocation,
+  type LocationAction,
+  type LocationState,
+  transitionLocation,
+} from "./location-state";
 import { contentId } from "./navigator";
 import {
   applyLocator,
@@ -10,7 +22,7 @@ import {
 import { usePositionQueue } from "./position-queue";
 import {
   discardReloadView,
-  recoveryLocator,
+  recoveryLocation,
   saveReloadView,
   takeReloadView,
 } from "./position-recovery";
@@ -23,7 +35,7 @@ function contentEl(): HTMLElement | null {
 
 export type NavigationKind = "restore" | "address" | "move";
 
-// Tracks and restores the reading position for the open book (ADR-0019).
+// Tracks and restores the reading position for the open book (ADR-0020).
 export function useReadingPosition({
   bookId,
   href,
@@ -31,6 +43,7 @@ export function useReadingPosition({
   enabled,
   pagesRestore,
   loadSettled,
+  durableResume,
 }: {
   bookId: string;
   href: string;
@@ -38,6 +51,7 @@ export function useReadingPosition({
   enabled: boolean;
   pagesRestore: () => PagesRestore | null;
   loadSettled: boolean;
+  durableResume: Locator | null | undefined;
 }) {
   const queue = usePositionQueue();
   const me = useIdentity();
@@ -48,9 +62,11 @@ export function useReadingPosition({
   const address = useRef(window.location.href);
   const arrived = useRef(false);
   const needsPersist = useRef(false);
-  const persist = useCallback((locator: Locator) => {
+  const location = useRef<LocationState | null>(null);
+  const persist = useCallback(() => {
     needsPersist.current = true;
     if (
+      location.current &&
       user.current &&
       recovery.current === null &&
       address.current === window.location.href
@@ -59,7 +75,9 @@ export function useReadingPosition({
       saveReloadView({
         user: user.current,
         address: window.location.href,
-        locator,
+        locator: location.current.viewing,
+        resume: location.current.resume,
+        mode: location.current.mode,
       });
     } else if (recovery.current === null && !user.current) {
       discardReloadView();
@@ -111,9 +129,13 @@ export function useReadingPosition({
       recovery.current = null;
       activeLocator.current = locator;
       currentView.current = locator;
-      persist(locator);
+      location.current = location.current
+        ? transitionLocation(location.current, { kind: "move", locator })
+        : initialLocation(locator);
+      persist();
       moved.current = true;
-      queue.change(bookIdRef.current, locator);
+      if (location.current.mode === "normal")
+        queue.change(bookIdRef.current, location.current.resume);
     },
     [queue, persist],
   );
@@ -162,7 +184,10 @@ export function useReadingPosition({
       address.current === window.location.href
     ) {
       currentView.current = locator;
-      persist(locator);
+      if (location.current && location.current.pending === undefined) {
+        location.current = { ...location.current, viewing: locator };
+      }
+      persist();
       return locator;
     }
     return null;
@@ -192,8 +217,8 @@ export function useReadingPosition({
     return true;
   }, [markProgrammatic, rememberView]);
 
-  // Flush the departed document's position when href changes.
-  useEffect(() => {
+  // Flush before the next document's layout effect records its arrival.
+  useLayoutEffect(() => {
     const previousHref = href;
     const previousBookId = bookId;
     return () => {
@@ -206,7 +231,12 @@ export function useReadingPosition({
       ) {
         return;
       }
-      queue.change(previousBookId, activeLocator.current);
+      if (
+        location.current?.mode === "normal" &&
+        location.current.pending === undefined
+      ) {
+        queue.change(previousBookId, location.current.resume);
+      }
       queue.hidden();
       moved.current = false;
       activeLocator.current = null;
@@ -255,14 +285,23 @@ export function useReadingPosition({
       return;
     const content = contentEl();
     if (!content || currentView.current.href !== href) return;
-    const locator = recoveryLocator(
+    const recovered = recoveryLocation(
       recovery.current,
       me.data.username,
       window.location.href,
       href,
     );
+    if (!recovered && !location.current && durableResume === undefined) return;
     recovery.current = null;
-    if (locator) applyRestore(content, locator);
+    if (recovered) {
+      location.current = recovered;
+      applyRestore(content, recovered.viewing);
+    } else if (!location.current) {
+      location.current = initialLocation(
+        currentView.current,
+        durableResume ?? currentView.current,
+      );
+    }
     rememberView();
   });
 
@@ -320,7 +359,34 @@ export function useReadingPosition({
     return () => window.removeEventListener("resize", onResize);
   }, [enabled, reapplyLocator, rememberView]);
 
+  const navigateLocation = (
+    action: Exclude<LocationAction, { kind: "move" }>,
+  ) => {
+    if (!location.current) return;
+    const previous = location.current;
+    const next = transitionLocation(previous, action);
+    if (next === previous) return;
+    location.current = next;
+    if (
+      action.kind === "begin" ||
+      action.kind === "cancel" ||
+      action.kind === "failure"
+    )
+      return;
+    recovery.current = null;
+    activeLocator.current = next.viewing;
+    currentView.current = next.viewing;
+    persist();
+    if (action.kind === "return") moved.current = false;
+    if (action.kind === "promote") {
+      moved.current = true;
+      queue.change(bookIdRef.current, next.resume);
+    }
+  };
+
   return {
+    getLocation: () => location.current,
+    navigateLocation,
     applyRestore,
     withoutCapture,
     syncLocator,
@@ -330,12 +396,18 @@ export function useReadingPosition({
     noteArrival,
     markProgrammatic,
     flushDeparting: () => {
-      if (!moved.current) {
-        return;
-      }
-      const locator = capture() ?? activeLocator.current;
-      if (locator) {
-        queue.change(bookIdRef.current, locator);
+      if (
+        moved.current &&
+        location.current?.mode === "normal" &&
+        location.current.pending === undefined &&
+        location.current.resume.href === hrefRef.current
+      ) {
+        const locator = capture() ?? activeLocator.current;
+        if (locator) {
+          location.current = initialLocation(locator);
+          persist();
+          queue.change(bookIdRef.current, locator);
+        }
       }
       queue.hidden();
     },

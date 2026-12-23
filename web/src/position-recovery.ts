@@ -1,3 +1,4 @@
+import { initialLocation, type ReadingLocation } from "./location-state";
 import type { Locator } from "./position";
 
 const key = "tomeshelf-reading-view";
@@ -6,6 +7,8 @@ type Recovery = {
   user: string;
   address: string;
   locator: Locator;
+  resume: Locator;
+  mode: ReadingLocation["mode"];
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -32,32 +35,56 @@ function character(value: unknown): boolean {
   );
 }
 
+function validLocator(locator: unknown): locator is Locator {
+  if (
+    !object(locator) ||
+    typeof locator.href !== "string" ||
+    !locator.href ||
+    !object(locator.locations)
+  )
+    return false;
+  const progression = locator.locations.progression;
+  return (
+    typeof progression === "number" &&
+    progression >= 0 &&
+    progression <= 1 &&
+    character({ ...locator.locations, text: locator.text }) &&
+    (locator.clicked === undefined || character(locator.clicked))
+  );
+}
+
+export function recoveryLocation(
+  raw: string | null,
+  user: string,
+  address: string,
+  href: string,
+): ReadingLocation | null {
+  try {
+    const value: unknown = JSON.parse(raw ?? "null");
+    if (!object(value) || value.user !== user || value.address !== address)
+      return null;
+    const locator = value.locator;
+    if (!validLocator(locator) || locator.href !== href) return null;
+    if (value.resume === undefined && value.mode === undefined)
+      return initialLocation(locator);
+    if (
+      !validLocator(value.resume) ||
+      (value.mode !== "normal" && value.mode !== "temporary")
+    )
+      return null;
+    return { viewing: locator, resume: value.resume, mode: value.mode };
+  } catch {
+    return null;
+  }
+}
+
 export function recoveryLocator(
   raw: string | null,
   user: string,
   address: string,
   href: string,
 ): Locator | null {
-  try {
-    const value: unknown = JSON.parse(raw ?? "null");
-    if (!object(value) || value.user !== user || value.address !== address)
-      return null;
-    const locator = value.locator;
-    if (!object(locator) || locator.href !== href || !object(locator.locations))
-      return null;
-    const progression = locator.locations.progression;
-    if (
-      typeof progression !== "number" ||
-      progression < 0 ||
-      progression > 1 ||
-      !character({ ...locator.locations, text: locator.text }) ||
-      (locator.clicked !== undefined && !character(locator.clicked))
-    )
-      return null;
-    return locator as Locator;
-  } catch {
-    return null;
-  }
+  return recoveryLocation(raw, user, address, href)?.viewing ?? null;
 }
 
 // Only the initial document of a full reload can consume the previous view.
