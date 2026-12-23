@@ -73,11 +73,26 @@ A block-level piece of a document's text (a paragraph, heading or list item) tha
 _Avoid_: Paragraph (too narrow), node
 
 **Reading position**:
-Where the user last was in a book, kept by Tomeshelf for that user so the book reopens there.
-_Avoid_: Bookmark (a deliberate mark), progress (a percentage only)
+A precise location in a book, represented by a Locator ([ADR-0020](docs/adr/0020-reading-location-history-and-resume-position.md)).
+_Avoid_: Progress (a percentage only)
+
+**Resume position**:
+The durable continuation point for normal reading, kept per user and book.
+
+**Viewing position**:
+The current tab's reading position, which may differ from the resume position during temporary navigation.
+
+**Temporary navigation**:
+Exploring locations without changing the resume position.
+
+**Location history**:
+A bounded chronological record of distinct user navigation points in a book.
+
+**Bookmark**:
+An explicitly retained reading position whose lifetime is independent of location history.
 
 **Reading mark**:
-The arrow in the margin beside the line of the reading position: the line the user last clicked, clicked beside or selected on the spread, or else the spread start. There is one at a time.
+The arrow in the margin beside the viewing position's marked line or the spread start. Its appearance indicates normal reading or temporary navigation.
 _Avoid_: Bookmark, cursor, caret
 
 **Locator**:
