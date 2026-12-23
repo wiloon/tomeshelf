@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0020
 ---
 
 # Reading position is a Readium Locator and browser reload restores the current view
