@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recoveryLocator } from "./position-recovery";
+import { recoveryLocation, recoveryLocator } from "./position-recovery";
 
 const locator = {
   href: "text/one.xhtml",
@@ -29,4 +29,41 @@ describe("reload recovery", () => {
   ])("ignores inapplicable recovery (%s)", (state, user, address, href) => {
     expect(recoveryLocator(state, user, address, href)).toBeNull();
   });
+});
+
+it("recovers independent resume across documents and upgrades legacy views", () => {
+  const resume = { ...locator, href: "text/two.xhtml" };
+  const temporary = JSON.stringify({
+    user: "reader",
+    address,
+    locator,
+    resume,
+    mode: "temporary",
+  });
+  expect(recoveryLocation(temporary, "reader", address, locator.href)).toEqual({
+    viewing: locator,
+    resume,
+    mode: "temporary",
+  });
+  expect(recoveryLocation(raw, "reader", address, locator.href)).toEqual({
+    viewing: locator,
+    resume: locator,
+    mode: "normal",
+  });
+  expect(
+    recoveryLocation(
+      temporary.replace('"temporary"', '"unknown"'),
+      "reader",
+      address,
+      locator.href,
+    ),
+  ).toBeNull();
+  expect(
+    recoveryLocation(
+      temporary.replace('"text/two.xhtml"', "42"),
+      "reader",
+      address,
+      locator.href,
+    ),
+  ).toBeNull();
 });
