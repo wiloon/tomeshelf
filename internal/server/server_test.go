@@ -221,6 +221,7 @@ func TestBeforeSetupPagesLeadToSetupAndPublicRoutesStayReachable(t *testing.T) {
 	e := newEnv(t, buildFS())
 	requireRedirect(t, e.get(t, "/"), "/setup")
 	requireRedirect(t, e.get(t, "/library"), "/setup")
+	requireRedirect(t, e.get(t, "/resume"), "/setup")
 	requireJSONError(t, e.get(t, "/api/me"), http.StatusUnauthorized)
 	requireJSONError(t, e.get(t, "/api/books"), http.StatusUnauthorized)
 	for _, path := range []string{"/healthz", "/readyz", "/assets/index-abc123.js", "/setup", "/signin"} {
@@ -321,6 +322,17 @@ func TestAfterSetupSignedOutPagesLeadToSignIn(t *testing.T) {
 	requireJSONError(t, e.get(t, "/api/nothing-here", cookie), http.StatusNotFound)
 }
 
+func TestResumePageRequiresSignIn(t *testing.T) {
+	e := newEnv(t, buildFS())
+	cookie := e.setup(t)
+
+	requireRedirect(t, e.get(t, "/resume?intent=elsewhere"), "/signin?intent=resume")
+	requireStatus(t, e.get(t, "/signin?intent=resume"), http.StatusOK)
+	if got := body(t, e.get(t, "/resume", cookie)); got != shellHTML {
+		t.Errorf("/resume body = %q, want the shell", got)
+	}
+}
+
 func TestSignIn(t *testing.T) {
 	e := newEnv(t, buildFS())
 	setupCookie := e.setup(t)
@@ -407,6 +419,7 @@ func TestSessionExpiresAfterThirtyDays(t *testing.T) {
 	now = now.Add(time.Second)
 	requireJSONError(t, e.get(t, "/api/me", cookie), http.StatusUnauthorized)
 	requireRedirect(t, e.get(t, "/", cookie), "/signin")
+	requireRedirect(t, e.get(t, "/resume", cookie), "/signin?intent=resume")
 }
 
 func TestCrossOriginBrowserRequestsAreRejected(t *testing.T) {
