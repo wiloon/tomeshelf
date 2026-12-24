@@ -15,8 +15,10 @@ const test = base.extend<{ server: TestServer }>({
 
 const admin = { username: "first-admin", password: "first-run password" };
 
-test("first run: setup, sign out, sign in", async ({ page }) => {
-  await page.goto("/");
+test("first run from a resume bookmark: setup, sign out, sign in", async ({
+  page,
+}) => {
+  await page.goto("/resume");
   await expect(page).toHaveURL(/\/setup$/);
   await expect(page.locator("[aria-haspopup=menu]")).toHaveCount(0);
 

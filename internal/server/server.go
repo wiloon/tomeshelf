@@ -183,6 +183,10 @@ func (s *site) redirectSignedOut(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
+	if r.URL.Path == "/resume" {
+		http.Redirect(w, r, "/signin?intent=resume", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/signin", http.StatusSeeOther)
 }
 

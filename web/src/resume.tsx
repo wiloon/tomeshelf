@@ -1,6 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import {
+  getRouteApi,
+  Link,
+  Navigate,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useEffect } from "react";
+import { continueReadingBook } from "./continue-reading";
+import { catalogQuery } from "./library";
 import { fetchManifest, NotFoundError } from "./navigator";
 import { stashPendingRestore } from "./pending-restore";
 import { fetchPosition } from "./position-api";
@@ -17,6 +24,28 @@ function Problem({ text }: { text: string }) {
         Back to My Bookshelf
       </Link>
     </div>
+  );
+}
+
+export function LatestBookResumePage() {
+  const catalog = useQuery({
+    ...catalogQuery,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  if (catalog.isPending || catalog.isFetching) {
+    return <p role="status">Loading…</p>;
+  }
+  if (catalog.isError) {
+    return (
+      <Problem text="The library could not be loaded. Please try again." />
+    );
+  }
+  const book = continueReadingBook(catalog.data);
+  return book ? (
+    <Navigate to="/books/$id/read" params={{ id: book.id }} replace />
+  ) : (
+    <Navigate to="/" replace />
   );
 }
 

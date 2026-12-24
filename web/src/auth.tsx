@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { AccountManagement } from "./account-management";
 import { usePositionQueue } from "./position-queue";
@@ -47,11 +47,13 @@ function CredentialsForm({
   submitLabel,
   newPassword,
   submit,
+  resume = false,
 }: {
   title: string;
   submitLabel: string;
   newPassword: boolean;
   submit: (credentials: Credentials) => Promise<string | null>;
+  resume?: boolean;
 }) {
   const navigate = useNavigate();
   const id = useId();
@@ -69,7 +71,7 @@ function CredentialsForm({
       });
       setError(failure);
       if (failure === null) {
-        await navigate({ to: "/" });
+        await navigate({ to: resume ? "/resume" : "/", replace: resume });
       }
     } catch {
       setError(unreachableMessage);
@@ -130,11 +132,13 @@ export function SetupPage() {
 }
 
 export function SignInPage() {
+  const { intent } = getRouteApi("/signin").useSearch();
   return (
     <CredentialsForm
       title="Sign in"
       submitLabel="Sign in"
       newPassword={false}
+      resume={intent === "resume"}
       submit={(credentials) => postCredentials("/api/session", credentials)}
     />
   );

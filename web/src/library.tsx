@@ -1,6 +1,7 @@
 import {
   type QueryClient,
   type QueryFilters,
+  queryOptions,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -37,6 +38,12 @@ async function fetchBooks(path: string): Promise<Book[]> {
   }
   return res.json();
 }
+
+// The books query prefix lets accepted position saves refresh activity.
+export const catalogQuery = queryOptions({
+  queryKey: ["books", "catalog"],
+  queryFn: () => fetchBooks("/api/library/books"),
+});
 
 // Uploads one EPUB and returns what to tell the user.
 async function importBook(file: File): Promise<Outcome> {
@@ -335,11 +342,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
     queryFn: () => fetchBooks("/api/books"),
     enabled: !shared,
   });
-  // The books query prefix also lets accepted position saves refresh activity.
-  const catalog = useQuery({
-    queryKey: ["books", "catalog"],
-    queryFn: () => fetchBooks("/api/library/books"),
-  });
+  const catalog = useQuery(catalogQuery);
   const books = shared ? catalog : shelf;
   const continuing = shared
     ? undefined
