@@ -7,7 +7,7 @@ import {
 import { SetupPage, SignInPage } from "./auth";
 import { BookshelfPage, SharedLibraryPage } from "./library";
 import { ReaderPage } from "./reader";
-import { ResumePage } from "./resume";
+import { LatestBookResumePage, ResumePage } from "./resume";
 import { Shell } from "./shell";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -33,7 +33,15 @@ const setupRoute = createRoute({
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/signin",
+  validateSearch: (search: Record<string, unknown>): { intent?: "resume" } =>
+    search.intent === "resume" ? { intent: "resume" } : {},
   component: SignInPage,
+});
+
+const latestBookResumeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/resume",
+  component: LatestBookResumePage,
 });
 
 // Resume address: opens the stored document, or the first at its top (ADR-0005).
@@ -55,6 +63,7 @@ const routeTree = rootRoute.addChildren([
   libraryRoute,
   setupRoute,
   signInRoute,
+  latestBookResumeRoute,
   resumeRoute,
   readRoute,
 ]);

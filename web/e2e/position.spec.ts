@@ -196,6 +196,218 @@ test("turning a spread saves a debounced position and the library resumes there"
   await other.close();
 });
 
+test("the same resume URL restores the latest book and Locator without saving", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setUp(page);
+  await importChapters(page);
+  await openFromLibrary(page);
+  const puts = positionPuts(page);
+
+  async function saveAndResume(text: string) {
+    await expect(article(page)).toContainText(text);
+    const documentURL = new URL(page.url()).pathname;
+    const bookURL = documentURL.slice(0, documentURL.lastIndexOf("/"));
+    const positionURL = `/api${bookURL.slice(0, -"/read".length)}/position`;
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(positionURL) &&
+        response.request().method() === "PUT" &&
+        response.request().postDataJSON().locations.progression > 0,
+    );
+    await page
+      .getByRole("navigation", { name: "Reading order" })
+      .getByRole("button", { name: "Next" })
+      .click();
+    expect((await saved).status()).toBe(204);
+    const locator = await (await page.request.get(positionURL)).json();
+    const selector = locator.locations.cssSelector;
+    expect(selector).toMatch(/^\[data-tomeshelf-block="\d+"\]$/);
+    const spreadStart = () => article(page).evaluate((el) => el.scrollLeft);
+    const savedSpread = await spreadStart();
+    expect(savedSpread).toBeGreaterThan(0);
+
+    await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+    await expect(
+      page.getByRole("link", { name: "Resume", exact: true }),
+    ).toHaveAttribute("href", bookURL);
+
+    const putsBeforeResume = puts.length;
+    await page.goto("/resume");
+    await expect(page).toHaveURL(documentURL);
+    await expect(article(page)).toContainText(text);
+    await expect.poll(() => blockOnScreen(page, selector)).toBe(true);
+    await expect
+      .poll(async () => Math.abs((await spreadStart()) - savedSpread))
+      .toBeLessThan(2);
+    // Observe the whole restore, including the reader's 500 ms save debounce.
+    await page.waitForTimeout(800);
+    expect(puts).toHaveLength(putsBeforeResume);
+    expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
+    await page.goBack();
+    await expect(page).toHaveURL("/");
+  }
+
+  await saveAndResume("CHAPTER I.");
+  await importReader(page);
+  const book = page.getByRole("link", { name: /A Hand-Made Reading Book/ });
+  await page.goto(`${await book.getAttribute("href")}/2`);
+  await expect(page).toHaveURL(/\/read\/2$/);
+  await saveAndResume("Document Two");
+});
+
+async function saveResumeFixture(page: Page, id: string, href: string) {
+  const saved = await page.request.put(`/api/books/${id}/position`, {
+    data: {
+      tabId: "resume-fixture",
+      sequence: 1,
+      href,
+      locations: { progression: 0.5 },
+    },
+  });
+  expect(saved.status()).toBe(204);
+}
+
+test("bookmark sign-in resumes the account that signs in", async ({
+  page,
+  server,
+}) => {
+  await setUp(page);
+  const member = { username: "member", password: "member password" };
+  expect(
+    (await page.request.post("/api/admin/accounts", { data: member })).status(),
+  ).toBe(201);
+  await importChapters(page);
+  const adminBook = await openFromLibrary(page);
+  await saveResumeFixture(page, adminBook, "OEBPS/text/book.xhtml");
+  await page.goto("/");
+  await importReader(page);
+  const memberBook = page.getByRole("link", {
+    name: /A Hand-Made Reading Book/,
+  });
+  await expect(memberBook).toBeVisible();
+  const memberBookURL = (await memberBook.getAttribute("href")) ?? "";
+  expect(memberBookURL).toMatch(/^\/books\/[^/]+\/read$/);
+
+  expect(
+    (await page.request.post("/api/session", { data: member })).status(),
+  ).toBe(204);
+  await saveResumeFixture(
+    page,
+    memberBookURL.split("/")[2],
+    "OEBPS/text/two.xhtml",
+  );
+  const db = new DatabaseSync(path.join(server.dataDir, "tomeshelf.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 10000");
+    db.prepare(
+      "UPDATE sessions SET expires_at = 0 WHERE user_id = (SELECT id FROM users WHERE username = ?)",
+    ).run(member.username);
+  } finally {
+    db.close();
+  }
+  expect((await page.request.get("/api/me")).status()).toBe(401);
+
+  async function signIn(username: string, password: string) {
+    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+  }
+
+  await page.goto("/healthz");
+  await page.goto("/resume");
+  await expect(page).toHaveURL("/signin?intent=resume");
+  await signIn("reader", "reader password");
+  await expect(page).toHaveURL(`/books/${adminBook}/read/1`);
+  await expect(article(page)).toContainText("CHAPTER I.");
+  await page.goBack();
+  await expect(page).toHaveURL("/healthz");
+
+  expect((await page.request.delete("/api/session")).status()).toBe(204);
+  await page.goto("/resume");
+  await expect(page).toHaveURL("/signin?intent=resume");
+  await signIn(member.username, member.password);
+  await expect(page).toHaveURL(`${memberBookURL}/2`);
+  await expect(article(page)).toContainText("Document Two");
+
+  for (const path of [
+    "/signin",
+    "/signin?intent=https%3A%2F%2Fexample.invalid",
+  ]) {
+    expect((await page.request.delete("/api/session")).status()).toBe(204);
+    await page.goto(path);
+    await signIn(member.username, member.password);
+    await expect(page).toHaveURL("/");
+    await expect(
+      page.getByRole("heading", { name: "My Bookshelf" }),
+    ).toBeVisible();
+  }
+});
+
+test.describe("resume catalog", () => {
+  for (const outcome of ["removed book", "catalog error", "manifest 404"]) {
+    test(outcome, async ({ page }) => {
+      await setUp(page);
+      await importChapters(page);
+      const id = await openFromLibrary(page);
+      await saveResumeFixture(page, id, "OEBPS/text/book.xhtml");
+      await page.goto("/");
+      await expect(
+        page.getByRole("link", { name: "Resume", exact: true }),
+      ).toHaveAttribute("href", `/books/${id}/read`);
+
+      const catalog = "**/api/library/books";
+      if (outcome === "removed book") {
+        await importReader(page);
+        expect(
+          (await page.request.delete(`/api/library/books/${id}`)).status(),
+        ).toBe(204);
+      } else if (outcome === "catalog error") {
+        await page.route(catalog, (route) => route.fulfill({ status: 503 }));
+      } else {
+        await page.route(`**/api/books/${id}/manifest`, (route) =>
+          route.fulfill({ status: 404 }),
+        );
+      }
+
+      const catalogRead = page.waitForResponse(
+        (res) => res.url().endsWith("/api/library/books"),
+        { timeout: 5000 },
+      );
+      await page.goto("/resume");
+      const response = await catalogRead;
+      expect(response.status()).toBe(outcome === "catalog error" ? 503 : 200);
+      if (outcome === "removed book") {
+        const available = await response.json();
+        expect(available).toMatchObject([
+          { title: "A Hand-Made Reading Book" },
+        ]);
+        expect(available[0]).not.toHaveProperty("savedAt");
+        await expect(page).toHaveURL("/");
+        await expect(
+          page.getByRole("heading", { name: "My Bookshelf" }),
+        ).toBeVisible();
+      } else {
+        await expect(
+          page.getByRole("link", { name: "Back to My Bookshelf" }),
+        ).toHaveAttribute("href", "/");
+        if (outcome === "catalog error") {
+          await expect(page).toHaveURL("/resume");
+          await expect(page.getByRole("alert")).toContainText(
+            "The library could not be loaded.",
+          );
+        } else {
+          await expect(page).toHaveURL(`/books/${id}/read`);
+          await expect(page.getByRole("alert")).toHaveText(
+            "This book or document was not found in your library.",
+          );
+        }
+      }
+    });
+  }
+});
+
 test("scroll layout saves and restores to the stored text", async ({
   page,
   browser,
