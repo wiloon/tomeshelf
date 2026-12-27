@@ -1,11 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  test as base,
-  expect,
-  type Page,
-} from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
 import { holdIdentity, positionPuts } from "./reader-book";
 import { startServer, type TestServer } from "./server";
