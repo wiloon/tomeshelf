@@ -116,6 +116,13 @@ function decodeFragment(hash: string): string {
   }
 }
 
+// Book targets live in the article. An id on the reader chrome, or the
+// article's own id, is not one.
+function fragmentInArticle(article: HTMLElement, id: string): Element | null {
+  if (id === "") return null;
+  return article.querySelector(`#${CSS.escape(id)}`);
+}
+
 function availableArticleWidth(article: HTMLElement): number {
   const host = article.parentElement;
   return host?.clientWidth ?? window.innerWidth;
@@ -231,7 +238,7 @@ function BookDocument({
         : "address";
     const fragmentId = hash ? decodeFragment(hash) : "";
     const fragmentTarget = fragmentId
-      ? document.getElementById(fragmentId)
+      ? fragmentInArticle(article, fragmentId)
       : null;
     // Restore and re-layout do not settle a navigation. A token from an older
     // intent is ignored because pendingNavigationToken only returns the current one.
@@ -372,22 +379,25 @@ function BookDocument({
     rememberView,
   ]);
 
-  // A same-document fragment click is placed by the browser and does not
-  // re-run the layout effect. Settle that intent here, after the hash lands.
-  // Back/Forward also arrives through hashchange when only the fragment moves;
-  // popstate has already armed that traversal.
+  // A same-document fragment click is placed by the browser. Settle that
+  // intent here, after the hash lands, and only against this article.
+  // A cross-document Back/Forward can fire hashchange before the destination
+  // renders; that arrival is settled by placement, not by this listener.
   useEffect(() => {
     const onHashChange = () => {
-      const token = pendingNavigationToken(
-        navigationDocumentPath(window.location.href),
+      const rendered = navigationDocumentPath(
+        `/books/${encodeURIComponent(bookId)}/read/${n}`,
       );
+      const addressed = navigationDocumentPath(window.location.href);
+      if (addressed !== rendered) return;
+      const token = pendingNavigationToken(addressed);
       if (token === null) return;
       const fragmentId = decodeFragment(window.location.hash);
-      const fragmentTarget = fragmentId
-        ? document.getElementById(fragmentId)
-        : null;
+      const article = ref.current;
+      const fragmentTarget =
+        fragmentId && article ? fragmentInArticle(article, fragmentId) : null;
       finishNavigationArrival(token, {
-        path: navigationDocumentPath(window.location.href),
+        path: addressed,
         fragment: fragmentId || null,
         fragmentFound: fragmentTarget !== null,
         placed: fragmentTarget ? "fragment" : "start",
@@ -395,7 +405,7 @@ function BookDocument({
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [bookId, n]);
 
   // Links to other documents (or fragments) move within the app and count as
   // an explicit navigation arrival (ADR-0005). Capture phase runs before the

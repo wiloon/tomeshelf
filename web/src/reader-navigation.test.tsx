@@ -94,12 +94,16 @@ const documents: Record<string, string> = {
     "<p>Document One</p>",
     '<a href="two.xhtml#second-target">To two</a>',
     '<a href="two.xhtml#missing">To missing</a>',
+    '<p id="shared">Shared in one</p>',
+    '<a href="two.xhtml#shared">To shared</a>',
+    '<a href="#tomeshelf-content">Jump chrome</a>',
     '<p id="local-target">Local target</p>',
     '<a href="#local-target">Jump local</a>',
     '<p id="other-target">Other target</p>',
     '<a href="#other-target">Jump other</a>',
   ].join(""),
-  "/text/two.xhtml": '<p id="second-target">Document Two</p>',
+  "/text/two.xhtml":
+    '<p id="second-target">Document Two</p><p id="shared">Shared in two</p>',
   "/text/three.xhtml": "<p>Document Three</p>",
 };
 
@@ -135,6 +139,8 @@ if (!HTMLDialogElement.prototype.showModal) {
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
 let failTwo = false;
+let holdPath: string | null = null;
+let releaseHeld: (() => void) | null = null;
 
 afterEach(() => {
   closeMounted?.();
@@ -142,6 +148,9 @@ afterEach(() => {
   for (const stop of stops) stop();
   stops.length = 0;
   failTwo = false;
+  releaseHeld?.();
+  releaseHeld = null;
+  holdPath = null;
   spreadColumns.count = 1;
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -189,6 +198,11 @@ function installFetch(layout: Layout) {
         );
         if (failTwo && path === "/text/two.xhtml") {
           return new Response(null, { status: 500 });
+        }
+        if (holdPath !== null && path === holdPath) {
+          await new Promise<void>((resolve) => {
+            releaseHeld = resolve;
+          });
         }
         const html = documents[path];
         if (html === undefined) return new Response(null, { status: 404 });
@@ -366,6 +380,59 @@ test("a failed load cancels, and the next document still completes", async () =>
   fireEvent.click(order("Next"));
   expect(await screen.findByText("Document Three")).toBeVisible();
   expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+});
+
+test("a hash change ignores reader chrome and a document that is not rendered yet", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Jump chrome" }));
+  await waitFor(() =>
+    expect(seen).toEqual([
+      {
+        outcome: "cancel",
+        reason: "missing-fragment",
+        source: "link",
+        destination: {
+          path: read(1),
+          fragment: "tomeshelf-content",
+          at: "start",
+        },
+      },
+    ]),
+  );
+
+  seen.length = 0;
+  setNavigationIntent("move", `${read(2)}#shared`, {
+    source: "link",
+    force: true,
+  });
+  History.prototype.replaceState.call(
+    window.history,
+    window.history.state,
+    "",
+    `${read(2)}#shared`,
+  );
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(seen).toEqual([]);
+  // Drop the probe and restore the address the reader is actually showing.
+  setNavigationIntent("move", window.location.href);
+  seen.length = 0;
+  History.prototype.replaceState.call(
+    window.history,
+    window.history.state,
+    "",
+    read(1),
+  );
+
+  holdPath = "/text/two.xhtml";
+  fireEvent.click(screen.getByRole("link", { name: "To shared" }));
+  expect(seen).toEqual([]);
+  releaseHeld?.();
+  releaseHeld = null;
+  holdPath = null;
+  expect(await screen.findByText("Shared in two")).toBeVisible();
+  expect(seen).toEqual([complete("link", read(2), { fragment: "shared" })]);
 });
 
 test("a pages turn inside a document reports both directions and the spread it showed", async () => {
