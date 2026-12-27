@@ -104,6 +104,36 @@ WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username));
 SELECT catalog_books.id FROM users CROSS JOIN catalog_books
 WHERE users.username = sqlc.arg(username) AND catalog_books.id = sqlc.arg(book_id);
 
+-- name: InsertLocationHistory :exec
+INSERT INTO location_history (user_id, book_id, locator, source, accepted_at)
+SELECT id, sqlc.arg(book_id), sqlc.arg(locator), sqlc.arg(source), sqlc.arg(accepted_at)
+FROM users WHERE username = sqlc.arg(username);
+
+-- name: AdvanceLocationHistorySequence :execrows
+INSERT INTO location_history_tabs (user_id, book_id, tab_id, highest_sequence)
+SELECT id, sqlc.arg(book_id), sqlc.arg(tab_id), sqlc.arg(sequence)
+FROM users WHERE username = sqlc.arg(username)
+ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
+    highest_sequence = excluded.highest_sequence
+WHERE excluded.highest_sequence > location_history_tabs.highest_sequence;
+
+-- name: ListLocationHistory :many
+SELECT write_order, locator, source, accepted_at
+FROM location_history
+WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+  AND book_id = sqlc.arg(book_id)
+ORDER BY write_order DESC
+LIMIT sqlc.arg(max_entries);
+
+-- name: PruneLocationHistory :exec
+DELETE FROM location_history WHERE write_order IN (
+    SELECT entry.write_order FROM location_history AS entry
+    WHERE entry.user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+      AND entry.book_id = sqlc.arg(book_id)
+    ORDER BY entry.write_order DESC
+    LIMIT -1 OFFSET sqlc.arg(retain_count)
+);
+
 -- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,

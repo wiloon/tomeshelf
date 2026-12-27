@@ -32,6 +32,35 @@ func (q *Queries) AccountUsername(ctx context.Context, id int64) (string, error)
 	return username, err
 }
 
+const advanceLocationHistorySequence = `-- name: AdvanceLocationHistorySequence :execrows
+INSERT INTO location_history_tabs (user_id, book_id, tab_id, highest_sequence)
+SELECT id, ?1, ?2, ?3
+FROM users WHERE username = ?4
+ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
+    highest_sequence = excluded.highest_sequence
+WHERE excluded.highest_sequence > location_history_tabs.highest_sequence
+`
+
+type AdvanceLocationHistorySequenceParams struct {
+	BookID   string
+	TabID    string
+	Sequence int64
+	Username string
+}
+
+func (q *Queries) AdvanceLocationHistorySequence(ctx context.Context, arg AdvanceLocationHistorySequenceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceLocationHistorySequence,
+		arg.BookID,
+		arg.TabID,
+		arg.Sequence,
+		arg.Username,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const bookFileNamed = `-- name: BookFileNamed :one
 SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?)
 `
@@ -351,6 +380,31 @@ func (q *Queries) InsertFirstUser(ctx context.Context, arg InsertFirstUserParams
 	return id, err
 }
 
+const insertLocationHistory = `-- name: InsertLocationHistory :exec
+INSERT INTO location_history (user_id, book_id, locator, source, accepted_at)
+SELECT id, ?1, ?2, ?3, ?4
+FROM users WHERE username = ?5
+`
+
+type InsertLocationHistoryParams struct {
+	BookID     string
+	Locator    string
+	Source     string
+	AcceptedAt int64
+	Username   string
+}
+
+func (q *Queries) InsertLocationHistory(ctx context.Context, arg InsertLocationHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, insertLocationHistory,
+		arg.BookID,
+		arg.Locator,
+		arg.Source,
+		arg.AcceptedAt,
+		arg.Username,
+	)
+	return err
+}
+
 const insertMember = `-- name: InsertMember :one
 INSERT INTO users (username, password_hash) VALUES (?, ?)
 ON CONFLICT (username) DO NOTHING
@@ -582,6 +636,77 @@ func (q *Queries) ListCatalogBooks(ctx context.Context, username string) ([]List
 		return nil, err
 	}
 	return items, nil
+}
+
+const listLocationHistory = `-- name: ListLocationHistory :many
+SELECT write_order, locator, source, accepted_at
+FROM location_history
+WHERE user_id = (SELECT id FROM users WHERE username = ?1)
+  AND book_id = ?2
+ORDER BY write_order DESC
+LIMIT ?3
+`
+
+type ListLocationHistoryParams struct {
+	Username   string
+	BookID     string
+	MaxEntries int64
+}
+
+type ListLocationHistoryRow struct {
+	WriteOrder int64
+	Locator    string
+	Source     string
+	AcceptedAt int64
+}
+
+func (q *Queries) ListLocationHistory(ctx context.Context, arg ListLocationHistoryParams) ([]ListLocationHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLocationHistory, arg.Username, arg.BookID, arg.MaxEntries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLocationHistoryRow
+	for rows.Next() {
+		var i ListLocationHistoryRow
+		if err := rows.Scan(
+			&i.WriteOrder,
+			&i.Locator,
+			&i.Source,
+			&i.AcceptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pruneLocationHistory = `-- name: PruneLocationHistory :exec
+DELETE FROM location_history WHERE write_order IN (
+    SELECT entry.write_order FROM location_history AS entry
+    WHERE entry.user_id = (SELECT id FROM users WHERE username = ?1)
+      AND entry.book_id = ?2
+    ORDER BY entry.write_order DESC
+    LIMIT -1 OFFSET ?3
+)
+`
+
+type PruneLocationHistoryParams struct {
+	Username    string
+	BookID      string
+	RetainCount int64
+}
+
+func (q *Queries) PruneLocationHistory(ctx context.Context, arg PruneLocationHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, pruneLocationHistory, arg.Username, arg.BookID, arg.RetainCount)
+	return err
 }
 
 const putReadingSettings = `-- name: PutReadingSettings :execrows

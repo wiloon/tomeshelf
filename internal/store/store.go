@@ -51,7 +51,7 @@ func Migrations() fs.FS {
 type Store struct {
 	db *sql.DB
 	q  *dbq.Queries
-	// Now is the clock for sessions, imports and accepted reading position saves.
+	// Now is the clock for sessions, imports, resume saves and location history.
 	Now func() time.Time
 }
 
