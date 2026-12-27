@@ -185,6 +185,17 @@ export function pendingNavigationToken(path: string): number | null {
   return pending.token;
 }
 
+// Where the pending move opens this document. A fragment is placed on its
+// own. Nothing pending leaves placement to the caller. Does not consume it,
+// so cancelling the move discards the placement with it.
+export function pendingNavigationAt(path: string): "start" | "end" | null {
+  if (!pending || pending.destination.path !== path) return null;
+  if (pending.destination.fragment !== null) return null;
+  if (pending.destination.at === "end") return "end";
+  if (pending.destination.at === "start") return "start";
+  return null;
+}
+
 // Settles `token` when this placement is the one it addressed. A different
 // token, document or fragment leaves the newer intent pending.
 export function finishNavigationArrival(

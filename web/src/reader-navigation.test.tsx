@@ -54,6 +54,7 @@ vi.mock("./spread-layout", () => {
     },
   };
 });
+
 import { App } from "./app";
 import {
   type NavigationReport,
@@ -220,8 +221,8 @@ function installFetch(layout: Layout) {
   );
 }
 
-function open(layout: Layout) {
-  window.history.replaceState(null, "", read(1));
+function open(layout: Layout, n = 1) {
+  window.history.replaceState(null, "", read(n));
   installFetch(layout);
   const history = createBrowserHistory();
   const view = render(<App router={createAppRouter(history)} />);
@@ -568,6 +569,30 @@ test("a pages turn inside a document reports both directions and the spread it s
       );
     expect(puts.length).toBeGreaterThan(0);
   });
+});
+
+test("a failed backward pages turn does not place the next contents jump at the end", async () => {
+  failedDocuments.add("/text/one.xhtml");
+  const seen = reports();
+  open("pages", 2);
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  fireEvent.click(order("Previous", "button"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This document could not be loaded",
+  );
+  expect(seen).toEqual([
+    {
+      outcome: "cancel",
+      reason: "failed-load",
+      source: "turn",
+      direction: "previous",
+      destination: { path: read(1), fragment: null, at: "end" },
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Contents" }));
+  fireEvent.click(screen.getByRole("link", { name: "Three" }));
+  expect(await screen.findByText("Document Three")).toBeVisible();
+  expect(seen[1]).toEqual(complete("contents", read(3)));
 });
 
 test("pages turns complete at the next document's start and the previous document's end", async () => {

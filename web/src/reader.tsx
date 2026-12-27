@@ -23,6 +23,7 @@ import {
   cancelNavigationLoad,
   finishNavigationArrival,
   navigationDocumentPath,
+  pendingNavigationAt,
   pendingNavigationToken,
   reportResolvedTurn,
   retainPendingTraversal,
@@ -49,8 +50,6 @@ import type { Turn } from "./pages";
 import {
   attachPagesController,
   type PagesController,
-  setPagesArrive,
-  takePagesArrive,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
 import type { Locator, PagesRestore } from "./position";
@@ -237,6 +236,10 @@ function BookDocument({
       : atThisDocument
         ? takeNavigationIntent()
         : "address";
+    const arrive =
+      navigationToken !== null
+        ? pendingNavigationAt(navigationDocumentPath(window.location.href))
+        : null;
     const fragmentId = hash ? decodeFragment(hash) : "";
     const fragmentTarget = fragmentId
       ? fragmentInArticle(article, fragmentId)
@@ -318,15 +321,12 @@ function BookDocument({
     withoutCapture(() => {
       if (pending) {
         applyRestore(article, pending);
-      } else {
-        const arrive = takePagesArrive();
-        if (fragmentTarget) {
-          controller.showElement(fragmentTarget);
-          placed = "fragment";
-        } else if (arrive === "end") {
-          controller.showEnd();
-          placed = "end";
-        }
+      } else if (fragmentTarget) {
+        controller.showElement(fragmentTarget);
+        placed = "fragment";
+      } else if (arrive === "end") {
+        controller.showEnd();
+        placed = "end";
       }
       markProgrammatic();
       updateEdges();
@@ -1025,7 +1025,6 @@ function BookReader() {
   const onExhausted = (direction: Turn) => {
     if (direction === "next" && n < readingOrder.length) {
       flushDeparting();
-      setPagesArrive("start");
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n + 1}`,
@@ -1037,7 +1036,6 @@ function BookReader() {
       });
     } else if (direction === "previous" && n > 1) {
       flushDeparting();
-      setPagesArrive("end");
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n - 1}`,
