@@ -4,6 +4,7 @@ import {
   Link,
   useLocation,
   useNavigate,
+  useRouter,
 } from "@tanstack/react-router";
 import {
   type FocusEvent,
@@ -22,6 +23,7 @@ import { keepingAnchor } from "./anchor";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
+  isLatestNavigation,
   navigationDocumentPath,
   pendingNavigationAt,
   pendingNavigationToken,
@@ -51,7 +53,7 @@ import {
   type PagesController,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
-import type { Locator, PagesRestore } from "./position";
+import type { Locator, LocatorPlacement, PagesRestore } from "./position";
 import { fetchPosition } from "./position-api";
 import {
   applyToPage,
@@ -164,6 +166,7 @@ function BookDocument({
   withoutCapture,
   markProgrammatic,
   noteArrival,
+  recoverDeparture,
   flushDeparting,
   onMove,
   rememberView,
@@ -176,10 +179,11 @@ function BookDocument({
   layout: Layout;
   pagesRef: RefObject<PagesController | null>;
   restore: Locator | null;
-  applyRestore: (content: HTMLElement, locator: Locator) => void;
+  applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
   noteArrival: (kind: "restore" | "address" | "move") => void;
+  recoverDeparture: (token: number) => void;
   flushDeparting: () => void;
   onMove: (direction?: Turn) => void;
   rememberView: () => void;
@@ -191,7 +195,8 @@ function BookDocument({
 }) {
   const ref = useRef<HTMLElement>(null);
   const navigate = useNavigate();
-  const hash = useLocation({ select: (location) => location.hash });
+  const { hash, state } = useLocation();
+  const { history } = useRouter();
   const { bookId, readingOrder, n } = place;
   const { settings } = useReadingSettings();
   const textWidthRem = useRef(settings.width);
@@ -223,41 +228,50 @@ function BookDocument({
     onSpreadRef.current(null, layout !== "pages");
     renderDocument(article, html, { bookId, readingOrder, n });
 
-    const pending = restoreRef.current;
     // The router may update the URL before this document's route params; only
     // consume a move intent when the address already names this document.
-    const atThisDocument = readingNFromLocation() === n;
-    const navigationToken = atThisDocument
-      ? pendingNavigationToken(navigationDocumentPath(window.location.href))
-      : null;
-    const kind = pending
+    // The router can render a hash-only push before the browser URL updates.
+    history.flush();
+    const path = navigationDocumentPath(window.location.href);
+    const fragmentId = decodeFragment(hash);
+    const atThisAddress =
+      path.replace(/\/$/, "") ===
+        navigationDocumentPath(
+          `/books/${encodeURIComponent(bookId)}/read/${n}`,
+        ) &&
+      state.__TSR_key === window.history.state?.__TSR_key &&
+      fragmentId === decodeFragment(window.location.hash);
+    const navigationToken = atThisAddress ? pendingNavigationToken(path) : null;
+    const pending = navigationToken === null ? restoreRef.current : null;
+    let kind = pending
       ? "restore"
-      : atThisDocument
+      : atThisAddress
         ? takeNavigationIntent()
         : "address";
-    const arrive =
-      navigationToken !== null
-        ? pendingNavigationAt(navigationDocumentPath(window.location.href))
-        : null;
-    const fragmentId = hash ? decodeFragment(hash) : "";
+    const arrive = navigationToken !== null ? pendingNavigationAt(path) : null;
     const fragmentTarget = fragmentId
       ? fragmentInArticle(article, fragmentId)
       : null;
     // Restore and re-layout do not settle a navigation. A token from an older
     // intent is ignored because pendingNavigationToken only returns the current one.
     const settle = (placed: "start" | "end" | "fragment") => {
-      if (kind === "restore" || navigationToken === null) return;
-      finishNavigationArrival(navigationToken, {
-        path: navigationDocumentPath(window.location.href),
-        fragment: fragmentId || null,
-        fragmentFound: fragmentTarget !== null,
-        placed,
-      });
+      if (!atThisAddress) return;
+      if (navigationToken !== null) {
+        const outcome = finishNavigationArrival(navigationToken, {
+          path,
+          fragment: fragmentId || null,
+          fragmentFound: fragmentTarget !== null,
+          placed,
+        });
+        if (outcome === "cancel") recoverDeparture(navigationToken);
+        if (outcome !== "complete") return;
+      }
+      noteArrival(kind);
     };
 
     if (layout !== "pages") {
       if (pending) {
-        applyRestore(article, pending);
+        if (applyRestore(article, pending) === "unresolved") kind = "address";
       } else {
         withoutCapture(() => {
           if (fragmentTarget) {
@@ -267,7 +281,6 @@ function BookDocument({
           }
         });
       }
-      noteArrival(kind);
       settle(fragmentTarget ? "fragment" : "start");
       return;
     }
@@ -303,6 +316,7 @@ function BookDocument({
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
       onMove: (direction) => {
+        if (!active) return;
         onMoveRef.current(direction);
         // An alignment can place the marker without moving scrollLeft.
         reportSpread();
@@ -319,7 +333,7 @@ function BookDocument({
     let placed: "start" | "end" | "fragment" = "start";
     withoutCapture(() => {
       if (pending) {
-        applyRestore(article, pending);
+        if (applyRestore(article, pending) === "unresolved") kind = "address";
       } else if (fragmentTarget) {
         controller.showElement(fragmentTarget);
         placed = "fragment";
@@ -330,7 +344,6 @@ function BookDocument({
       markProgrammatic();
       updateEdges();
     });
-    noteArrival(kind);
     settle(placed);
 
     article.addEventListener("scroll", updateEdges, { passive: true });
@@ -370,41 +383,17 @@ function BookDocument({
     readingOrder,
     n,
     hash,
+    state.__TSR_key,
+    history,
     layout,
     pagesRef,
     applyRestore,
     withoutCapture,
     markProgrammatic,
     noteArrival,
+    recoverDeparture,
     rememberView,
   ]);
-
-  // A native hash change can arrive before the router updates. Settle it
-  // only against this article. After a cross-document traversal, placement
-  // settles the intent when the destination renders.
-  useEffect(() => {
-    const onHashChange = () => {
-      const rendered = navigationDocumentPath(
-        `/books/${encodeURIComponent(bookId)}/read/${n}`,
-      );
-      const addressed = navigationDocumentPath(window.location.href);
-      if (addressed !== rendered) return;
-      const token = pendingNavigationToken(addressed);
-      if (token === null) return;
-      const fragmentId = decodeFragment(window.location.hash);
-      const article = ref.current;
-      const fragmentTarget =
-        fragmentId && article ? fragmentInArticle(article, fragmentId) : null;
-      finishNavigationArrival(token, {
-        path: addressed,
-        fragment: fragmentId || null,
-        fragmentFound: fragmentTarget !== null,
-        placed: fragmentTarget ? "fragment" : "start",
-      });
-    };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, [bookId, n]);
 
   // Links to other documents (or fragments) move within the app and count as
   // an explicit navigation arrival (ADR-0005). Capture phase runs before the
@@ -442,15 +431,11 @@ function BookDocument({
         event.preventDefault();
         // The router gives each push its own history key and places the
         // fragment through the reader's scroll or pages layout effect.
-        void navigate(
-          fragmentLink
-            ? {
-                href: `${target.pathname}${target.search}${target.hash}`,
-                hashScrollIntoView: false,
-                resetScroll: false,
-              }
-            : { href },
-        );
+        void navigate({
+          href: `${target.pathname}${target.search}${target.hash}`,
+          hashScrollIntoView: false,
+          resetScroll: false,
+        });
       }
     };
     article.addEventListener("click", onClick, true);
@@ -466,6 +451,7 @@ function BookDocument({
 function TableOfContents({
   open,
   onClose,
+  onCurrentEntry,
   flushDeparting,
   bookId,
   readingOrder,
@@ -473,6 +459,7 @@ function TableOfContents({
 }: {
   open: boolean;
   onClose: () => void;
+  onCurrentEntry: () => void;
   flushDeparting: () => void;
   bookId: string;
   readingOrder: ManifestLink[];
@@ -497,8 +484,11 @@ function TableOfContents({
     event.preventDefault();
     ref.current?.close();
     flushDeparting();
-    setNavigationIntent("move", href, { source: "contents" });
-    void navigate({ href });
+    if (setNavigationIntent("move", href, { source: "contents" }) === null) {
+      onCurrentEntry();
+      return;
+    }
+    void navigate({ href, hashScrollIntoView: false, resetScroll: false });
   };
 
   const list = (entries: ManifestLink[], nested = false) => (
@@ -752,6 +742,7 @@ export function ReaderPage() {
 }
 
 function BookReader() {
+  const routerHref = useLocation({ select: (location) => location.href });
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
@@ -785,6 +776,7 @@ function BookReader() {
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
+  const [placementKey, setPlacementKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const pagesRef = useRef<PagesController | null>(null);
@@ -852,6 +844,7 @@ function BookReader() {
     };
   }, []);
   const {
+    getDeparture,
     applyRestore,
     withoutCapture,
     syncLocator,
@@ -876,10 +869,40 @@ function BookReader() {
           ? null
           : durablePosition.data,
   });
+  const rollback = useRef<{
+    address: string;
+    locator: Locator;
+    token: number;
+  } | null>(null);
+  const recoverDeparture = useCallback(
+    (token: number) => {
+      const { address, locator } = getDeparture();
+      if (!locator) return;
+      const failedAddress = window.location.href;
+      queueMicrotask(() => {
+        if (
+          !isLatestNavigation(token) ||
+          window.location.href !== failedAddress
+        )
+          return;
+        rollback.current = { address, locator, token };
+        const url = new URL(address);
+        void navigate({
+          href: url.pathname + url.search + url.hash,
+          replace: true,
+          hashScrollIntoView: false,
+          resetScroll: false,
+        });
+      });
+    },
+    [getDeparture, navigate],
+  );
   const applyRestoreOnce = useCallback(
     (content: HTMLElement, locator: Locator) => {
-      applyRestore(content, locator);
+      const placement = applyRestore(content, locator);
+      rollback.current = null;
       setRestore(null);
+      return placement;
     },
     [applyRestore],
   );
@@ -898,13 +921,20 @@ function BookReader() {
     `/books/${encodeURIComponent(id)}/read/${n}`,
   );
   const failedToken =
-    n > 0 && (manifest.isError || doc.isError)
+    n > 0 && (manifest.isError || doc.isError || (manifest.isSuccess && !href))
       ? pendingNavigationToken(requestedPath)
       : null;
   useEffect(() => {
-    if (failedToken === null) return;
-    cancelNavigationLoad(requestedPath, failedToken);
-  }, [failedToken, requestedPath]);
+    if (
+      failedToken !== null &&
+      requestedPath === navigationDocumentPath(window.location.href) &&
+      cancelNavigationLoad(requestedPath, failedToken)
+    ) {
+      // Losing the whole book also makes the departure unavailable.
+      if (!manifest.isSuccess) return;
+      recoverDeparture(failedToken);
+    }
+  }, [failedToken, manifest.isSuccess, recoverDeparture, requestedPath]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
@@ -1069,8 +1099,16 @@ function BookReader() {
   }
 
   const pages = settings.layout === "pages";
+  const recovery = rollback.current;
+  const requestedRestore =
+    recovery?.address === new URL(routerHref, window.location.href).href &&
+    isLatestNavigation(recovery.token)
+      ? recovery.locator
+      : restore;
   const restoreToApply =
-    restore && sameHref(restore.href, href ?? "") ? restore : null;
+    requestedRestore && sameHref(requestedRestore.href, href ?? "")
+      ? requestedRestore
+      : null;
   // A resume restore waits for settings to settle so a saved scroll layout is
   // not painted as pages first (ADR-0005). Ordinary opens do not wait.
   const waitingForRestore = Boolean(restoreToApply) && !loadSettled;
@@ -1215,6 +1253,7 @@ function BookReader() {
       {doc.isPending && <p role="status">Loading…</p>}
       {showDocument && (
         <BookDocument
+          key={placementKey}
           html={doc.data}
           place={{ bookId: id, readingOrder: manifest.data.readingOrder, n }}
           layout={settings.layout}
@@ -1224,6 +1263,7 @@ function BookReader() {
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}
           noteArrival={noteArrival}
+          recoverDeparture={recoverDeparture}
           flushDeparting={flushDeparting}
           onMove={(direction) => {
             recordMove();
@@ -1281,6 +1321,7 @@ function BookReader() {
       <TableOfContents
         open={contentsOpen}
         onClose={() => setContentsOpen(false)}
+        onCurrentEntry={() => setPlacementKey((key) => key + 1)}
         flushDeparting={flushDeparting}
         bookId={id}
         readingOrder={manifest.data.readingOrder}

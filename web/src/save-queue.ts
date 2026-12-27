@@ -3,6 +3,8 @@ export type SaveStatus = "saved" | "saving" | "failed";
 export type SaveQueue<T> = {
   // Records the current value and saves it once the debounce has passed.
   change: (value: T) => void;
+  // Sends the unsent departure before any later change, even behind an in-flight save.
+  depart: () => void;
   // The page became hidden: a pending save skips the rest of its debounce,
   // but still waits for a save in flight.
   hidden: () => void;
@@ -33,7 +35,9 @@ export function createSaveQueue<T>({
   onStatus?: (status: SaveStatus) => void;
 }): SaveQueue<T> {
   let disposed = false;
-  let current: T | undefined;
+  type Entry = { value: T };
+  let current: Entry | undefined;
+  const departures: Entry[] = [];
   let pending = false;
   // Unlike pending, this is not restored by a failed send.
   let unsent = false;
@@ -72,11 +76,11 @@ export function createSaveQueue<T>({
     timer = undefined;
   };
 
-  const finished = (ok: boolean) => {
+  const finished = (entry: Entry, ok: boolean) => {
     if (disposed) return;
     inFlight--;
-    failed = !ok;
-    if (!ok) {
+    if (entry === current) failed = !ok;
+    if (!ok && entry === current) {
       // Keep the value pending so hide/pagehide and the next change resend it,
       // without retrying in a tight loop here.
       pending = true;
@@ -89,33 +93,35 @@ export function createSaveQueue<T>({
       report();
       return;
     }
-    if (timer === undefined && ok) {
+    if (departures.length > 0 || (timer === undefined && (ok || unsent))) {
       sendIfFree();
     }
     report();
   };
 
-  const sendNow = () => {
-    pending = false;
-    unsent = false;
+  const sendNow = (entry: Entry) => {
+    if (entry === current) {
+      pending = false;
+      unsent = false;
+    }
     inFlight++;
-    const sent = send(current as T).then(
-      () => finished(true),
-      () => finished(false),
+    const sent = send(entry.value).then(
+      () => finished(entry, true),
+      () => finished(entry, false),
     );
     active.add(sent);
     void sent.then(() => active.delete(sent));
   };
 
   const sendIfFree = () => {
-    if (pending && inFlight === 0) {
-      sendNow();
-    }
+    if (inFlight > 0) return;
+    const entry = departures.shift() ?? (pending ? current : undefined);
+    if (entry) sendNow(entry);
   };
 
   return {
     change(value) {
-      current = value;
+      current = { value };
       pending = true;
       unsent = true;
       stopTimer();
@@ -126,11 +132,23 @@ export function createSaveQueue<T>({
       }, delay);
       report();
     },
+    depart() {
+      if (!unsent || !current) return;
+      stopTimer();
+      departures.push(current);
+      pending = false;
+      unsent = false;
+      sendIfFree();
+      report();
+    },
     async flush() {
       stopTimer();
-      while (!disposed && (unsent || active.size > 0)) {
+      while (
+        !disposed &&
+        (unsent || departures.length > 0 || active.size > 0)
+      ) {
         stopTimer();
-        if (unsent && inFlight === 0) sendNow();
+        if (unsent || departures.length > 0) sendIfFree();
         await Promise.all(active);
       }
       report();
@@ -145,13 +163,13 @@ export function createSaveQueue<T>({
     },
     pagehide() {
       stopTimer();
-      if (!pending) {
-        return;
-      }
-      if (inFlight > 0) {
+      const entries = departures.splice(0);
+      if (pending && current) entries.push(current);
+      if (entries.length === 0) return;
+      if (inFlight + entries.length > 1) {
         overlapped = true;
       }
-      sendNow();
+      for (const entry of entries) sendNow(entry);
       report();
     },
     retry() {
@@ -165,6 +183,7 @@ export function createSaveQueue<T>({
     status,
     dispose() {
       disposed = true;
+      departures.length = 0;
       pending = false;
       stopTimer();
     },

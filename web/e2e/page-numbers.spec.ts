@@ -500,11 +500,10 @@ for (const scenario of ["success", "failure", "resize"] as const) {
       await expect(pageNumbers(page)).toHaveCount(0);
       await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
     } else if (scenario === "failure") {
-      await expect(
-        page.getByText("This document could not be loaded. Please try again."),
-      ).toBeVisible();
-      await expect(pageNumbers(page)).toHaveCount(0);
-      await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/read\/1$/);
+      await expect(article(page)).toContainText("Document One");
+      await numbers(page);
+      await expect(nav(page).getByRole("progressbar")).toBeVisible();
     } else {
       await expect(article(page)).toContainText("Document Two");
       await numbers(page);

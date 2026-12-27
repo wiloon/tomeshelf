@@ -203,7 +203,7 @@ function pagesAt(spreadStartKey: number): PagesRestore & {
     progression: () => 0,
     prepareProgression: () => {},
     progressionOf: () => 0,
-    showCharacter: () => {},
+    showCharacter: () => true,
     showProgression: () => {},
     clicked: () => null,
     applyClicked: vi.fn<(node: Text, offset: number) => void>(),

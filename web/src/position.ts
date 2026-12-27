@@ -570,28 +570,33 @@ export function resolveLocator(
   );
 }
 
-// Restores a Locator: the spread start first, then, in the pages layout, its
-// clicked character, which keeps its line on the spread (ADR-0005).
+export type LocatorPlacement = "restored" | "unresolved";
+
+// Restores the viewing anchor before applying the Pages clicked character.
 export function applyLocator(
   content: HTMLElement,
   locator: Locator,
   layout: Layout,
   pages?: PagesRestore,
-): void {
+): LocatorPlacement {
+  if (layout === "pages" && !pages) return "unresolved";
   const resolved = resolveLocator(content, locator, layout, pages);
-  if (resolved) {
-    applyResolvedPosition(content, resolved, layout, pages);
+  if (!resolved) return "unresolved";
+  if (!applyResolvedPosition(content, resolved, layout, pages)) {
+    const progression = locator.locations.progression;
+    if (progression === undefined) return "unresolved";
+    applyResolvedPosition(
+      content,
+      { kind: "progression", progression },
+      layout,
+      pages,
+    );
   }
-  if (layout !== "pages" || !pages) {
-    return;
+  if (layout === "pages" && pages) {
+    const clicked = resolveClicked(content, locator, pages.spreadStartKey());
+    if (clicked) pages.applyClicked(clicked.node, clicked.offset);
   }
-  // The spread start the reader now shows, whether the anchor resolved by
-  // character or by progression.
-  const start = resolved ? pages.spreadStartKey() : null;
-  const clicked = resolveClicked(content, locator, start);
-  if (clicked) {
-    pages.applyClicked(clicked.node, clicked.offset);
-  }
+  return "restored";
 }
 
 export type PagesRestore = {
@@ -602,7 +607,7 @@ export type PagesRestore = {
   // The progression restoring the character would give (ADR-0005 Quote).
   progressionOf: (node: Text, offset: number) => number;
   // Shows the spread holding the character.
-  showCharacter: (node: Text, offset: number) => void;
+  showCharacter: (node: Text, offset: number) => boolean;
   showProgression: (progression: number) => void;
   // The clicked character (ADR-0005 Clicked character), or null.
   clicked: () => CharacterPoint | null;
@@ -619,14 +624,13 @@ export function applyResolvedPosition(
   resolved: ResolvedPosition,
   layout: Layout,
   pages?: PagesRestore,
-): void {
+): boolean {
   if (layout === "pages" && pages) {
     if (resolved.kind === "character") {
-      pages.showCharacter(resolved.node, resolved.offset);
-    } else {
-      pages.showProgression(resolved.progression);
+      return pages.showCharacter(resolved.node, resolved.offset);
     }
-    return;
+    pages.showProgression(resolved.progression);
+    return true;
   }
   if (resolved.kind === "character") {
     const box = charBox(resolved.node, resolved.offset);
@@ -634,10 +638,11 @@ export function applyResolvedPosition(
       top: window.scrollY + box.top,
       behavior: "instant",
     });
-    return;
+    return true;
   }
   window.scrollTo({
     top: scrollYForProgression(content, resolved.progression),
     behavior: "instant",
   });
+  return true;
 }
