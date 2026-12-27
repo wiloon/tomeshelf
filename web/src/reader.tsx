@@ -25,6 +25,7 @@ import {
   navigationDocumentPath,
   pendingNavigationToken,
   reportResolvedTurn,
+  retainPendingTraversal,
   setNavigationIntent,
   takeNavigationIntent,
 } from "./navigation-intent";
@@ -435,7 +436,11 @@ function BookDocument({
       }
       if (href.startsWith("#")) {
         flushDeparting();
-        setNavigationIntent("move", href, { force: true, source: "link" });
+        const token = setNavigationIntent("move", href, {
+          force: true,
+          source: "link",
+        });
+        if (token !== null) retainPendingTraversal(token);
         return;
       }
       if (!href.startsWith("/books/")) {
@@ -650,7 +655,10 @@ function ScrollOrderNav({
           to="/books/$id/read/$n"
           params={{ id, n: String(n - 1) }}
           className="reading-order-control"
-          onClick={(event) => onNavigate(event.currentTarget.href)}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            onNavigate(event.currentTarget.href);
+          }}
         >
           Previous
         </Link>
@@ -664,7 +672,10 @@ function ScrollOrderNav({
           to="/books/$id/read/$n"
           params={{ id, n: String(n + 1) }}
           className="reading-order-control"
-          onClick={(event) => onNavigate(event.currentTarget.href)}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            onNavigate(event.currentTarget.href);
+          }}
         >
           Next
         </Link>

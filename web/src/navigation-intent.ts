@@ -127,6 +127,7 @@ export function navigationDocumentPath(href: string): string {
 // `force` keeps the mark when the router has already updated the address
 // before the click handler runs (article links in capture/bubble order).
 // `source` arms a completion for that navigation. A direct address has none.
+// Returns the completion token when one was armed.
 export function setNavigationIntent(
   kind: NavigationKind,
   href?: string,
@@ -136,7 +137,7 @@ export function setNavigationIntent(
     direction?: Turn;
     at?: "start" | "end";
   },
-) {
+): number | null {
   if (
     !opts?.force &&
     href !== undefined &&
@@ -145,19 +146,22 @@ export function setNavigationIntent(
     intent = "address";
     target = null;
     supersede();
-    return;
+    return null;
   }
   intent = kind;
   target = href === undefined ? null : place(href);
   supersede();
   if (kind === "move" && href !== undefined && opts?.source) {
+    const token = ++tokenSeq;
     pending = {
-      token: ++tokenSeq,
+      token,
       source: opts.source,
       direction: opts.direction,
       destination: destinationOf(href, opts.at ?? "start"),
     };
+    return token;
   }
+  return null;
 }
 
 export function takeNavigationIntent(): NavigationKind {
@@ -232,25 +236,46 @@ export function cancelNavigationLoad(href: string): void {
   emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
 }
 
-function samePlace(
-  a: NavigationDestination,
-  b: NavigationDestination,
-): boolean {
-  return a.path === b.path && a.fragment === b.fragment;
+// A fragment click lets the browser change the URL. jsdom then fires
+// popstate for that click two tasks later: the navigation, then the event.
+// The token marks that popstate as the click's own navigation. A timer
+// queued during the click runs before those tasks, so the release is queued
+// from a microtask and then one task further. A later Back is not absorbed
+// just because its address matches.
+let ownedTraversal: number | null = null;
+
+function queueNavigationTask(task: () => void): void {
+  if (typeof setImmediate === "function") {
+    setImmediate(task);
+    return;
+  }
+  setTimeout(task, 0);
+}
+
+export function retainPendingTraversal(token: number): void {
+  ownedTraversal = token;
+  queueMicrotask(() => {
+    queueNavigationTask(() => {
+      queueNavigationTask(() => {
+        if (ownedTraversal === token) ownedTraversal = null;
+      });
+    });
+  });
 }
 
 // Back/Forward, including a fragment-only one. Capture runs before the
 // router's bubble listener, so the intent is pending when placement runs.
 // The move mark is left alone: traversal keeps today's arrival save.
-// A popstate whose address is already the pending intent is that intent
-// arriving (a fragment click updates the URL this way), not a new traversal.
+// Identity is the owned token, not destination equality: a Back that lands
+// on a pending turn's address is still a traversal.
 export function noteBrowserTraversal(): void {
+  if (pending && ownedTraversal === pending.token) {
+    ownedTraversal = null;
+    return;
+  }
   const destination = isReadingDocument(window.location.href)
     ? destinationOf(window.location.href, "start")
     : null;
-  if (pending && destination && samePlace(pending.destination, destination)) {
-    return;
-  }
   supersede();
   if (!destination) return;
   pending = {

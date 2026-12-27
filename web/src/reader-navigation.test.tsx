@@ -435,6 +435,29 @@ test("a hash change ignores reader chrome and a document that is not rendered ye
   expect(seen).toEqual([complete("link", read(2), { fragment: "shared" })]);
 });
 
+test("a modified scroll click does not arm a turn, so Back stays a traversal", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(order("Next"));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  fireEvent.click(order("Previous"));
+  expect(await screen.findByText("Document One")).toBeVisible();
+  const before = seen.length;
+  fireEvent.click(order("Next"), { ctrlKey: true });
+  expect(window.location.pathname).toBe(read(1));
+  await new Promise<void>((resolve) => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+    window.history.back();
+  });
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(complete("traversal", read(2))),
+  );
+  expect(seen.slice(before).some((report) => report.source === "turn")).toBe(
+    false,
+  );
+});
+
 test("a pages turn inside a document reports both directions and the spread it showed", async () => {
   spreadColumns.count = 3;
   const seen = reports();

@@ -342,6 +342,37 @@ test("browser traversal is not a direct address, including a fragment-only one",
   seen.stop();
 });
 
+test("back is a traversal even when it lands on a pending turn", async () => {
+  const seen = reports();
+  window.history.replaceState(null, "", "/books/1/read/2");
+  window.history.pushState(null, "", "/books/1/read/1");
+  setNavigationIntent("move", "/books/1/read/2", {
+    source: "turn",
+    direction: "next",
+  });
+  await goBack();
+  expect(seen.list[0]).toEqual({
+    outcome: "cancel",
+    reason: "superseded",
+    source: "turn",
+    direction: "next",
+    destination: { path: "/books/1/read/2", fragment: null, at: "start" },
+  });
+  const token = pendingNavigationToken("/books/1/read/2") ?? -1;
+  finishNavigationArrival(token, {
+    path: "/books/1/read/2",
+    fragment: null,
+    fragmentFound: false,
+    placed: "start",
+  });
+  expect(seen.list[1]).toEqual({
+    outcome: "complete",
+    source: "traversal",
+    destination: { path: "/books/1/read/2", fragment: null, at: "start" },
+  });
+  seen.stop();
+});
+
 test("leaving the reader cancels an in-flight move instead of completing it", async () => {
   const seen = reports();
   window.history.replaceState(null, "", "/");
