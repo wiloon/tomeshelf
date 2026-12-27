@@ -360,6 +360,7 @@ test("switching members on one page keeps reading state personal", async ({
     .click();
   await expect(article).toContainText("Document One");
   await page.evaluate(() => window.scrollTo(0, 500));
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   await failedPosition;
   await switchTo("alice", "bob");
   await page.unroute(/\/api\/settings(?:\?.*)?$/);

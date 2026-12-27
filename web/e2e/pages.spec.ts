@@ -1831,7 +1831,7 @@ test("Previous from a document's first spread opens the previous one at the spre
 test("scrollIntoView on a later block makes the line holding the first visible character the spread start", async ({
   page,
 }) => {
-  await resize(page, { width: 1280, height: 765 });
+  await resize(page, { width: 1280, height: 818 });
   const id = await openSpreadBook(page);
   await openSpreads(page, id);
   // Preserve the original fixture page height so the first line is indented.
@@ -2078,15 +2078,17 @@ for (const width of [390, 1280]) {
     await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
     await expectIntact(page, text, "stanza restore");
     const roundTrip = async () => {
-      for (const key of ["ArrowRight", "ArrowLeft"] as const) {
-        const saved = page.waitForResponse(
-          (r) =>
-            r.url().endsWith(`/books/${id}/position`) &&
-            r.request().method() === "PUT",
-        );
-        await turnAndSettle(page, key);
-        expect((await saved).status()).toBe(204);
-      }
+      const saved = page.waitForResponse(
+        (r) =>
+          r.url().endsWith(`/books/${id}/position`) &&
+          r.request().method() === "PUT",
+      );
+      await turnAndSettle(page, "ArrowRight");
+      expect((await saved).status()).toBe(204);
+      await turnAndSettle(page, "ArrowLeft");
+      await expect(
+        page.getByRole("button", { name: "Return to reading position" }),
+      ).toBeVisible();
     };
     await roundTrip();
     await expect.poll(stanzaGap).toBeCloseTo(scrollGap, 0);
@@ -2198,6 +2200,7 @@ test("progression is 1 on the spread ending with the document's last line, and a
   );
   await page.keyboard.press("ArrowLeft");
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   const body = (await saved).postDataJSON() as {
     href: string;
     locations: { progression: number };
@@ -2263,6 +2266,7 @@ test("blank space after the last line gives no extra spread and progression stay
       req.method() === "PUT" && req.url().endsWith(`/books/${id}/position`),
   );
   await turnAndSettle(page, "ArrowRight");
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   const body = (await saved).postDataJSON() as {
     locations: { progression: number };
   };

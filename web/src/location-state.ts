@@ -9,7 +9,7 @@ export type ReadingLocation = {
 export type LocationState = ReadingLocation & { pending?: number };
 
 export type LocationAction =
-  | { kind: "move"; locator: Locator }
+  | { kind: "move"; locator: Locator; temporary?: boolean }
   | { kind: "begin" | "failure" | "cancel"; token: number }
   | { kind: "success"; token: number; locator: Locator }
   | { kind: "return" | "promote" };
@@ -76,12 +76,14 @@ export function transitionLocation(
       if (sameLocation(state.viewing, action.locator)) return settled;
       return { ...settled, viewing: action.locator, mode: "temporary" };
     case "move":
-      return state.mode === "normal"
+      return state.mode === "normal" && !action.temporary
         ? initialLocation(action.locator)
-        : { ...settled, viewing: action.locator };
+        : { ...settled, viewing: action.locator, mode: "temporary" };
     case "return":
       return initialLocation(state.resume);
     case "promote":
-      return initialLocation(state.viewing);
+      return state.mode === "temporary"
+        ? initialLocation(state.viewing)
+        : state;
   }
 }

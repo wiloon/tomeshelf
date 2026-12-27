@@ -282,8 +282,8 @@ for (const layout of ["scroll", "pages"] as const) {
 test("normalized pages preserve text and restore the spread start", async ({
   page,
 }) => {
-  // Keep the fixture’s spread start within a numbered block with the reader controls.
-  await page.setViewportSize({ width: 375, height: 844 });
+  // Leave room for the bottom chrome so the spread starts in a numbered block.
+  await page.setViewportSize({ width: 375, height: 900 });
   const id = await openBook(page, normalizationBook);
   const article = readerArticle(page);
   const text = await article.textContent();
@@ -383,6 +383,7 @@ test("a visible scrolling pre supplies the saved spread anchor", async ({
       response.url().endsWith(`/books/${id}/position`),
   );
   await article.getByRole("link", { name: "Jump to source" }).click();
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   expect((await saved).status()).toBe(204);
   expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
     true,

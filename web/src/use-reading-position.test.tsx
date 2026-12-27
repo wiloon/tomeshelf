@@ -23,6 +23,7 @@ vi.mock("./position-queue", () => ({ usePositionQueue: () => queue }));
 vi.mock("./position", () => ({
   captureLocator: fixtures.capture,
   applyLocator: fixtures.apply,
+  precedesLocator: () => false,
 }));
 vi.mock("./position-recovery", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./position-recovery")>()),
@@ -163,7 +164,7 @@ it("leaving a temporary document preserves the pending ordinary move", () => {
   expect(fixtures.change.mock.calls).toEqual([["book", resume]]);
 });
 
-it("late identity cannot restore a view after an ordinary move", () => {
+it("an early move cannot discard a temporary view awaiting identity", () => {
   fixtures.user = undefined;
   fixtures.raw = stored(viewing, { resume, mode: "temporary" });
   const { result, rerender } = renderHook(() => useReadingPosition(options));
@@ -174,12 +175,12 @@ it("late identity cannot restore a view after an ordinary move", () => {
   fixtures.user = "reader";
   rerender();
   expect(result.current.getLocation()).toMatchObject({
-    viewing: move,
-    resume: move,
-    mode: "normal",
+    viewing,
+    resume,
+    mode: "temporary",
   });
-  expect(fixtures.apply).not.toHaveBeenCalled();
-  expect(fixtures.change).toHaveBeenCalledWith("book", move);
+  expect(fixtures.apply).toHaveBeenCalled();
+  expect(fixtures.change).not.toHaveBeenCalled();
 });
 
 it.each([true, false])(
