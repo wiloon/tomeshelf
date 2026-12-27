@@ -130,6 +130,10 @@ func (s *site) getPosition(w http.ResponseWriter, r *http.Request) {
 // computes total progression and rejects an href outside the reading order.
 // A sequence no newer than the tab's highest is ignored (ADR-0005).
 func (s *site) putPosition(w http.ResponseWriter, r *http.Request) {
+	s.writeLocator(w, r, false)
+}
+
+func (s *site) writeLocator(w http.ResponseWriter, r *http.Request, history bool) {
 	user, ok := s.requireUser(w, r)
 	if !ok {
 		return
@@ -138,10 +142,14 @@ func (s *site) putPosition(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body savePositionJSON
+	var body appendHistoryJSON
+	var target any = &body.savePositionJSON
+	if history {
+		target = &body
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	err := dec.Decode(&body)
+	err := dec.Decode(target)
 	if err == nil {
 		var extra any
 		if end := dec.Decode(&extra); end != io.EOF {
@@ -163,39 +171,36 @@ func (s *site) putPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	total, err := s.books.TotalProgression(r.Context(), id, body.Href, *body.Locations.Progression)
-	switch {
-	case err == nil:
-	case errors.Is(err, store.ErrUnknownBook):
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	case errors.Is(err, library.ErrBadHref):
-		writeError(w, http.StatusBadRequest, "href is not in the reading order")
-		return
-	default:
-		s.apiError(w, err)
-		return
-	}
-
 	p := store.ReadingPosition{
-		Href:             body.Href,
-		Progression:      *body.Locations.Progression,
-		TotalProgression: total,
-		CSSSelector:      body.Locations.CSSSelector,
-		CharacterOffset:  body.Locations.CharacterOffset,
-		Clicked:          toClicked(body.Clicked),
+		Href:            body.Href,
+		Progression:     *body.Locations.Progression,
+		CSSSelector:     body.Locations.CSSSelector,
+		CharacterOffset: body.Locations.CharacterOffset,
+		Clicked:         toClicked(body.Clicked),
 	}
 	if body.Text != nil {
 		p.TextBefore = body.Text.Before
 		p.TextHighlight = body.Text.Highlight
 		p.TextAfter = body.Text.After
 	}
-	_, err = s.books.SaveReadingPosition(r.Context(), user, id, body.TabID, *body.Sequence, p)
+	ctx := r.Context()
+	if history {
+		err = s.books.AppendLocationHistory(ctx, user, id, body.TabID, *body.Sequence, p, body.Source)
+	} else {
+		p.TotalProgression, err = s.books.TotalProgression(ctx, id, p.Href, p.Progression)
+		if err == nil {
+			_, err = s.books.SaveReadingPosition(ctx, user, id, body.TabID, *body.Sequence, p)
+		}
+	}
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrUnknownBook):
 		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, library.ErrBadHref):
+		writeError(w, http.StatusBadRequest, "href is not in the reading order")
+	case errors.Is(err, library.ErrBadHistorySource):
+		writeError(w, http.StatusBadRequest, library.ErrBadHistorySource.Error())
 	default:
 		s.apiError(w, err)
 	}
