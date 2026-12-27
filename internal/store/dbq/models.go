@@ -20,6 +20,15 @@ type CatalogBook struct {
 	Authors string
 }
 
+type LocationHistory struct {
+	WriteOrder int64
+	UserID     int64
+	BookID     string
+	Locator    string
+	Source     string
+	AcceptedAt int64
+}
+
 type ReadingPosition struct {
 	UserID                 int64
 	BookID                 string

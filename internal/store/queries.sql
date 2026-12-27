@@ -104,6 +104,19 @@ WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username));
 SELECT catalog_books.id FROM users CROSS JOIN catalog_books
 WHERE users.username = sqlc.arg(username) AND catalog_books.id = sqlc.arg(book_id);
 
+-- name: InsertLocationHistory :exec
+INSERT INTO location_history (user_id, book_id, locator, source, accepted_at)
+SELECT id, sqlc.arg(book_id), sqlc.arg(locator), sqlc.arg(source), sqlc.arg(accepted_at)
+FROM users WHERE username = sqlc.arg(username);
+
+-- name: ListLocationHistory :many
+SELECT write_order, locator, source, accepted_at
+FROM location_history
+WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+  AND book_id = sqlc.arg(book_id)
+ORDER BY write_order DESC
+LIMIT sqlc.arg(max_entries);
+
 -- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,

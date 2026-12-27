@@ -351,6 +351,31 @@ func (q *Queries) InsertFirstUser(ctx context.Context, arg InsertFirstUserParams
 	return id, err
 }
 
+const insertLocationHistory = `-- name: InsertLocationHistory :exec
+INSERT INTO location_history (user_id, book_id, locator, source, accepted_at)
+SELECT id, ?1, ?2, ?3, ?4
+FROM users WHERE username = ?5
+`
+
+type InsertLocationHistoryParams struct {
+	BookID     string
+	Locator    string
+	Source     string
+	AcceptedAt int64
+	Username   string
+}
+
+func (q *Queries) InsertLocationHistory(ctx context.Context, arg InsertLocationHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, insertLocationHistory,
+		arg.BookID,
+		arg.Locator,
+		arg.Source,
+		arg.AcceptedAt,
+		arg.Username,
+	)
+	return err
+}
+
 const insertMember = `-- name: InsertMember :one
 INSERT INTO users (username, password_hash) VALUES (?, ?)
 ON CONFLICT (username) DO NOTHING
@@ -570,6 +595,56 @@ func (q *Queries) ListCatalogBooks(ctx context.Context, username string) ([]List
 			&i.ImportedAt,
 			&i.TotalProgression,
 			&i.SavedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLocationHistory = `-- name: ListLocationHistory :many
+SELECT write_order, locator, source, accepted_at
+FROM location_history
+WHERE user_id = (SELECT id FROM users WHERE username = ?1)
+  AND book_id = ?2
+ORDER BY write_order DESC
+LIMIT ?3
+`
+
+type ListLocationHistoryParams struct {
+	Username   string
+	BookID     string
+	MaxEntries int64
+}
+
+type ListLocationHistoryRow struct {
+	WriteOrder int64
+	Locator    string
+	Source     string
+	AcceptedAt int64
+}
+
+func (q *Queries) ListLocationHistory(ctx context.Context, arg ListLocationHistoryParams) ([]ListLocationHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLocationHistory, arg.Username, arg.BookID, arg.MaxEntries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLocationHistoryRow
+	for rows.Next() {
+		var i ListLocationHistoryRow
+		if err := rows.Scan(
+			&i.WriteOrder,
+			&i.Locator,
+			&i.Source,
+			&i.AcceptedAt,
 		); err != nil {
 			return nil, err
 		}
