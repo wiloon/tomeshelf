@@ -1,4 +1,5 @@
 import type { Turn } from "./pages";
+import type { Locator } from "./position";
 import type { NavigationKind } from "./use-reading-position";
 
 // How the next document placement should treat its arrival (ADR-0005).
@@ -10,10 +11,11 @@ let target: string | null = null;
 let pending: Pending | null = null;
 let tokenSeq = 0;
 
-export type NavigationSource = "turn" | "contents" | "link" | "traversal";
+export type NavigationSource =
+  "turn" | "contents" | "link" | "traversal" | "return";
 
 export type NavigationCancelReason =
-  "missing-fragment" | "failed-load" | "superseded";
+  "missing-fragment" | "failed-load" | "unresolved-locator" | "superseded";
 
 // The document a navigation addresses, plus the fragment or the start/end
 // the arrival has to reach. A turn that stays in the document names the
@@ -22,7 +24,7 @@ export type NavigationCancelReason =
 export type NavigationDestination = {
   path: string;
   fragment: string | null;
-  at: "start" | "end" | "spread";
+  at: "start" | "end" | "spread" | "locator";
   spreadStart?: number;
 };
 
@@ -43,10 +45,10 @@ export type NavigationPlacement = {
   path: string;
   fragment: string | null;
   fragmentFound: boolean;
-  placed: "start" | "end" | "fragment";
+  placed: "start" | "end" | "fragment" | "locator" | "unresolved";
 };
 
-type Pending = NavigationCompletion & { token: number };
+type Pending = NavigationCompletion & { token: number; locator?: Locator };
 
 const listeners = new Set<(report: NavigationReport) => void>();
 
@@ -61,6 +63,10 @@ function safeDecode(value: string): string {
 function place(href: string): string {
   const url = new URL(href, window.location.href);
   return `${safeDecode(url.pathname)}${safeDecode(url.hash)}`;
+}
+
+export function isCurrentNavigationAddress(href: string): boolean {
+  return place(href) === place(window.location.href);
 }
 
 function placePath(href: string): string {
@@ -135,14 +141,11 @@ export function setNavigationIntent(
     source?: NavigationSource;
     direction?: Turn;
     at?: "start" | "end";
+    locator?: Locator;
   },
 ): number | null {
   const token = ++tokenSeq;
-  if (
-    !opts?.force &&
-    href !== undefined &&
-    place(href) === place(window.location.href)
-  ) {
+  if (!opts?.force && href !== undefined && isCurrentNavigationAddress(href)) {
     intent = "address";
     target = null;
     supersede();
@@ -156,7 +159,11 @@ export function setNavigationIntent(
       token,
       source: opts.source,
       direction: opts.direction,
-      destination: destinationOf(href, opts.at ?? "start"),
+      destination: {
+        ...destinationOf(href, opts.at ?? "start"),
+        ...(opts.locator ? { at: "locator" as const } : {}),
+      },
+      locator: opts.locator,
     };
     return token;
   }
@@ -189,6 +196,10 @@ export function pendingNavigationToken(path: string): number | null {
   return pending.token;
 }
 
+export function pendingNavigationLocator(token: number): Locator | undefined {
+  return pending?.token === token ? pending.locator : undefined;
+}
+
 // Where the pending move opens this document. A fragment is placed on its
 // own. Nothing pending leaves placement to the caller. Does not consume it,
 // so cancelling the move discards the placement with it.
@@ -205,30 +216,29 @@ export function pendingNavigationAt(path: string): "start" | "end" | null {
 export function finishNavigationArrival(
   token: number,
   placement: NavigationPlacement,
+  onComplete?: (completion: NavigationCompletion) => void,
 ): NavigationReport["outcome"] | undefined {
   const current = pending;
   if (!current || current.token !== token) return;
   if (current.destination.path !== placement.path) return;
   const wanted = current.destination.fragment;
-  if (wanted) {
-    if (placement.fragment === null || placement.fragment !== wanted) return;
-    if (!placement.fragmentFound || placement.placed !== "fragment") {
-      pending = null;
-      emit({
-        outcome: "cancel",
-        reason: "missing-fragment",
-        ...described(current),
-      });
-      return "cancel";
-    }
-  } else if (
-    placement.fragment !== null ||
-    placement.placed !== current.destination.at
-  ) {
-    return;
-  }
+  if (placement.fragment !== wanted) return;
+  const expected = wanted ? "fragment" : current.destination.at;
+  const failure =
+    expected === "locator" && placement.placed === "unresolved"
+      ? "unresolved-locator"
+      : wanted && (!placement.fragmentFound || placement.placed !== "fragment")
+        ? "missing-fragment"
+        : null;
+  if (!failure && placement.placed !== expected) return;
   pending = null;
-  emit({ outcome: "complete", ...described(current) });
+  const completion = described(current);
+  if (failure) {
+    emit({ outcome: "cancel", reason: failure, ...completion });
+    return "cancel";
+  }
+  onComplete?.(completion);
+  emit({ outcome: "complete", ...completion });
   return "complete";
 }
 

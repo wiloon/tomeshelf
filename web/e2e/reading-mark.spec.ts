@@ -618,13 +618,10 @@ test("a link is followed and marks nothing; a named anchor without href is text"
 
   await page.getByRole("link", { name: "the tail link" }).click();
   await expect(page).toHaveURL(/#tail$/);
-  await expect.poll(() => saves.length).toBeGreaterThan(state.saves);
-  await page.waitForTimeout(800);
-  expect(
-    saves.at(-1)?.clicked,
-    "the link's arrival has no clicked character",
-  ).toBeUndefined();
+  await expect(mark(page).locator("polygon")).toHaveCSS("fill", "none");
   await expectMarkBeside(page, await spreadStartBox(page), "left");
+  await page.waitForTimeout(650);
+  expect(saves).toHaveLength(state.saves);
 });
 
 // Drags the mouse from one point to another, as a selection is made.
@@ -871,7 +868,9 @@ test("a turn, a contents entry and an outside scroll clear the clicked character
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByRole("link", { name: "The Tail", exact: true }).click();
   await expect(page).toHaveURL(/#tail$/);
-  await expect.poll(() => saves.at(-1)?.clicked).toBeUndefined();
+  await expect(mark(page).locator("polygon")).toHaveCSS("fill", "none");
+  await expectMarkBeside(page, await spreadStartBox(page), "left");
+  expect(saves.at(-1)?.clicked).toBeTruthy();
 });
 
 // Where a quote's first character shows: whether it is on the shown spread,
@@ -1705,57 +1704,39 @@ test("the scroll layout stores no clicked character, shows no mark and ignores a
 });
 
 for (const width of [375, 900, 1280]) {
-  test(`late identity keeps the clicked line and spread at ${width}px`, async ({
+  test(`late identity recovers a temporary clicked line at ${width}px`, async ({
     page,
   }) => {
     const id = await openBook(page, {}, { width, height: 800 });
-    await page.getByRole("button", { name: "reader" }).waitFor();
-    await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("button", { name: "Next" }).click();
-    const longName = width === 900 ? "reader" : "reader".repeat(40);
-    const release = await holdIdentity(page, longName);
-    await page.reload();
-    await expect(article(page)).toContainText("Clicked Lines");
-    await expect(page.getByRole("button", { name: longName })).toHaveCount(0);
-    await page.getByRole("button", { name: "Next" }).click();
     const saves = positionSaves(page);
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await button("Next").click();
+    await button("Next").click();
+    await expect.poll(() => saves.length).toBe(1);
+    const positionURL = `/api/books/${id}/position`;
+    const durable = await (await page.request.get(positionURL)).json();
+    await button("Previous").click();
     const token = await tokenOnPage(page, 0);
     const box = await charBox(page, token);
     await page.mouse.click(center(box).x, center(box).y);
-    await expect
-      .poll(() => saves.at(-1)?.clicked?.text?.highlight)
-      .toMatch(new RegExp(`^${token}`));
-    const saved = structuredClone(saves.at(-1));
-    const positionURL = `/api/books/${id}/position`;
-    await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(positionURL)).json()).clicked?.text
-            ?.highlight,
-      )
-      .toBe(saved?.clicked?.text?.highlight);
-    const locator = await (await page.request.get(positionURL)).json();
-    const media = () =>
-      article(page)
-        .locator("img, svg, video")
-        .evaluateAll((elements) =>
-          elements.map((el) => el.getBoundingClientRect().toJSON()),
-        );
-    const mediaBefore = await media();
-    expect(mediaBefore.length).toBeGreaterThan(0);
-    for (const box of mediaBefore) {
-      expect(box.height).toBeGreaterThan(0);
-      expect(box.width).toBeGreaterThan(0);
-    }
-    const start = await spreadStartQuote(page);
-    const geometry = await article(page).boundingBox();
-    const count = saves.length;
-    release();
-    await expect(page.getByRole("button", { name: longName })).toBeVisible();
-    expect(await article(page).boundingBox()).toEqual(geometry);
-    expect(await media()).toEqual(mediaBefore);
-    expect(await spreadStartQuote(page)).toBe(start);
     await expectMarkBeside(page, box, "left");
+    const arrow = mark(page).locator("polygon");
+    await expect(arrow).toHaveCSS("fill", "none");
+    const start = await spreadStartQuote(page);
+
+    const release = await holdIdentity(page, "reader");
+    try {
+      await page.reload();
+      await expect(article(page)).toContainText("Clicked Lines");
+      await button("Next").click();
+      await expect(button("reader")).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(button("Return to reading position")).toBeVisible();
+    expect(await spreadStartQuote(page)).toBe(start);
+    await expectMarkBeside(page, await charBox(page, token), "left");
     await page.setViewportSize({
       width: width === 1280 ? 900 : 1280,
       height: 800,
@@ -1763,10 +1744,17 @@ for (const width of [375, 900, 1280]) {
     await expect
       .poll(async () => (await placeOf(page, token))?.onSpread)
       .toBe(true);
-    await page.waitForTimeout(800);
-    expect(saves.length).toBe(count);
-    expect(saves.at(-1)).toEqual(saved);
-    expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
+    await expect(arrow).toHaveCSS("fill", "none");
+    expect(await (await page.request.get(positionURL)).json()).toEqual(durable);
+    await button("Immersive mode").click();
+    await expect(button("Continue reading here")).toBeVisible();
+    await button("Continue reading here").focus();
+    await page.keyboard.press("Enter");
+    await expect(arrow).not.toHaveCSS("fill", "none");
+    await expect
+      .poll(() => saves.at(-1)?.clicked?.text?.highlight)
+      .toMatch(new RegExp(`^${token}`));
+    expect(saves).toHaveLength(2);
   });
 }
 

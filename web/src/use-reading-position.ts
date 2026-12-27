@@ -13,12 +13,15 @@ import {
   sameLocation,
   transitionLocation,
 } from "./location-state";
+import type { NavigationCompletion } from "./navigation-intent";
 import { contentId } from "./navigator";
+import type { Turn } from "./pages";
 import {
   applyLocator,
   captureLocator,
   type Locator,
   type PagesRestore,
+  precedesLocator,
 } from "./position";
 import { usePositionQueue } from "./position-queue";
 import {
@@ -45,6 +48,8 @@ export function useReadingPosition({
   pagesRestore,
   loadSettled,
   durableResume,
+  resumeFailed = false,
+  compareToDocument,
 }: {
   bookId: string;
   href: string;
@@ -53,6 +58,8 @@ export function useReadingPosition({
   pagesRestore: () => PagesRestore | null;
   loadSettled: boolean;
   durableResume: Locator | null | undefined;
+  resumeFailed?: boolean;
+  compareToDocument?: (resume: string) => number | undefined;
 }) {
   const queue = usePositionQueue();
   const me = useIdentity();
@@ -64,6 +71,38 @@ export function useReadingPosition({
   const arrived = useRef(false);
   const needsPersist = useRef(false);
   const location = useRef<LocationState | null>(null);
+  const [temporary, setTemporary] = useState(false);
+  const initialization = useRef({
+    durableResume,
+    resumeFailed,
+    loadSettled,
+    compareToDocument,
+    identityFailed: me.isError,
+  });
+  initialization.current = {
+    durableResume,
+    resumeFailed,
+    loadSettled,
+    compareToDocument,
+    identityFailed: me.isError,
+  };
+  // Keep the initial placement available while recovery or resume is pending.
+  const earlyMove = useRef(false);
+  const initialPlacement = useRef<NavigationKind | "temporary">("address");
+  const arrivalScrollY = useRef(0);
+  const canNavigate = useCallback(() => {
+    const { durableResume, resumeFailed } = initialization.current;
+    return (
+      location.current !== null ||
+      (recovery.current === null &&
+        (durableResume !== undefined || resumeFailed))
+    );
+  }, []);
+  const updateLocation = useCallback((next: LocationState) => {
+    if (location.current?.mode !== next.mode)
+      setTemporary(next.mode === "temporary");
+    location.current = next;
+  }, []);
   const persist = useCallback(() => {
     needsPersist.current = true;
     if (
@@ -125,29 +164,39 @@ export function useReadingPosition({
     );
   }, []);
 
-  const schedule = useCallback(
-    (locator: Locator) => {
-      recovery.current = null;
-      activeLocator.current = locator;
-      currentView.current = locator;
-      location.current = location.current
-        ? transitionLocation(location.current, { kind: "move", locator })
-        : initialLocation(locator);
+  const navigateLocation = useCallback(
+    (action: LocationAction) => {
+      const previous = location.current;
+      if (!previous) {
+        if (action.kind === "move") earlyMove.current = true;
+        return;
+      }
+      const next = transitionLocation(previous, action);
+      if (next === previous) return;
+      updateLocation(next);
+      if (
+        action.kind === "begin" ||
+        action.kind === "cancel" ||
+        action.kind === "failure"
+      )
+        return;
+      activeLocator.current = next.viewing;
+      currentView.current = next.viewing;
+      if (action.kind === "return") moved.current = false;
+      const advancing = action.kind === "move" || action.kind === "promote";
+      if (advancing) moved.current = true;
       persist();
-      moved.current = true;
-      if (location.current.mode === "normal")
-        queue.change(bookIdRef.current, location.current.resume);
+      if (advancing && next.mode === "normal")
+        queue.change(bookIdRef.current, next.resume);
     },
-    [queue, persist],
+    [persist, queue, updateLocation],
   );
 
   const recordMove = useCallback(
-    (ignoreRestoreNoOp = false) => {
+    (direction?: Turn, ignoreRestoreNoOp = false) => {
       if (restoring.current || address.current !== window.location.href) return;
       const locator = capture();
       if (!locator) return;
-      // Scroll anchoring can change the offset while keeping the restored
-      // character at the viewport edge as media loads.
       if (
         ignoreRestoreNoOp &&
         !moved.current &&
@@ -155,9 +204,13 @@ export function useReadingPosition({
         sameLocation(activeLocator.current, locator)
       )
         return;
-      schedule(locator);
+      navigateLocation({
+        kind: "move",
+        locator,
+        temporary: direction === "previous",
+      });
     },
-    [capture, schedule],
+    [capture, navigateLocation],
   );
 
   const getDeparture = useCallback(
@@ -202,6 +255,7 @@ export function useReadingPosition({
     if (
       locator &&
       arrived.current &&
+      !earlyMove.current &&
       address.current === window.location.href
     ) {
       currentView.current = locator;
@@ -245,66 +299,112 @@ export function useReadingPosition({
     return () => window.removeEventListener("popstate", flushDeparting, true);
   }, [flushDeparting]);
 
-  // Arrival through an explicit navigation is a move.
+  const initialize = useCallback(() => {
+    const options = initialization.current;
+    const content = contentEl();
+    const viewing = currentView.current;
+    if (
+      location.current ||
+      address.current !== window.location.href ||
+      !options.loadSettled ||
+      !content ||
+      !viewing ||
+      viewing.href !== hrefRef.current
+    )
+      return;
+
+    if (recovery.current && !user.current && !options.identityFailed) return;
+    const recovered = user.current
+      ? recoveryLocation(
+          recovery.current,
+          user.current,
+          address.current,
+          viewing.href,
+        )
+      : null;
+    recovery.current = null;
+    if (!recovered && options.durableResume === undefined) return;
+
+    const resume = options.durableResume ?? viewing;
+    const order = options.compareToDocument?.(resume.href);
+    const addressed = initialPlacement.current === "address";
+    let earlier = addressed && order !== undefined && order < 0;
+    const compareText =
+      !recovered && addressed && order === 0 && options.durableResume;
+    if (compareText) {
+      withoutCapture(() => {
+        earlier = precedesLocator(
+          content,
+          viewing,
+          resume,
+          layoutRef.current,
+          pagesRestoreRef.current() ?? undefined,
+        );
+      });
+    }
+    updateLocation(
+      recovered ?? {
+        ...initialLocation(viewing, resume),
+        mode:
+          earlier || initialPlacement.current === "temporary"
+            ? "temporary"
+            : "normal",
+      },
+    );
+    if (
+      recovered ||
+      (layoutRef.current === "pages" && (earlyMove.current || compareText))
+    ) {
+      applyRestore(content, recovered?.viewing ?? viewing);
+    } else if (earlyMove.current) {
+      withoutCapture(() => window.scrollTo(0, arrivalScrollY.current));
+    }
+    earlyMove.current = false;
+    rememberView();
+  }, [applyRestore, rememberView, updateLocation, withoutCapture]);
+
   const noteArrival = useCallback(
-    (kind: NavigationKind) => {
+    (kind: NavigationKind, completion?: NavigationCompletion) => {
       const changedAddress = address.current !== window.location.href;
-      if (changedAddress || kind !== "address") {
-        recovery.current = null;
-      }
+      if (changedAddress) earlyMove.current = false;
       address.current = window.location.href;
       arrived.current = true;
-      if (kind !== "move") {
-        moved.current = false;
-        if (kind === "address" && changedAddress) activeLocator.current = null;
+      if (completion?.source === "return") {
+        navigateLocation({ kind: "return" });
         rememberView();
         return;
       }
-      // Fragment scrollIntoView is synchronous; capture now so a follow-up
-      // placement effect (hash settling) cannot race an empty article.
-      recordMove();
+      if (kind !== "move" && !completion) {
+        moved.current = false;
+        if (kind === "address" && changedAddress) activeLocator.current = null;
+        initialPlacement.current = kind;
+        arrivalScrollY.current = window.scrollY;
+        rememberView();
+        initialize();
+        return;
+      }
+      const locator = capture();
+      if (!locator) return;
+      const jump = completion !== undefined && completion.source !== "turn";
+      const temporary = jump || completion?.direction === "previous";
+      const previous = location.current;
+      if (!previous) {
+        initialPlacement.current = temporary ? "temporary" : "move";
+        currentView.current = locator;
+        initialize();
+        if (temporary) return;
+      } else if (jump && sameLocation(previous.viewing, locator)) {
+        return;
+      }
+      navigateLocation({ kind: "move", locator, temporary });
     },
-    [recordMove, rememberView],
+    [capture, initialize, navigateLocation, rememberView],
   );
 
-  // Arrival may precede the identity response. A move clears the candidate
-  // immediately, so late identity can only persist the view the user chose.
-  useEffect(() => {
-    if (address.current !== window.location.href) {
-      if (recovery.current !== null) {
-        recovery.current = null;
-        discardReloadView();
-      }
-      return;
-    }
-    if (
-      !needsPersist.current ||
-      !me.isSuccess ||
-      !loadSettled ||
-      !arrived.current ||
-      !currentView.current
-    )
-      return;
-    const content = contentEl();
-    if (!content || currentView.current.href !== href) return;
-    const recovered = recoveryLocation(
-      recovery.current,
-      me.data.username,
-      window.location.href,
-      href,
-    );
-    if (!recovered && !location.current && durableResume === undefined) return;
-    recovery.current = null;
-    if (recovered) {
-      location.current = recovered;
-      applyRestore(content, recovered.viewing);
-    } else if (!location.current) {
-      location.current = initialLocation(
-        currentView.current,
-        durableResume ?? currentView.current,
-      );
-    }
-    rememberView();
+  useLayoutEffect(() => {
+    initialize();
+    if (needsPersist.current && user.current && recovery.current === null)
+      persist();
   });
 
   useEffect(() => {
@@ -326,7 +426,7 @@ export function useReadingPosition({
       if (layoutRef.current === "pages") {
         return;
       }
-      recordMove(true);
+      recordMove(undefined, true);
     };
 
     // In the pages layout the controller reports moves itself: a turn, or a
@@ -360,32 +460,9 @@ export function useReadingPosition({
     return () => window.removeEventListener("resize", onResize);
   }, [enabled, reapplyLocator, rememberView]);
 
-  const navigateLocation = (
-    action: Exclude<LocationAction, { kind: "move" }>,
-  ) => {
-    if (!location.current) return;
-    const previous = location.current;
-    const next = transitionLocation(previous, action);
-    if (next === previous) return;
-    location.current = next;
-    if (
-      action.kind === "begin" ||
-      action.kind === "cancel" ||
-      action.kind === "failure"
-    )
-      return;
-    recovery.current = null;
-    activeLocator.current = next.viewing;
-    currentView.current = next.viewing;
-    persist();
-    if (action.kind === "return") moved.current = false;
-    if (action.kind === "promote") {
-      moved.current = true;
-      queue.change(bookIdRef.current, next.resume);
-    }
-  };
-
   return {
+    canNavigate,
+    temporary,
     getDeparture,
     getLocation: () => location.current,
     navigateLocation,

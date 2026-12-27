@@ -1162,11 +1162,12 @@ test("cross-document scroll navigation keeps placement and position saves throug
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect(article(page)).toContainText("Document One");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  const back = page.getByRole("button", { name: "Return to reading position" });
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
   await expect
-    .poll(() => puts.length, { timeout: 2000 })
-    .toBeGreaterThan(beforeReturn);
-  const returned = puts.at(-1);
-  expect(
-    returned !== undefined && /one\.xhtml/.test(positionHref(returned)),
-  ).toBe(true);
+    .poll(() => page.evaluate(() => Math.abs(window.scrollY - 600)))
+    .toBeLessThan(50);
+  await expect(back).toHaveCount(0);
+  expect(puts).toHaveLength(beforeReturn);
 });

@@ -570,6 +570,25 @@ export function resolveLocator(
   );
 }
 
+// Both anchors are resolved in this document, since stored progressions can
+// measure different layouts. A progression-only Locator gives no text order.
+export function precedesLocator(
+  content: HTMLElement,
+  viewing: Locator,
+  resume: Locator,
+  layout: Layout,
+  pages?: PagesRestore,
+): boolean {
+  const from = resolveLocator(content, viewing, layout, pages);
+  const to = resolveLocator(content, resume, layout, pages);
+  if (from?.kind !== "character" || to?.kind !== "character") return false;
+  const start = textKey(content, from);
+  const end = textKey(content, to);
+  if (start !== end) return start < end;
+  const clicked = resolveClicked(content, resume, end);
+  return clicked !== null && start < textKey(content, clicked);
+}
+
 export type LocatorPlacement = "restored" | "unresolved";
 
 // Restores the viewing anchor before applying the Pages clicked character.

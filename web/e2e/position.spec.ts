@@ -36,6 +36,7 @@ async function saveSettings(
   settings: {
     fontSize?: number;
     lineHeight?: number;
+    repeatedLines?: number;
     width?: number;
     theme?: "light" | "dark" | "sepia";
     layout?: "pages" | "scroll";
@@ -440,6 +441,7 @@ test("scroll reload recovers the tab's text without replacing a newer remote pos
       response.url().endsWith("/position"),
   );
   await other.evaluate(() => window.scrollTo(0, 1600));
+  await other.getByRole("button", { name: "Continue reading here" }).click();
   expect((await saved).ok()).toBe(true);
   expect(otherPuts).toHaveLength(1);
   const url = `/api/books/${id}/position`;
@@ -456,25 +458,76 @@ test("scroll reload recovers the tab's text without replacing a newer remote pos
   await other.close();
 });
 
-test("a document address never jumps to the stored position", async ({
-  page,
-}) => {
-  await setUp(page, "scroll");
-  await importChapters(page);
-  const id = await openFromLibrary(page);
-  const puts = positionPuts(page);
-  await page.evaluate(() => window.scrollTo(0, 1200));
-  await expect.poll(() => puts.length).toBeGreaterThan(0);
-
-  await page.goto(`/books/${id}/read/1`);
-  await expect(article(page)).toContainText("CHAPTER I.");
-  await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(0);
-  await page.reload();
-  await expect(article(page)).toContainText("CHAPTER I.");
-  await expect(
-    article(page).getByText("CHAPTER I.", { exact: true }).first(),
-  ).toBeInViewport();
-});
+for (const outcome of ["earlier", "absent", "failed"] as const) {
+  test(`an early move waits for the direct address resume lookup: ${outcome}`, async ({
+    page,
+  }) => {
+    await setUp(page, outcome === "earlier" ? "pages" : "scroll");
+    await importChapters(page);
+    const id = await openFromLibrary(page);
+    const position = `/api/books/${id}/position`;
+    if (outcome !== "absent") {
+      if (outcome === "earlier") {
+        await page.getByRole("button", { name: "Next", exact: true }).click();
+        await saveSettings(page, { layout: "scroll" });
+      } else {
+        await page.evaluate(() => window.scrollTo(0, 1200));
+      }
+      await expect
+        .poll(async () => (await page.request.get(position)).status())
+        .toBe(200);
+    }
+    const puts = positionPuts(page);
+    const saved = await (await page.request.get(position)).text();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**${position}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      await held;
+      if (outcome === "failed") return route.fulfill({ status: 503 });
+      return route.continue();
+    });
+    const lookup = page.waitForResponse((response) =>
+      response.url().endsWith(position),
+    );
+    try {
+      await page.goto(`/books/${id}/read/1`);
+      await expect(article(page)).toContainText("CHAPTER I.");
+      await page.evaluate(() => window.scrollTo(0, 400));
+      await settleFrames(page);
+      await hidePage(page, "pagehide");
+      expect(puts).toHaveLength(0);
+    } finally {
+      release();
+    }
+    await lookup;
+    const back = page.getByRole("button", {
+      name: "Return to reading position",
+    });
+    if (outcome === "earlier") {
+      await expect(back).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    } else if (outcome === "failed") {
+      await expect(page.getByRole("alert")).toContainText(
+        "The reading position could not be loaded.",
+      );
+    } else {
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    }
+    await page.evaluate(() => window.scrollTo(0, 900));
+    if (outcome === "absent") {
+      await expect.poll(() => puts.length).toBe(1);
+      await expect(back).toHaveCount(0);
+    } else {
+      await settleFrames(page);
+      await hidePage(page, "pagehide");
+      expect(puts).toHaveLength(0);
+      expect(await (await page.request.get(position)).text()).toBe(saved);
+    }
+  });
+}
 
 test("leaving a document flushes its pending position", async ({ page }) => {
   await setUp(page, "scroll");
@@ -705,6 +758,14 @@ test("late identity and a resize after restoring or after moving save nothing", 
   ).toHaveCount(0);
   const puts = positionPuts(page);
 
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await settleFrames(page);
+  expect(puts).toHaveLength(0);
+  release();
+  await expect(
+    page.getByRole("button", { name: "reader", exact: true }),
+  ).toBeVisible();
+
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" &&
@@ -716,14 +777,6 @@ test("late identity and a resize after restoring or after moving save nothing", 
   const stored = puts[0]?.postDataJSON().locations.cssSelector;
   const positionURL = `/api/books/${id}/position`;
   const locator = await (await page.request.get(positionURL)).json();
-  const before = await article(page).boundingBox();
-  const scroll = await page.evaluate(() => window.scrollY);
-  release();
-  await expect(
-    page.getByRole("button", { name: "reader", exact: true }),
-  ).toBeVisible();
-  expect(await article(page).boundingBox()).toEqual(before);
-  expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
   await page.unroute("**/api/me");
 
   await page.setViewportSize({ width: 768, height: 700 });
@@ -845,7 +898,9 @@ test("reload immediately after Previous recovers the previous document's last sp
   const arrivalPuts = puts.length;
   await page.waitForTimeout(800);
   expect(puts).toHaveLength(arrivalPuts);
-  await page.getByRole("button", { name: "Next" }).click();
+  await page
+    .getByRole("button", { name: "Return to reading position" })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
 });
 
@@ -1285,7 +1340,7 @@ test("pages layout: a progression-only position restores on an odd-page document
     .toBeCloseTo(progression, 1);
 });
 
-test("a contents jump saves the arrival without further moves", async ({
+test("a contents jump protects resume through fragment Back and Forward", async ({
   page,
 }) => {
   await setUp(page, "scroll");
@@ -1297,20 +1352,33 @@ test("a contents jump saves the arrival without further moves", async ({
   const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
 
-  await page.getByRole("button", { name: "Contents" }).click();
+  const resume = `/api/books/${id}/position`;
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await expect.poll(() => puts.length).toBe(1);
+  const saved = await (await page.request.get(resume)).json();
+  await page.getByRole("button", { name: "Contents" }).dispatchEvent("click");
+  await page.getByRole("link", { name: "Chapter III" }).click();
+  await expect(page).toHaveURL(/#chapter-3$/);
+  const target = article(page).locator("#chapter-3");
+  await expect(target).toBeInViewport();
+  const back = page.getByRole("button", { name: "Return to reading position" });
+  await expect(back).toBeVisible();
+  await page.goBack();
+  await expect(target).not.toBeInViewport();
+  await expect(back).toBeVisible();
+  await page.goForward();
+  await expect(target).toBeInViewport();
+  await expect(back).toBeVisible();
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page
-    .getByRole("navigation", { name: "Table of contents" })
-    .getByRole("link", { name: "Chapter III" })
+    .getByRole("link", { name: /A Hand-Made Book With Contents/ })
     .click();
-  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1#chapter-3$`));
-  await expect.poll(() => puts.length).toBeGreaterThan(0);
-  const afterContents = puts.at(-1)?.postDataJSON() as {
-    text?: { highlight?: string };
-  };
-  expect(afterContents.text?.highlight).toMatch(/CHAPTER III|Chapter III/i);
+  await expect(target).not.toBeInViewport();
+  expect(puts).toHaveLength(1);
+  expect(await (await page.request.get(resume)).json()).toEqual(saved);
 });
 
-test("an in-book link saves the arrival without further moves", async ({
+test("an in-book link protects resume and Return restores its document", async ({
   page,
 }) => {
   await setUp(page, "scroll");
@@ -1319,21 +1387,17 @@ test("an in-book link saves the arrival without further moves", async ({
   await expect(article(page)).toContainText("Document One");
   const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
-  await page.waitForTimeout(500);
-
   await article(page).locator("a#to-two").click();
   await expect(page).toHaveURL(
     new RegExp(`/books/${id}/read/2#second-target$`),
   );
-  await expect(article(page)).toContainText("Document Two");
-  await expect
-    .poll(() => {
-      const last = puts.at(-1)?.postDataJSON() as { href?: string } | undefined;
-      return last?.href ?? "";
-    })
-    .toMatch(/two\.xhtml/);
-  const stored = await page.request.get(`/api/books/${id}/position`);
-  expect((await stored.json()).href).toMatch(/two\.xhtml/);
+  await expect(article(page).locator("#second-target")).toBeInViewport();
+  await page
+    .getByRole("button", { name: "Return to reading position" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+  await expect(article(page)).toContainText("Document One");
+  expect(puts).toHaveLength(0);
 });
 
 for (const failure of ["missing fragment", "failed document"] as const) {
@@ -1343,21 +1407,23 @@ for (const failure of ["missing fragment", "failed document"] as const) {
     await setUp(page, "scroll");
     await importReader(page);
     await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+    const puts = positionPuts(page);
+    await article(page).waitFor();
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await expect.poll(() => puts.length).toBe(1);
     const link = article(page).locator("#to-local");
-    await link.click();
+    await link.dispatchEvent("click");
     await expect(page).toHaveURL(/#local-target$/);
     const departure = page.url();
     const anchor = article(page).locator("#local-target");
     await expect(anchor).toBeInViewport();
-    const puts = positionPuts(page);
-    await expect.poll(() => puts.length).toBe(1);
     // Move away from the addressed fragment so restoring just the URL
     // would put the reader at the wrong location.
     const before = await page.evaluate(() => {
       window.scrollBy(0, 600);
       return window.scrollY;
     });
-    await expect.poll(() => puts.length).toBe(2);
+    await settleFrames(page);
     const href = new URL(departure);
     if (failure === "missing fragment") {
       href.hash = "missing";
@@ -1381,11 +1447,61 @@ for (const failure of ["missing fragment", "failed document"] as const) {
       .poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), before))
       .toBeLessThan(50);
     await page.waitForTimeout(650);
-    expect(puts).toHaveLength(2);
+    expect(puts).toHaveLength(1);
   });
 }
 
-test("a same-document contents jump resumes at that fragment from the library", async ({
+for (const outcome of ["unresolved", "failed", "superseded"] as const) {
+  test(`Return preserves temporary navigation when ${outcome}`, async ({
+    page,
+  }) => {
+    await setUp(page, "scroll");
+    await importReader(page);
+    const link = page.getByRole("link", { name: /A Hand-Made Reading Book/ });
+    const id = (await link.getAttribute("href"))?.split("/")[2];
+    const first = `/books/${id}/read/1`;
+    const puts = positionPuts(page);
+    const { readingOrder } = await (
+      await page.request.get(`/api/books/${id}/manifest`)
+    ).json();
+    const { href } = readingOrder[outcome === "unresolved" ? 0 : 2];
+    await page.route("**/position", (route) =>
+      route.fulfill({ json: { href, locations: {} } }),
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/package/**/three.xhtml", async (route) => {
+      if (outcome === "superseded") {
+        await held;
+        return route.continue();
+      }
+      await route.fulfill({ status: 503 });
+    });
+    await page.goto(first);
+    await article(page).locator("#to-local").click();
+    await expect(page).toHaveURL(/#local-target$/);
+    const back = page.getByRole("button", {
+      name: "Return to reading position",
+    });
+    await back.click();
+    if (outcome === "superseded") {
+      try {
+        await expect(page).toHaveURL(/\/read\/3$/);
+        await page.goBack();
+      } finally {
+        release();
+      }
+    }
+    await expect(page).toHaveURL(/#local-target$/);
+    await expect(article(page).locator("#local-target")).toBeInViewport();
+    await expect(back).toBeVisible();
+    expect(puts).toHaveLength(0);
+  });
+}
+
+test("Contents at the current URL enters temporary mode only if placement changes", async ({
   page,
 }) => {
   await setUp(page, "scroll");
@@ -1394,40 +1510,23 @@ test("a same-document contents jump resumes at that fragment from the library", 
     .getByRole("link", { name: /A Hand-Made Book With Contents/ })
     .click();
   await expect(article(page)).toContainText("CHAPTER I.");
-  const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
-
-  await page.getByRole("button", { name: "Contents" }).click();
-  await page
-    .getByRole("navigation", { name: "Table of contents" })
-    .getByRole("link", { name: "Chapter IV" })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1#chapter-4$`));
-  await expect.poll(() => puts.length).toBeGreaterThan(0);
-  await page.waitForTimeout(700);
-  const saved = puts.length;
-  await page.goBack();
+  const chooseCurrent = async () => {
+    await page.getByRole("button", { name: "Contents" }).dispatchEvent("click");
+    await page.getByRole("link", { name: "The Book" }).click();
+  };
+  const back = page.getByRole("button", { name: "Return to reading position" });
+  await chooseCurrent();
+  await expect(back).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect.poll(() => puts.length).toBe(1);
+  await chooseCurrent();
+  await expect(back).toBeVisible();
   await expect(article(page).locator("#chapter-1")).toBeInViewport();
-  await page.goForward();
-  await expect(article(page).locator("#chapter-4")).toBeInViewport();
-  await page.waitForTimeout(650);
-  expect(puts).toHaveLength(saved);
-
-  await page.goto("/");
-  await page
-    .getByRole("link", { name: /A Hand-Made Book With Contents/ })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const h = document.getElementById("chapter-4");
-        if (!h) return false;
-        const box = h.getBoundingClientRect();
-        return box.top >= -2 && box.top < window.innerHeight / 2;
-      }),
-    )
-    .toBe(true);
+  await back.click();
+  await expect(back).toHaveCount(0);
+  await expect(article(page).locator("#chapter-1")).not.toBeInViewport();
+  expect(puts).toHaveLength(1);
 });
 
 test("reload then move stores a fresh tab id and sequence", async ({
@@ -1732,6 +1831,7 @@ test("a cached forward transition sends queued departure saves before the arriva
   await expect(article(page)).toContainText("Document Two");
   await page.goBack();
   await expect(article(page)).toContainText("Document One");
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   await page.waitForTimeout(650);
 
   const puts = positionPuts(page);
@@ -1798,6 +1898,81 @@ test("clicking the current fragment then changing layout does not save", async (
     .check({ force: true });
   await page.waitForTimeout(900);
   expect(puts).toHaveLength(0);
+});
+
+test("Back after an ordinary save protects resume through a forward turn", async ({
+  page,
+}) => {
+  await setUp(page, "scroll");
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  const puts = positionPuts(page);
+  const order = page.getByRole("navigation", { name: "Reading order" });
+  const returnToResume = page.getByRole("button", {
+    name: "Return to reading position",
+  });
+  await order.getByRole("link", { name: "Next" }).click();
+  await expect.poll(() => puts.length).toBe(1);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+  await expect(returnToResume).toBeVisible();
+  await order.getByRole("link", { name: "Next" }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  await expect(returnToResume).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide")),
+  );
+  expect(puts).toHaveLength(1);
+  await page.getByRole("button", { name: "Continue reading here" }).click();
+  await expect.poll(() => puts.length).toBe(2);
+  await expect(returnToResume).toHaveCount(0);
+});
+
+test("Pages returns from page 28 to 30 and explicitly promotes page 28", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await setUp(page);
+  await saveSettings(page, { fontSize: 26, repeatedLines: 0 });
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  const puts = positionPuts(page);
+  const turn = (name: string) => page.getByRole("button", { name }).click();
+  const pageNumber = page.getByRole("progressbar", {
+    name: "Estimated reading progress",
+  });
+  for (let n = 1; n < 50; n++) {
+    if ((await pageNumber.getAttribute("value")) === "30") break;
+    await turn("Next");
+    await settleFrames(page);
+  }
+  await expect(pageNumber).toHaveAttribute("value", "30");
+  await expect.poll(() => puts.length).toBeGreaterThan(0);
+  const position = `/api/books/${id}/position`;
+  const resume = await (await page.request.get(position)).json();
+  const count = puts.length;
+  const review = async () => {
+    await turn("Previous");
+    await turn("Previous");
+    await expect(pageNumber).toHaveAttribute("value", "28");
+  };
+  await review();
+  const page28 = await article(page).evaluate((el) => el.scrollLeft);
+  await turn("Return to reading position");
+  await expect(pageNumber).toHaveAttribute("value", "30");
+  expect(await (await page.request.get(position)).json()).toEqual(resume);
+  await review();
+  await turn("Continue reading here");
+  await expect.poll(() => puts.length).toBe(count + 1);
+  expect(puts.at(-1)?.postDataJSON().locations.progression).toBeLessThan(
+    resume.locations.progression,
+  );
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  expect(puts).toHaveLength(count + 1);
+  await page.getByRole("link", { name: new RegExp(chapters) }).click();
+  await expect
+    .poll(() => article(page).evaluate((el) => el.scrollLeft))
+    .toBe(page28);
 });
 
 test("Back/Forward into a document address never restores", async ({
@@ -2047,6 +2222,8 @@ test("a repeated quote resumes at the spread start Next showed", async ({
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`/books/${id}/read/1`);
     await expect(article(page)).toContainText("CHAPTER I.");
+    const promote = page.getByRole("button", { name: "Continue reading here" });
+    if (await promote.isVisible()) await promote.click();
     const puts = positionPuts(page);
     await page
       .getByRole("navigation", { name: "Reading order" })

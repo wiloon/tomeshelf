@@ -23,9 +23,13 @@ import { keepingAnchor } from "./anchor";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
+  isCurrentNavigationAddress,
   isLatestNavigation,
+  type NavigationCompletion,
+  type NavigationPlacement,
   navigationDocumentPath,
   pendingNavigationAt,
+  pendingNavigationLocator,
   pendingNavigationToken,
   reportResolvedTurn,
   setNavigationIntent,
@@ -64,7 +68,10 @@ import {
   SettingsPanel,
   useReadingSettings,
 } from "./settings";
-import { useReadingPosition } from "./use-reading-position";
+import {
+  type NavigationKind,
+  useReadingPosition,
+} from "./use-reading-position";
 
 const route = getRouteApi("/books/$id/read/$n");
 
@@ -166,6 +173,7 @@ function BookDocument({
   withoutCapture,
   markProgrammatic,
   noteArrival,
+  canNavigate,
   recoverDeparture,
   flushDeparting,
   onMove,
@@ -182,7 +190,11 @@ function BookDocument({
   applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
-  noteArrival: (kind: "restore" | "address" | "move") => void;
+  noteArrival: (
+    kind: NavigationKind,
+    completion?: NavigationCompletion,
+  ) => void;
+  canNavigate: () => boolean;
   recoverDeparture: (token: number) => void;
   flushDeparting: () => void;
   onMove: (direction?: Turn) => void;
@@ -242,7 +254,12 @@ function BookDocument({
       state.__TSR_key === window.history.state?.__TSR_key &&
       fragmentId === decodeFragment(window.location.hash);
     const navigationToken = atThisAddress ? pendingNavigationToken(path) : null;
-    const pending = navigationToken === null ? restoreRef.current : null;
+    const returning =
+      navigationToken !== null
+        ? pendingNavigationLocator(navigationToken)
+        : undefined;
+    const pending =
+      returning ?? (navigationToken === null ? restoreRef.current : null);
     let kind = pending
       ? "restore"
       : atThisAddress
@@ -254,24 +271,35 @@ function BookDocument({
       : null;
     // Restore and re-layout do not settle a navigation. A token from an older
     // intent is ignored because pendingNavigationToken only returns the current one.
-    const settle = (placed: "start" | "end" | "fragment") => {
+    const settle = (placed: NavigationPlacement["placed"]) => {
       if (!atThisAddress) return;
       if (navigationToken !== null) {
-        const outcome = finishNavigationArrival(navigationToken, {
-          path,
-          fragment: fragmentId || null,
-          fragmentFound: fragmentTarget !== null,
-          placed,
-        });
+        const outcome = finishNavigationArrival(
+          navigationToken,
+          {
+            path,
+            fragment: fragmentId || null,
+            fragmentFound: fragmentTarget !== null,
+            placed,
+          },
+          (completion) => noteArrival(kind, completion),
+        );
         if (outcome === "cancel") recoverDeparture(navigationToken);
-        if (outcome !== "complete") return;
+      } else {
+        noteArrival(kind);
       }
-      noteArrival(kind);
     };
 
+    const restoreLocation = (): "locator" | "unresolved" => {
+      if (pending && applyRestore(article, pending) === "restored")
+        return "locator";
+      kind = "address";
+      return "unresolved";
+    };
     if (layout !== "pages") {
       if (pending) {
-        if (applyRestore(article, pending) === "unresolved") kind = "address";
+        settle(restoreLocation());
+        return;
       } else {
         withoutCapture(() => {
           if (fragmentTarget) {
@@ -330,10 +358,10 @@ function BookDocument({
     });
     pagesRef.current = controller;
 
-    let placed: "start" | "end" | "fragment" = "start";
+    let placed: NavigationPlacement["placed"] = "start";
     withoutCapture(() => {
       if (pending) {
-        if (applyRestore(article, pending) === "unresolved") kind = "address";
+        placed = restoreLocation();
       } else if (fragmentTarget) {
         controller.showElement(fragmentTarget);
         placed = "fragment";
@@ -425,6 +453,10 @@ function BookDocument({
       if (!fragmentLink && !href.startsWith("/books/")) {
         return;
       }
+      if (!canNavigate()) {
+        event.preventDefault();
+        return;
+      }
       flushDeparting();
       setNavigationIntent("move", href, { force: true, source: "link" });
       if (!event.defaultPrevented) {
@@ -440,7 +472,7 @@ function BookDocument({
     };
     article.addEventListener("click", onClick, true);
     return () => article.removeEventListener("click", onClick, true);
-  }, [navigate, flushDeparting]);
+  }, [navigate, flushDeparting, canNavigate]);
 
   return <article id={contentId} ref={ref} tabIndex={-1} />;
 }
@@ -452,6 +484,7 @@ function TableOfContents({
   open,
   onClose,
   onCurrentEntry,
+  canNavigate,
   flushDeparting,
   bookId,
   readingOrder,
@@ -460,6 +493,7 @@ function TableOfContents({
   open: boolean;
   onClose: () => void;
   onCurrentEntry: () => void;
+  canNavigate: () => boolean;
   flushDeparting: () => void;
   bookId: string;
   readingOrder: ManifestLink[];
@@ -482,9 +516,11 @@ function TableOfContents({
       return;
     }
     event.preventDefault();
+    if (!canNavigate()) return;
     ref.current?.close();
     flushDeparting();
-    if (setNavigationIntent("move", href, { source: "contents" }) === null) {
+    setNavigationIntent("move", href, { source: "contents", force: true });
+    if (isCurrentNavigationAddress(href)) {
       onCurrentEntry();
       return;
     }
@@ -633,7 +669,7 @@ function ScrollOrderNav({
   id: string;
   n: number;
   length: number;
-  onNavigate: (href: string) => void;
+  onNavigate: (href: string) => boolean;
 }) {
   return (
     <nav
@@ -647,7 +683,7 @@ function ScrollOrderNav({
           className="reading-order-control"
           onClick={(event) => {
             if (!isPlainClick(event)) return;
-            onNavigate(event.currentTarget.href);
+            if (!onNavigate(event.currentTarget.href)) event.preventDefault();
           }}
         >
           Previous
@@ -664,7 +700,7 @@ function ScrollOrderNav({
           className="reading-order-control"
           onClick={(event) => {
             if (!isPlainClick(event)) return;
-            onNavigate(event.currentTarget.href);
+            if (!onNavigate(event.currentTarget.href)) event.preventDefault();
           }}
         >
           Next
@@ -756,7 +792,7 @@ function BookReader() {
     enabled: pending === null,
     retry: false,
   });
-  const [positionError] = useState(() => pending?.error ?? false);
+  const positionError = pending?.error ?? durablePosition.isError;
   const manifest = useQuery({
     queryKey: ["manifest", id],
     queryFn: () => fetchManifest(id),
@@ -766,6 +802,8 @@ function BookReader() {
   });
   const readingOrder = manifest.data?.readingOrder ?? [];
   const href = readingOrder[n - 1]?.href;
+  const documentIndex = (target: string) =>
+    readingOrder.findIndex((link) => sameHref(link.href, target));
   const doc = useQuery({
     queryKey: ["document", id, href],
     queryFn: () => fetchDocument(id, href ?? ""),
@@ -845,6 +883,10 @@ function BookReader() {
   }, []);
   const {
     getDeparture,
+    getLocation,
+    navigateLocation,
+    canNavigate,
+    temporary,
     applyRestore,
     withoutCapture,
     syncLocator,
@@ -861,13 +903,18 @@ function BookReader() {
     enabled: Boolean(href),
     pagesRestore,
     loadSettled,
-    durableResume: pending
-      ? pending.locator
-      : durablePosition.isFetching
-        ? undefined
-        : durablePosition.isError
-          ? null
+    durableResume: positionError
+      ? undefined
+      : pending
+        ? pending.locator
+        : durablePosition.isFetching
+          ? undefined
           : durablePosition.data,
+    resumeFailed: positionError,
+    compareToDocument: (resume) => {
+      const target = documentIndex(resume);
+      return target >= 0 ? n - 1 - target : undefined;
+    },
   });
   const rollback = useRef<{
     address: string;
@@ -887,6 +934,10 @@ function BookReader() {
           return;
         rollback.current = { address, locator, token };
         const url = new URL(address);
+        if (address === failedAddress) {
+          setPlacementKey((key) => key + 1);
+          return;
+        }
         void navigate({
           href: url.pathname + url.search + url.hash,
           replace: true,
@@ -1053,6 +1104,7 @@ function BookReader() {
   }, [immersive, toggleImmersive, tooltipTrigger, dismissTooltip]);
 
   const onExhausted = (direction: Turn) => {
+    if (!canNavigate()) return;
     if (direction === "next" && n < readingOrder.length) {
       flushDeparting();
       setNavigationIntent(
@@ -1074,6 +1126,29 @@ function BookReader() {
       void navigate({
         to: "/books/$id/read/$n",
         params: { id, n: String(n - 1) },
+      });
+    }
+  };
+
+  const returnToResume = () => {
+    const location = getLocation();
+    if (location?.mode !== "temporary") return;
+    const index = documentIndex(location.resume.href);
+    if (index < 0) return;
+    const target = `/books/${encodeURIComponent(id)}/read/${index + 1}`;
+    flushDeparting();
+    setNavigationIntent("move", target, {
+      source: "return",
+      force: true,
+      locator: location.resume,
+    });
+    if (isCurrentNavigationAddress(target)) {
+      setPlacementKey((key) => key + 1);
+    } else {
+      void navigate({
+        href: target,
+        hashScrollIntoView: false,
+        resetScroll: false,
       });
     }
   };
@@ -1122,6 +1197,7 @@ function BookReader() {
 
   return (
     <div
+      data-reading-mode={temporary ? "temporary" : "normal"}
       className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
     >
       <div className="reading-chrome flex flex-col gap-1">
@@ -1242,6 +1318,31 @@ function BookReader() {
           />
         )}
       </div>
+      <div className="reading-position-actions">
+        {showDocument && (
+          <span role="status">{temporary ? "Temporary navigation" : ""}</span>
+        )}
+        {temporary && (
+          <>
+            <button type="button" onClick={returnToResume}>
+              Return to reading position
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  showDocument &&
+                  getDeparture().address === window.location.href
+                ) {
+                  navigateLocation({ kind: "promote" });
+                }
+              }}
+            >
+              Continue reading here
+            </button>
+          </>
+        )}
+      </div>
       {positionError && (
         <p role="alert" className="text-red-700">
           The reading position could not be loaded.
@@ -1263,10 +1364,11 @@ function BookReader() {
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}
           noteArrival={noteArrival}
+          canNavigate={canNavigate}
           recoverDeparture={recoverDeparture}
           flushDeparting={flushDeparting}
           onMove={(direction) => {
-            recordMove();
+            recordMove(direction);
             if (!direction) return;
             const controller = pagesRef.current;
             const spreadStart = controller?.spreadStartKey() ?? 0;
@@ -1303,6 +1405,7 @@ function BookReader() {
           n={n}
           length={readingOrder.length}
           onNavigate={(href) => {
+            if (!canNavigate()) return false;
             flushDeparting();
             const target = readingNFromLocation(href);
             const direction =
@@ -1315,6 +1418,7 @@ function BookReader() {
               source: "turn",
               ...(direction ? { direction } : {}),
             });
+            return true;
           }}
         />
       )}
@@ -1322,6 +1426,7 @@ function BookReader() {
         open={contentsOpen}
         onClose={() => setContentsOpen(false)}
         onCurrentEntry={() => setPlacementKey((key) => key + 1)}
+        canNavigate={canNavigate}
         flushDeparting={flushDeparting}
         bookId={id}
         readingOrder={manifest.data.readingOrder}
