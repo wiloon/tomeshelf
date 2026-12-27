@@ -688,6 +688,27 @@ func (q *Queries) ListLocationHistory(ctx context.Context, arg ListLocationHisto
 	return items, nil
 }
 
+const pruneLocationHistory = `-- name: PruneLocationHistory :exec
+DELETE FROM location_history WHERE write_order IN (
+    SELECT entry.write_order FROM location_history AS entry
+    WHERE entry.user_id = (SELECT id FROM users WHERE username = ?1)
+      AND entry.book_id = ?2
+    ORDER BY entry.write_order DESC
+    LIMIT -1 OFFSET ?3
+)
+`
+
+type PruneLocationHistoryParams struct {
+	Username    string
+	BookID      string
+	RetainCount int64
+}
+
+func (q *Queries) PruneLocationHistory(ctx context.Context, arg PruneLocationHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, pruneLocationHistory, arg.Username, arg.BookID, arg.RetainCount)
+	return err
+}
+
 const putReadingSettings = `-- name: PutReadingSettings :execrows
 INSERT INTO reading_settings (user_id, font_size, line_height, width, theme, layout, font, wheel_turns_pages, repeated_lines, spread)
 SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9

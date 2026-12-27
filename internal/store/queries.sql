@@ -125,6 +125,15 @@ WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
 ORDER BY write_order DESC
 LIMIT sqlc.arg(max_entries);
 
+-- name: PruneLocationHistory :exec
+DELETE FROM location_history WHERE write_order IN (
+    SELECT entry.write_order FROM location_history AS entry
+    WHERE entry.user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+      AND entry.book_id = sqlc.arg(book_id)
+    ORDER BY entry.write_order DESC
+    LIMIT -1 OFFSET sqlc.arg(retain_count)
+);
+
 -- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,

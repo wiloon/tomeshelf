@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,5 +130,48 @@ func TestLocationHistoryCoalescesOnlyAdjacentEquivalentLocators(t *testing.T) {
 	if got := listHistory(t, st); len(got) != 5 || got[0].Locator.Progression != 0.5 ||
 		got[1].Locator.Progression != 0.25 || !reflect.DeepEqual(got[2].Locator, original) {
 		t.Fatalf("progression-only moves or non-adjacent revisit: %+v", got)
+	}
+}
+
+func TestLocationHistoryPruneFailureRollsBackEntryAndSequence(t *testing.T) {
+	st, path := historyStore(t)
+	ctx := t.Context()
+	locator := store.ReadingPosition{Href: "one.xhtml"}
+	st.Now = func() time.Time { return time.Unix(100, 0) }
+	appendHistory(t, st, "evicted", 1, locator)
+	for i := 1; i < 100; i++ {
+		locator.Progression = float64(i) / 100
+		appendHistory(t, st, "main", int64(i), locator)
+	}
+	before := listHistory(t, st)
+	if len(before) != 100 {
+		t.Fatalf("history before pruning has %d entries, want 100", len(before))
+	}
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mustExec(t, db, `CREATE TRIGGER fail_history_prune BEFORE DELETE ON location_history
+		BEGIN SELECT RAISE(ABORT, 'injected history prune failure'); END`)
+	st.Now = func() time.Time { return time.Unix(50, 0) }
+	locator.Progression = 1
+	err = st.AppendLocationHistory(ctx, "ada", shaShared, "main", 100, locator, "main")
+	if err == nil || !strings.Contains(err.Error(), "injected history prune failure") {
+		t.Fatalf("append error = %v, want prune failure", err)
+	}
+	if got := listHistory(t, st); !reflect.DeepEqual(got, before) {
+		t.Fatal("history changed during the failed append")
+	}
+	mustExec(t, db, "DROP TRIGGER fail_history_prune")
+	appendHistory(t, st, "main", 100, locator)
+	got := listHistory(t, st)
+	if len(got) != 100 || got[0].Locator.Progression != 1 || !reflect.DeepEqual(got[1:], before[:99]) {
+		t.Fatal("retry did not keep exactly the latest 100 moves by write order")
+	}
+	appendHistory(t, st, "evicted", 1, store.ReadingPosition{Href: "stale.xhtml"})
+	if after := listHistory(t, st); !reflect.DeepEqual(after, got) {
+		t.Fatal("replayed sequence changed history after its entry was evicted")
 	}
 }

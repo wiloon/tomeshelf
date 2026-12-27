@@ -8,6 +8,8 @@ import (
 	"github.com/wiloon/tomeshelf/internal/store/dbq"
 )
 
+const locationHistoryLimit = 100
+
 // LocationHistoryEntry records an accepted move and its durable write order.
 type LocationHistoryEntry struct {
 	Locator    ReadingPosition
@@ -41,9 +43,14 @@ func (s *Store) AppendLocationHistory(ctx context.Context, username, bookID, tab
 		if err != nil {
 			return err
 		}
-		return q.InsertLocationHistory(ctx, dbq.InsertLocationHistoryParams{
+		if err := q.InsertLocationHistory(ctx, dbq.InsertLocationHistoryParams{
 			Username: username, BookID: bookID, Locator: string(encoded),
 			Source: source, AcceptedAt: s.Now().UnixMilli(),
+		}); err != nil {
+			return err
+		}
+		return q.PruneLocationHistory(ctx, dbq.PruneLocationHistoryParams{
+			Username: username, BookID: bookID, RetainCount: locationHistoryLimit,
 		})
 	})
 }
