@@ -208,6 +208,16 @@ export function finishNavigationArrival(
   const wanted = current.destination.fragment;
   if (wanted) {
     if (placement.fragment === null || placement.fragment !== wanted) return;
+    if (ownedTraversal === token) ownedTraversal = null;
+    if (
+      current.source === "link" &&
+      samePlace(
+        current.destination,
+        destinationOf(window.location.href, "start"),
+      )
+    ) {
+      stampFragmentEntry(token);
+    }
     if (!placement.fragmentFound || placement.placed !== "fragment") {
       pending = null;
       emit({
@@ -249,12 +259,43 @@ export function cancelNavigationLoad(href: string, token?: number): void {
   emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
 }
 
+function samePlace(
+  a: NavigationDestination,
+  b: NavigationDestination,
+): boolean {
+  return a.path === b.path && a.fragment === b.fragment;
+}
+
+const fragmentEntryKey = "__tomeshelfFragmentEntry";
+
+// Native fragment clicks push a history entry with no state (null in browsers,
+// undefined in jsdom). Stamping it once the click's entry arrives distinguishes
+// it from a later click to the same address when Back returns to it.
+function isEmptyHistoryState(state: unknown): boolean {
+  return state === null || state === undefined;
+}
+
+function stampFragmentEntry(token: number): void {
+  if (!isEmptyHistoryState(window.history.state)) return;
+  try {
+    History.prototype.replaceState.call(
+      window.history,
+      { [fragmentEntryKey]: token },
+      "",
+      window.location.href,
+    );
+  } catch {
+    // Ignore restricted history implementations.
+  }
+}
+
 // A fragment click lets the browser change the URL. jsdom then fires
 // popstate for that click two tasks later: the navigation, then the event.
-// The token marks that popstate as the click's own navigation. A timer
-// queued during the click runs before those tasks, so the release is queued
-// from a microtask and then one task further. A later Back is not absorbed
-// just because its address matches.
+// The token marks that popstate as the click's own navigation, tied to the
+// click's destination and freshly pushed (null-state) history entry so a
+// queued Back/Forward to another document or an earlier entry is never
+// suppressed. A timer queued during the click runs before those tasks, so
+// the release is queued from a microtask and then one task further.
 let ownedTraversal: number | null = null;
 
 function queueNavigationTask(task: () => void): void {
@@ -279,16 +320,26 @@ export function retainPendingTraversal(token: number): void {
 // Back/Forward, including a fragment-only one. Capture runs before the
 // router's bubble listener, so the intent is pending when placement runs.
 // The move mark is left alone: traversal keeps today's arrival save.
-// Identity is the owned token, not destination equality: a Back that lands
-// on a pending turn's address is still a traversal.
-export function noteBrowserTraversal(): void {
-  if (pending && ownedTraversal === pending.token) {
-    ownedTraversal = null;
-    return;
-  }
+// Only a popstate for the armed fragment click's own fresh history entry is
+// suppressed; any other Back/Forward supersedes the pending intent.
+export function noteBrowserTraversal(event?: PopStateEvent): void {
   const destination = isReadingDocument(window.location.href)
     ? destinationOf(window.location.href, "start")
     : null;
+  const state = event ? event.state : window.history.state;
+  if (
+    pending &&
+    ownedTraversal === pending.token &&
+    destination &&
+    samePlace(pending.destination, destination) &&
+    isEmptyHistoryState(state)
+  ) {
+    const token = pending.token;
+    ownedTraversal = null;
+    stampFragmentEntry(token);
+    return;
+  }
+  ownedTraversal = null;
   supersede();
   if (!destination) return;
   pending = {
@@ -308,11 +359,11 @@ function bindTraversal(): void {
   host[traversalBound] = true;
   window.addEventListener(
     "popstate",
-    () => {
+    (event) => {
       const note = (window as unknown as Record<string, unknown>)[
         traversalSlot
       ];
-      if (typeof note === "function") note();
+      if (typeof note === "function") note(event);
     },
     true,
   );

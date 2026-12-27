@@ -4,6 +4,7 @@ import {
   finishNavigationArrival,
   type NavigationReport,
   pendingNavigationToken,
+  retainPendingTraversal,
   setNavigationIntent,
   subscribeNavigationReports,
   takeNavigationIntent,
@@ -426,6 +427,101 @@ test("leaving the reader cancels an in-flight move instead of completing it", as
       source: "turn",
       direction: "next",
       destination: { path: "/books/1/read/2", fragment: null, at: "start" },
+    },
+  ]);
+  seen.stop();
+});
+
+test("a traversal to another document while a fragment click is armed supersedes the fragment intent", async () => {
+  const seen = reports();
+  window.history.replaceState(null, "", "/books/1/read/1");
+  window.history.pushState(null, "", "/books/1/read/2");
+  const token = setNavigationIntent("move", "/books/1/read/2#local", {
+    force: true,
+    source: "link",
+  });
+  expect(token).not.toBeNull();
+  retainPendingTraversal(token ?? -1);
+
+  await goBack();
+  expect(pendingNavigationToken("/books/1/read/2")).toBeNull();
+  const traversalToken = pendingNavigationToken("/books/1/read/1");
+  expect(traversalToken).not.toBeNull();
+  finishNavigationArrival(traversalToken ?? -1, {
+    path: "/books/1/read/1",
+    fragment: null,
+    fragmentFound: false,
+    placed: "start",
+  });
+  expect(seen.list).toEqual([
+    {
+      outcome: "cancel",
+      reason: "superseded",
+      source: "link",
+      destination: { path: "/books/1/read/2", fragment: "local", at: "start" },
+    },
+    {
+      outcome: "complete",
+      source: "traversal",
+      destination: { path: "/books/1/read/1", fragment: null, at: "start" },
+    },
+  ]);
+  seen.stop();
+});
+
+test("a traversal back to an earlier fragment entry with the same address is not suppressed as a new click", async () => {
+  const seen = reports();
+  window.history.replaceState(null, "", "/books/1/read/1");
+  const firstToken = setNavigationIntent("move", "/books/1/read/1#local", {
+    force: true,
+    source: "link",
+  });
+  expect(firstToken).not.toBeNull();
+  retainPendingTraversal(firstToken ?? -1);
+  // Simulate the first fragment click creating its history entry and firing popstate.
+  window.history.pushState(null, "", "/books/1/read/1#local");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  finishNavigationArrival(firstToken ?? -1, {
+    path: "/books/1/read/1",
+    fragment: "local",
+    fragmentFound: true,
+    placed: "fragment",
+  });
+
+  window.history.pushState(null, "", "/books/1/read/1#other");
+  const secondToken = setNavigationIntent("move", "/books/1/read/1#local", {
+    force: true,
+    source: "link",
+  });
+  expect(secondToken).not.toBeNull();
+  retainPendingTraversal(secondToken ?? -1);
+
+  await goBack();
+  const traversalToken = pendingNavigationToken("/books/1/read/1");
+  expect(traversalToken).not.toBeNull();
+  expect(traversalToken).not.toBe(secondToken);
+  finishNavigationArrival(traversalToken ?? -1, {
+    path: "/books/1/read/1",
+    fragment: "local",
+    fragmentFound: true,
+    placed: "fragment",
+  });
+  expect(seen.list).toEqual([
+    {
+      outcome: "complete",
+      source: "link",
+      destination: { path: "/books/1/read/1", fragment: "local", at: "start" },
+    },
+    {
+      outcome: "cancel",
+      reason: "superseded",
+      source: "link",
+      destination: { path: "/books/1/read/1", fragment: "local", at: "start" },
+    },
+    {
+      outcome: "complete",
+      source: "traversal",
+      destination: { path: "/books/1/read/1", fragment: "local", at: "start" },
     },
   ]);
   seen.stop();
