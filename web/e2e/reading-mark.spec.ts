@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { holdIdentity } from "./reader-book";
@@ -1756,6 +1757,51 @@ for (const width of [375, 900, 1280]) {
       .toMatch(new RegExp(`^${token}`));
     expect(saves).toHaveLength(2);
   });
+}
+
+for (const width of [390, 1280]) {
+  for (const layout of ["pages", "scroll"] as const) {
+    test(`temporary actions have bottom chrome in immersive ${layout} at ${width}px`, async ({
+      page,
+    }) => {
+      await openBook(page, { layout }, { width, height: 800 });
+      await page.getByRole("button", { name: "Contents" }).click();
+      await page.getByRole("link", { name: "The Tail", exact: true }).click();
+      const status = page.getByRole("status").filter({
+        hasText: "Temporary navigation",
+      });
+      await expect(status).toBeVisible();
+      await page.getByRole("button", { name: "Immersive mode" }).click();
+
+      const actions = status.locator("..");
+      if (layout === "scroll") {
+        await page.evaluate(() => window.scrollTo(0, 300));
+      }
+      const content = await article(page).boundingBox();
+      const dock = await actions.boundingBox();
+      assert(content && dock);
+      if (layout === "pages") {
+        expect(dock.y).toBeGreaterThanOrEqual(content.y + content.height);
+      } else {
+        expect(dock.x).toBeLessThanOrEqual(content.x);
+        expect(dock.x + dock.width).toBeGreaterThanOrEqual(
+          content.x + content.width,
+        );
+        expect(dock.y + dock.height).toBe(800);
+        await page.evaluate(() =>
+          window.scrollTo(0, document.body.scrollHeight),
+        );
+        const end = await article(page).boundingBox();
+        assert(end);
+        expect((await actions.boundingBox())?.y).toBeGreaterThanOrEqual(
+          end.y + end.height,
+        );
+      }
+      await expect(
+        page.getByRole("button", { name: "Return to reading position" }),
+      ).toBeInViewport();
+    });
+  }
 }
 
 test("immersive re-layout keeps the clicked reading mark without saving", async ({

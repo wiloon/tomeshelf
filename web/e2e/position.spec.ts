@@ -1928,7 +1928,7 @@ test("Back after an ordinary save protects resume through a forward turn", async
   await expect(returnToResume).toHaveCount(0);
 });
 
-test("Pages returns from page 28 to 30 and explicitly promotes page 28", async ({
+test("Pages returns to the resume spread and can promote an earlier spread", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 400 });
@@ -1951,13 +1951,21 @@ test("Pages returns from page 28 to 30 and explicitly promotes page 28", async (
   const position = `/api/books/${id}/position`;
   const resume = await (await page.request.get(position)).json();
   const count = puts.length;
+  const offset = () => article(page).evaluate((el) => el.scrollLeft);
   const review = async () => {
     await turn("Previous");
+    await expect(
+      page.getByRole("button", { name: "Return to reading position" }),
+    ).toBeVisible();
+    await settleFrames(page);
+    // The actions change the page height, so compare the two temporary
+    // spreads at the same height.
+    const first = await offset();
     await turn("Previous");
-    await expect(pageNumber).toHaveAttribute("value", "28");
+    await expect.poll(offset).toBeLessThan(first);
+    expect(await offset()).toBeGreaterThan(0);
   };
   await review();
-  const page28 = await article(page).evaluate((el) => el.scrollLeft);
   await turn("Return to reading position");
   await expect(pageNumber).toHaveAttribute("value", "30");
   expect(await (await page.request.get(position)).json()).toEqual(resume);
@@ -1967,12 +1975,11 @@ test("Pages returns from page 28 to 30 and explicitly promotes page 28", async (
   expect(puts.at(-1)?.postDataJSON().locations.progression).toBeLessThan(
     resume.locations.progression,
   );
+  const promoted = await offset();
   await page.getByRole("link", { name: "My Bookshelf" }).click();
   expect(puts).toHaveLength(count + 1);
   await page.getByRole("link", { name: new RegExp(chapters) }).click();
-  await expect
-    .poll(() => article(page).evaluate((el) => el.scrollLeft))
-    .toBe(page28);
+  await expect.poll(offset).toBe(promoted);
 });
 
 test("Back/Forward into a document address never restores", async ({

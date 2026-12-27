@@ -586,31 +586,47 @@
 }
 
 .reading-position-actions {
-  position: fixed;
+  position: absolute;
 }
 
 [data-reading-mode="temporary"] > .reading-position-actions {
-  inset-inline: 0;
-  bottom: 3.5rem;
-  z-index: 3;
+  position: static;
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 0.25rem 0.75rem;
-  width: max-content;
-  max-width: calc(100% - 1rem);
-  margin-inline: auto;
   padding: 0.25rem 0.75rem;
   color: var(--page-fg);
   background: var(--page-bg);
-  border: 1px solid currentColor;
-  border-radius: 0.5rem;
+  border-block-start: 1px solid var(--page-rule);
+}
+
+/* Dock across the full reading width so text leaves the visible area at
+   the edge of the chrome as the document scrolls. */
+:root[data-reading-layout="scroll"]
+  [data-reading-mode="temporary"]
+  > .reading-position-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding-block-end: max(0.25rem, env(safe-area-inset-bottom));
 }
 
 .reading-position-actions button {
   padding-block: 0.375rem;
   text-decoration: underline;
+}
+
+@media (max-width: 599px) {
+  [data-reading-mode="temporary"] > .reading-position-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    font-size: 0.875rem;
+    line-height: 1.25;
+    text-align: center;
+  }
 }
 
 :root[data-reading-layout="pages"] .reading-pages > .reading-chrome {
