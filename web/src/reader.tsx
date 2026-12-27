@@ -26,7 +26,6 @@ import {
   pendingNavigationAt,
   pendingNavigationToken,
   reportResolvedTurn,
-  retainPendingTraversal,
   setNavigationIntent,
   takeNavigationIntent,
 } from "./navigation-intent";
@@ -380,10 +379,9 @@ function BookDocument({
     rememberView,
   ]);
 
-  // A same-document fragment click is placed by the browser. Settle that
-  // intent here, after the hash lands, and only against this article.
-  // A cross-document Back/Forward can fire hashchange before the destination
-  // renders; that arrival is settled by placement, not by this listener.
+  // A native hash change can arrive before the router updates. Settle it
+  // only against this article. After a cross-document traversal, placement
+  // settles the intent when the destination renders.
   useEffect(() => {
     const onHashChange = () => {
       const rendered = navigationDocumentPath(
@@ -434,23 +432,25 @@ function BookDocument({
         event.preventDefault();
         return;
       }
-      if (href.startsWith("#")) {
-        flushDeparting();
-        const token = setNavigationIntent("move", href, {
-          force: true,
-          source: "link",
-        });
-        if (token !== null) retainPendingTraversal(token);
-        return;
-      }
-      if (!href.startsWith("/books/")) {
+      const fragmentLink = href.startsWith("#");
+      if (!fragmentLink && !href.startsWith("/books/")) {
         return;
       }
       flushDeparting();
       setNavigationIntent("move", href, { force: true, source: "link" });
       if (!event.defaultPrevented) {
         event.preventDefault();
-        void navigate({ href });
+        // The router gives each push its own history key and places the
+        // fragment through the reader's scroll or pages layout effect.
+        void navigate(
+          fragmentLink
+            ? {
+                href: `${target.pathname}${target.search}${target.hash}`,
+                hashScrollIntoView: false,
+                resetScroll: false,
+              }
+            : { href },
+        );
       }
     };
     article.addEventListener("click", onClick, true);
