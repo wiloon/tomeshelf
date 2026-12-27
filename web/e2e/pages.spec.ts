@@ -6,9 +6,13 @@ import {
   books,
   type defaults,
   expectToolbarFit,
+  failDocument,
   holdIdentity,
   openBook,
   overrideBookTitle,
+  positionHref,
+  positionPuts,
+  restoreDocument,
   saveSettings,
   test,
 } from "./reader-book";
@@ -2552,3 +2556,72 @@ for (const width of [375, 1280]) {
     ).toBeVisible();
   });
 }
+
+test("cross-document pages navigation keeps placement and position saves through a failed load", async ({
+  page,
+}) => {
+  await resize(page, { width: 800, height: 700 });
+  const id = await openBook(page);
+  const puts = positionPuts(page);
+  let turnedInside = false;
+  for (let i = 0; i < 40 && !page.url().endsWith("/read/2"); i++) {
+    const before = await article(page).evaluate((el) => el.scrollLeft);
+    await control(page, "Next").click();
+    if (page.url().endsWith("/read/2")) break;
+    const after = await article(page).evaluate((el) => el.scrollLeft);
+    if (after !== before) turnedInside = true;
+  }
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  expect(turnedInside).toBe(true);
+  await expect(article(page)).toContainText("Document Two");
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(0);
+  await expect
+    .poll(() => puts.some((req) => /one\.xhtml/.test(positionHref(req))), {
+      timeout: 300,
+    })
+    .toBe(true);
+  await expect
+    .poll(() => puts.some((req) => /two\.xhtml/.test(positionHref(req))), {
+      timeout: 2000,
+    })
+    .toBe(true);
+  const hrefs = () => puts.map(positionHref);
+  expect(hrefs().findIndex((href) => /two\.xhtml/.test(href))).toBeGreaterThan(
+    hrefs().findIndex((href) => /one\.xhtml/.test(href)),
+  );
+
+  await failDocument(page);
+  const beforeFail = puts.length;
+  for (let i = 0; i < 40 && !page.url().endsWith("/read/3"); i++) {
+    await control(page, "Next").click();
+  }
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
+  await expect(page.getByRole("alert")).toContainText("could not be loaded");
+  await expect(article(page)).toHaveCount(0);
+  await expect
+    .poll(() => puts.length, { timeout: 300 })
+    .toBeGreaterThan(beforeFail);
+  expect(
+    puts.slice(beforeFail).some((req) => /two\.xhtml/.test(positionHref(req))),
+  ).toBe(true);
+  await page.waitForTimeout(800);
+  expect(hrefs().some((href) => /three\.xhtml/.test(href))).toBe(false);
+
+  await restoreDocument(page);
+  const beforeReturn = puts.length;
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page
+    .getByRole("dialog", { name: "Contents" })
+    .getByRole("link", { name: "Two" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  await expect(article(page)).toContainText("Document Two");
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(0);
+  await expect
+    .poll(() => puts.length, { timeout: 2000 })
+    .toBeGreaterThan(beforeReturn);
+  const returned = puts.at(-1);
+  expect(
+    returned !== undefined && /two\.xhtml/.test(positionHref(returned)),
+  ).toBe(true);
+});
