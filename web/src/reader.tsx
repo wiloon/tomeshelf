@@ -916,14 +916,6 @@ function BookReader() {
       return target >= 0 ? n - 1 - target : undefined;
     },
   });
-  const previousTemporary = useRef(temporary);
-  useLayoutEffect(() => {
-    if (previousTemporary.current === temporary) return;
-    previousTemporary.current = temporary;
-    // The footer changes the available page height. Re-align the stored
-    // spread start and reading mark to the new columns.
-    withoutCapture(() => pagesRef.current?.realignAfterReflow());
-  }, [temporary, withoutCapture]);
   const rollback = useRef<{
     address: string;
     locator: Locator;
@@ -1374,31 +1366,27 @@ function BookReader() {
           onExhausted={onExhausted}
         />
       )}
-      <div className="reading-position-actions">
-        {showDocument && (
-          <span role="status">{temporary ? "Temporary navigation" : ""}</span>
-        )}
-        {temporary && (
-          <>
-            <button type="button" onClick={returnToResume}>
-              Return to reading position
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  showDocument &&
-                  getDeparture().address === window.location.href
-                ) {
-                  navigateLocation({ kind: "promote" });
-                }
-              }}
-            >
-              Continue reading here
-            </button>
-          </>
-        )}
-      </div>
+      {(pages || temporary) && (
+        <div className="reading-position-actions">
+          <span role="status">Temporary navigation</span>
+          <button type="button" onClick={returnToResume}>
+            Return to reading position
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                showDocument &&
+                getDeparture().address === window.location.href
+              ) {
+                navigateLocation({ kind: "promote" });
+              }
+            }}
+          >
+            Continue reading here
+          </button>
+        </div>
+      )}
       {pages ? (
         <PagesOrderNav
           n={n}

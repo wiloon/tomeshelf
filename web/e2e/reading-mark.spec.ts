@@ -1765,12 +1765,16 @@ for (const width of [390, 1280]) {
       page,
     }) => {
       await openBook(page, { layout }, { width, height: 800 });
+      const ordinary = await article(page).boundingBox();
       await page.getByRole("button", { name: "Contents" }).click();
       await page.getByRole("link", { name: "The Tail", exact: true }).click();
       const status = page.getByRole("status").filter({
         hasText: "Temporary navigation",
       });
       await expect(status).toBeVisible();
+      if (layout === "pages") {
+        expect(await article(page).boundingBox()).toEqual(ordinary);
+      }
       await page.getByRole("button", { name: "Immersive mode" }).click();
 
       const actions = status.locator("..");

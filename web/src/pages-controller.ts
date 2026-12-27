@@ -27,8 +27,6 @@ export type PagesController = {
   // Re-lays out after apply (a resize, a setting, a late font), keeping the
   // spread start as the first line of the first page (ADR-0010 Re-layout).
   relayout: (apply?: () => void) => void;
-  // The viewport has already reflowed, so its scroll offset can have changed.
-  realignAfterReflow: () => void;
   turn: (direction: Turn) => boolean;
   atStart: () => boolean;
   atEnd: () => boolean;
@@ -1029,15 +1027,10 @@ export function attachPagesController(
     return Math.abs(left - ownLeft) > 1 && !clamped;
   };
 
-  const relayout = (
-    apply?: () => void,
-    bookWide = true,
-    keepSpread = false,
-  ) => {
+  const relayout = (apply?: () => void, bookWide = true) => {
     // A scroll that arrives in the same frame as a resize is kept: the line
     // holding its first visible character becomes the spread start.
-    const ch =
-      !keepSpread && scrolledByOthers() ? firstVisibleCharacter(article) : null;
+    const ch = scrolledByOthers() ? firstVisibleCharacter(article) : null;
     const key = ch ? layout.keyOf(ch.node, ch.offset) : null;
     apply?.();
     layout.removeMarker();
@@ -1203,7 +1196,6 @@ export function attachPagesController(
       article.style.removeProperty("--reading-scroll-end");
     },
     relayout: (apply) => relayout(apply),
-    realignAfterReflow: () => relayout(undefined, true, true),
     turn: go,
     atStart,
     atEnd,

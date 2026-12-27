@@ -586,11 +586,6 @@
 }
 
 .reading-position-actions {
-  position: absolute;
-}
-
-[data-reading-mode="temporary"] > .reading-position-actions {
-  position: static;
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
@@ -601,6 +596,11 @@
   color: var(--page-fg);
   background: var(--page-bg);
   border-block-start: 1px solid var(--page-rule);
+}
+
+/* Keep Pages the same height when the actions appear or disappear. */
+[data-reading-mode="normal"] > .reading-position-actions {
+  visibility: hidden;
 }
 
 /* Dock across the full reading width so text leaves the visible area at
@@ -620,7 +620,7 @@
 }
 
 @media (max-width: 599px) {
-  [data-reading-mode="temporary"] > .reading-position-actions {
+  .reading-position-actions {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     font-size: 0.875rem;
