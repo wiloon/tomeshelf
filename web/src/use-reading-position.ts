@@ -10,6 +10,7 @@ import {
   initialLocation,
   type LocationAction,
   type LocationState,
+  sameLocation,
   transitionLocation,
 } from "./location-state";
 import { contentId } from "./navigator";
@@ -140,20 +141,35 @@ export function useReadingPosition({
     [queue, persist],
   );
 
-  const recordMove = useCallback(() => {
-    const locator = capture();
-    if (locator) {
+  const recordMove = useCallback(
+    (ignoreRestoreNoOp = false) => {
+      if (restoring.current || address.current !== window.location.href) return;
+      const locator = capture();
+      if (!locator) return;
+      // Scroll anchoring can change the offset while keeping the restored
+      // character at the viewport edge as media loads.
+      if (
+        ignoreRestoreNoOp &&
+        !moved.current &&
+        activeLocator.current &&
+        sameLocation(activeLocator.current, locator)
+      )
+        return;
       schedule(locator);
-    }
-  }, [capture, schedule]);
+    },
+    [capture, schedule],
+  );
+
+  const getDeparture = useCallback(
+    () => ({ address: address.current, locator: currentView.current }),
+    [],
+  );
 
   // Applies a restored Locator. Does not count as the reader moving.
   const applyRestore = useCallback(
     (content: HTMLElement, locator: Locator) => {
       restoring.current = true;
-      moved.current = false;
-      activeLocator.current = locator;
-      applyLocator(
+      const placement = applyLocator(
         content,
         locator,
         layoutRef.current,
@@ -161,6 +177,11 @@ export function useReadingPosition({
       );
       markProgrammatic();
       restoring.current = false;
+      if (placement === "restored") {
+        moved.current = false;
+        activeLocator.current = locator;
+      }
+      return placement;
     },
     [markProgrammatic],
   );
@@ -217,31 +238,12 @@ export function useReadingPosition({
     return true;
   }, [markProgrammatic, rememberView]);
 
-  // Flush before the next document's layout effect records its arrival.
-  useLayoutEffect(() => {
-    const previousHref = href;
-    const previousBookId = bookId;
-    return () => {
-      if (!moved.current || !activeLocator.current) {
-        return;
-      }
-      if (
-        hrefRef.current === previousHref &&
-        bookIdRef.current === previousBookId
-      ) {
-        return;
-      }
-      if (
-        location.current?.mode === "normal" &&
-        location.current.pending === undefined
-      ) {
-        queue.change(previousBookId, location.current.resume);
-      }
-      queue.hidden();
-      moved.current = false;
-      activeLocator.current = null;
-    };
-  }, [href, bookId, queue]);
+  const flushDeparting = queue.depart;
+  useLayoutEffect(() => flushDeparting, [flushDeparting]);
+  useEffect(() => {
+    window.addEventListener("popstate", flushDeparting, true);
+    return () => window.removeEventListener("popstate", flushDeparting, true);
+  }, [flushDeparting]);
 
   // Arrival through an explicit navigation is a move.
   const noteArrival = useCallback(
@@ -318,14 +320,13 @@ export function useReadingPosition({
         ignoreScrollY.current !== null &&
         ignoreScrollY.current === window.scrollY
       ) {
-        ignoreScrollY.current = null;
         return;
       }
       ignoreScrollY.current = null;
       if (layoutRef.current === "pages") {
         return;
       }
-      recordMove();
+      recordMove(true);
     };
 
     // In the pages layout the controller reports moves itself: a turn, or a
@@ -385,6 +386,7 @@ export function useReadingPosition({
   };
 
   return {
+    getDeparture,
     getLocation: () => location.current,
     navigateLocation,
     applyRestore,
@@ -395,21 +397,6 @@ export function useReadingPosition({
     recordMove,
     noteArrival,
     markProgrammatic,
-    flushDeparting: () => {
-      if (
-        moved.current &&
-        location.current?.mode === "normal" &&
-        location.current.pending === undefined &&
-        location.current.resume.href === hrefRef.current
-      ) {
-        const locator = capture() ?? activeLocator.current;
-        if (locator) {
-          location.current = initialLocation(locator);
-          persist();
-          queue.change(bookIdRef.current, locator);
-        }
-      }
-      queue.hidden();
-    },
+    flushDeparting,
   };
 }

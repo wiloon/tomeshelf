@@ -3,7 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test as base, expect, type Page } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
-import { holdIdentity, positionPuts } from "./reader-book";
+import { holdIdentity, positionHref, positionPuts } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const test = base.extend<{ server: TestServer }>({
@@ -1336,6 +1336,55 @@ test("an in-book link saves the arrival without further moves", async ({
   expect((await stored.json()).href).toMatch(/two\.xhtml/);
 });
 
+for (const failure of ["missing fragment", "failed document"] as const) {
+  test(`a ${failure} restores the departure without saving an arrival`, async ({
+    page,
+  }) => {
+    await setUp(page, "scroll");
+    await importReader(page);
+    await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+    const link = article(page).locator("#to-local");
+    await link.click();
+    await expect(page).toHaveURL(/#local-target$/);
+    const departure = page.url();
+    const anchor = article(page).locator("#local-target");
+    await expect(anchor).toBeInViewport();
+    const puts = positionPuts(page);
+    await expect.poll(() => puts.length).toBe(1);
+    // Move away from the addressed fragment so restoring just the URL
+    // would put the reader at the wrong location.
+    const before = await page.evaluate(() => {
+      window.scrollBy(0, 600);
+      return window.scrollY;
+    });
+    await expect.poll(() => puts.length).toBe(2);
+    const href = new URL(departure);
+    if (failure === "missing fragment") {
+      href.hash = "missing";
+    } else {
+      await page.route("**/package/**/two.xhtml", (route) =>
+        route.fulfill({ status: 500 }),
+      );
+      href.pathname = href.pathname.replace(/1$/, "2");
+      href.hash = "second-target";
+    }
+    const attempted = page.waitForURL(href.href);
+    // Follow a changed fixture link from the actual viewing position.
+    await link.evaluate((el, href) => {
+      el.setAttribute("href", href);
+      (el as HTMLElement).click();
+    }, href.pathname + href.hash);
+    await attempted;
+    await expect(page).toHaveURL(departure);
+    await expect(article(page)).toContainText("Document One");
+    await expect
+      .poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), before))
+      .toBeLessThan(50);
+    await page.waitForTimeout(650);
+    expect(puts).toHaveLength(2);
+  });
+}
+
 test("a same-document contents jump resumes at that fragment from the library", async ({
   page,
 }) => {
@@ -1356,6 +1405,13 @@ test("a same-document contents jump resumes at that fragment from the library", 
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1#chapter-4$`));
   await expect.poll(() => puts.length).toBeGreaterThan(0);
   await page.waitForTimeout(700);
+  const saved = puts.length;
+  await page.goBack();
+  await expect(article(page).locator("#chapter-1")).toBeInViewport();
+  await page.goForward();
+  await expect(article(page).locator("#chapter-4")).toBeInViewport();
+  await page.waitForTimeout(650);
+  expect(puts).toHaveLength(saved);
 
   await page.goto("/");
   await page
@@ -1663,29 +1719,53 @@ test("a document address replaces the older view; reload and contents stay put",
     .toEqual([0, 0]);
 });
 
-test("a cached document navigation flushes the departure before saving the arrival", async ({
+test("a cached forward transition sends queued departure saves before the arrival", async ({
   page,
 }) => {
   await setUp(page, "scroll");
   await importReader(page);
   await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
-  await expect(article(page)).toContainText("Document One");
-  await article(page).locator("a#to-two").click();
+  const next = page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByRole("link", { name: "Next" });
+  await next.evaluate((el) => (el as HTMLElement).click());
   await expect(article(page)).toContainText("Document Two");
   await page.goBack();
   await expect(article(page)).toContainText("Document One");
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(650);
+
   const puts = positionPuts(page);
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(150);
-  await article(page).locator("a#to-two").click();
-  await expect(article(page)).toContainText("Document Two");
-  await expect.poll(() => puts.length).toBeGreaterThanOrEqual(2);
-  const hrefs = puts.map(
-    (req) => (req.postDataJSON() as { href: string }).href,
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/position", async (route) => {
+    if (route.request().method() === "PUT" && puts.length === 1) await held;
+    await route.continue();
+  });
+  try {
+    await page.evaluate(() => window.scrollTo(0, 900));
+    await expect.poll(() => puts.length).toBe(1);
+    await page.evaluate(() => window.scrollTo(0, 1800));
+    await settleFrames(page);
+    await next.evaluate((el) => (el as HTMLElement).click());
+    await expect(article(page)).toContainText("Document Two");
+    expect(puts).toHaveLength(1);
+  } finally {
+    release();
+  }
+  await expect
+    .poll(() => puts.map(positionHref))
+    .toEqual([
+      expect.stringMatching(/one\.xhtml$/),
+      expect.stringMatching(/one\.xhtml$/),
+      expect.stringMatching(/two\.xhtml$/),
+    ]);
+  const [first, departure, arrival] = puts.map((req) => req.postDataJSON());
+  expect(departure.locations.progression).toBeGreaterThan(
+    first.locations.progression,
   );
-  expect(hrefs[0]).toMatch(/one\.xhtml/);
-  expect(hrefs[1]).toMatch(/two\.xhtml/);
+  expect(arrival.locations.progression).toBe(0);
 });
 
 test("clicking the current fragment then changing layout does not save", async ({

@@ -17,8 +17,8 @@ const debounceMs = 500;
 type PositionQueue = {
   // Records a move and schedules a debounced save.
   change: (bookId: string, locator: Locator) => void;
-  // A pending save skips the rest of its debounce (departing, Library, hide).
-  hidden: () => void;
+  // A pending departure skips its debounce and precedes later moves.
+  depart: () => void;
   // Settle saves before ending the session, without retrying failed values.
   flush: () => Promise<void>;
   // Best-effort send on unload, even beside a save in flight.
@@ -78,8 +78,8 @@ export function PositionQueueProvider({ children }: { children: ReactNode }) {
         queue.change({ bookId, locator });
       },
       flush: () => queue.flush(),
-      hidden() {
-        withKeepalive(() => queue.hidden());
+      depart() {
+        withKeepalive(() => queue.depart());
       },
       pagehide() {
         withKeepalive(() => queue.pagehide());

@@ -23,6 +23,7 @@ import { keepingAnchor } from "./anchor";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
+  isLatestNavigation,
   navigationDocumentPath,
   pendingNavigationAt,
   pendingNavigationToken,
@@ -52,7 +53,7 @@ import {
   type PagesController,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
-import type { Locator, PagesRestore } from "./position";
+import type { Locator, LocatorPlacement, PagesRestore } from "./position";
 import { fetchPosition } from "./position-api";
 import {
   applyToPage,
@@ -165,6 +166,7 @@ function BookDocument({
   withoutCapture,
   markProgrammatic,
   noteArrival,
+  recoverDeparture,
   flushDeparting,
   onMove,
   rememberView,
@@ -177,10 +179,11 @@ function BookDocument({
   layout: Layout;
   pagesRef: RefObject<PagesController | null>;
   restore: Locator | null;
-  applyRestore: (content: HTMLElement, locator: Locator) => void;
+  applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
   noteArrival: (kind: "restore" | "address" | "move") => void;
+  recoverDeparture: (token: number) => void;
   flushDeparting: () => void;
   onMove: (direction?: Turn) => void;
   rememberView: () => void;
@@ -225,7 +228,6 @@ function BookDocument({
     onSpreadRef.current(null, layout !== "pages");
     renderDocument(article, html, { bookId, readingOrder, n });
 
-    const pending = restoreRef.current;
     // The router may update the URL before this document's route params; only
     // consume a move intent when the address already names this document.
     // The router can render a hash-only push before the browser URL updates.
@@ -234,10 +236,14 @@ function BookDocument({
     const fragmentId = decodeFragment(hash);
     const atThisAddress =
       path.replace(/\/$/, "") ===
-        navigationDocumentPath(`/books/${encodeURIComponent(bookId)}/read/${n}`) &&
+        navigationDocumentPath(
+          `/books/${encodeURIComponent(bookId)}/read/${n}`,
+        ) &&
+      state.__TSR_key === window.history.state?.__TSR_key &&
       fragmentId === decodeFragment(window.location.hash);
     const navigationToken = atThisAddress ? pendingNavigationToken(path) : null;
-    const kind = pending
+    const pending = navigationToken === null ? restoreRef.current : null;
+    let kind = pending
       ? "restore"
       : atThisAddress
         ? takeNavigationIntent()
@@ -250,13 +256,14 @@ function BookDocument({
     // intent is ignored because pendingNavigationToken only returns the current one.
     const settle = (placed: "start" | "end" | "fragment") => {
       if (!atThisAddress) return;
-      if (kind !== "restore" && navigationToken !== null) {
+      if (navigationToken !== null) {
         const outcome = finishNavigationArrival(navigationToken, {
           path,
           fragment: fragmentId || null,
           fragmentFound: fragmentTarget !== null,
           placed,
         });
+        if (outcome === "cancel") recoverDeparture(navigationToken);
         if (outcome !== "complete") return;
       }
       noteArrival(kind);
@@ -264,7 +271,7 @@ function BookDocument({
 
     if (layout !== "pages") {
       if (pending) {
-        applyRestore(article, pending);
+        if (applyRestore(article, pending) === "unresolved") kind = "address";
       } else {
         withoutCapture(() => {
           if (fragmentTarget) {
@@ -309,6 +316,7 @@ function BookDocument({
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
       onMove: (direction) => {
+        if (!active) return;
         onMoveRef.current(direction);
         // An alignment can place the marker without moving scrollLeft.
         reportSpread();
@@ -325,7 +333,7 @@ function BookDocument({
     let placed: "start" | "end" | "fragment" = "start";
     withoutCapture(() => {
       if (pending) {
-        applyRestore(article, pending);
+        if (applyRestore(article, pending) === "unresolved") kind = "address";
       } else if (fragmentTarget) {
         controller.showElement(fragmentTarget);
         placed = "fragment";
@@ -383,6 +391,7 @@ function BookDocument({
     withoutCapture,
     markProgrammatic,
     noteArrival,
+    recoverDeparture,
     rememberView,
   ]);
 
@@ -728,6 +737,7 @@ export function ReaderPage() {
 }
 
 function BookReader() {
+  const routerHref = useLocation({ select: (location) => location.href });
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
@@ -828,6 +838,7 @@ function BookReader() {
     };
   }, []);
   const {
+    getDeparture,
     applyRestore,
     withoutCapture,
     syncLocator,
@@ -852,10 +863,40 @@ function BookReader() {
           ? null
           : durablePosition.data,
   });
+  const rollback = useRef<{
+    address: string;
+    locator: Locator;
+    token: number;
+  } | null>(null);
+  const recoverDeparture = useCallback(
+    (token: number) => {
+      const { address, locator } = getDeparture();
+      if (!locator) return;
+      const failedAddress = window.location.href;
+      queueMicrotask(() => {
+        if (
+          !isLatestNavigation(token) ||
+          window.location.href !== failedAddress
+        )
+          return;
+        rollback.current = { address, locator, token };
+        const url = new URL(address);
+        void navigate({
+          href: url.pathname + url.search + url.hash,
+          replace: true,
+          hashScrollIntoView: false,
+          resetScroll: false,
+        });
+      });
+    },
+    [getDeparture, navigate],
+  );
   const applyRestoreOnce = useCallback(
     (content: HTMLElement, locator: Locator) => {
-      applyRestore(content, locator);
+      const placement = applyRestore(content, locator);
+      rollback.current = null;
       setRestore(null);
+      return placement;
     },
     [applyRestore],
   );
@@ -874,13 +915,17 @@ function BookReader() {
     `/books/${encodeURIComponent(id)}/read/${n}`,
   );
   const failedToken =
-    n > 0 && (manifest.isError || doc.isError)
+    n > 0 && (manifest.isError || doc.isError || (manifest.isSuccess && !href))
       ? pendingNavigationToken(requestedPath)
       : null;
   useEffect(() => {
-    if (failedToken === null) return;
-    cancelNavigationLoad(requestedPath, failedToken);
-  }, [failedToken, requestedPath]);
+    if (
+      failedToken !== null &&
+      requestedPath === navigationDocumentPath(window.location.href) &&
+      cancelNavigationLoad(requestedPath, failedToken)
+    )
+      recoverDeparture(failedToken);
+  }, [failedToken, recoverDeparture, requestedPath]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
@@ -1045,8 +1090,16 @@ function BookReader() {
   }
 
   const pages = settings.layout === "pages";
+  const recovery = rollback.current;
+  const requestedRestore =
+    recovery?.address === new URL(routerHref, window.location.href).href &&
+    isLatestNavigation(recovery.token)
+      ? recovery.locator
+      : restore;
   const restoreToApply =
-    restore && sameHref(restore.href, href ?? "") ? restore : null;
+    requestedRestore && sameHref(requestedRestore.href, href ?? "")
+      ? requestedRestore
+      : null;
   // A resume restore waits for settings to settle so a saved scroll layout is
   // not painted as pages first (ADR-0005). Ordinary opens do not wait.
   const waitingForRestore = Boolean(restoreToApply) && !loadSettled;
@@ -1200,6 +1253,7 @@ function BookReader() {
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}
           noteArrival={noteArrival}
+          recoverDeparture={recoverDeparture}
           flushDeparting={flushDeparting}
           onMove={(direction) => {
             recordMove();

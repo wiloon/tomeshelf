@@ -137,6 +137,7 @@ export function setNavigationIntent(
     at?: "start" | "end";
   },
 ): number | null {
+  const token = ++tokenSeq;
   if (
     !opts?.force &&
     href !== undefined &&
@@ -151,7 +152,6 @@ export function setNavigationIntent(
   target = href === undefined ? null : place(href);
   supersede();
   if (kind === "move" && href !== undefined && opts?.source) {
-    const token = ++tokenSeq;
     pending = {
       token,
       source: opts.source,
@@ -161,6 +161,11 @@ export function setNavigationIntent(
     return token;
   }
   return null;
+}
+
+// Recovery can outlive its cancelled intent while the router restores the URL.
+export function isLatestNavigation(token: number): boolean {
+  return token === tokenSeq;
 }
 
 export function takeNavigationIntent(): NavigationKind {
@@ -234,6 +239,7 @@ export function reportResolvedTurn(
   direction: Turn,
   destination: NavigationDestination,
 ): void {
+  ++tokenSeq;
   supersede();
   emit({ outcome: "complete", source: "turn", direction, destination });
 }
@@ -241,12 +247,15 @@ export function reportResolvedTurn(
 // A document that failed to load never arrives. Another document's intent
 // stays pending. A token limits this to the intent that requested the
 // failure, so a newer move to the same document is left alone.
-export function cancelNavigationLoad(href: string, token?: number): void {
+export function cancelNavigationLoad(href: string, token?: number): boolean {
   const current = pending;
-  if (!current || current.destination.path !== placePath(href)) return;
-  if (token !== undefined && current.token !== token) return;
+  if (!current || current.destination.path !== placePath(href)) return false;
+  if (token !== undefined && current.token !== token) return false;
+  intent = "address";
+  target = null;
   pending = null;
   emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
+  return true;
 }
 
 // Back/Forward, including a fragment-only one. Capture runs before the
@@ -256,16 +265,14 @@ function noteBrowserTraversal(): void {
   const destination = isReadingDocument(window.location.href)
     ? destinationOf(window.location.href, "start")
     : null;
-  // A traversal that beats a fragment link to placement must not save the
-  // arrival as that link's move, even when it lands on the same fragment.
-  if (pending?.source === "link" && pending.destination.fragment !== null) {
-    intent = "address";
-    target = null;
-  }
+  const token = ++tokenSeq;
+  // A traversal never inherits an unsettled explicit move's save intent.
+  intent = "address";
+  target = null;
   supersede();
   if (!destination) return;
   pending = {
-    token: ++tokenSeq,
+    token,
     source: "traversal",
     destination,
   };

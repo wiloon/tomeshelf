@@ -357,12 +357,14 @@ test("a hash event alone cannot complete an unplaced fragment", async () => {
   expect(seen).toEqual([]);
 });
 
-test("a missing fragment cancels, and the next move still completes", async () => {
+test("a missing fragment restores the departure, and the next move still completes", async () => {
   const seen = reports();
   open("scroll");
   expect(await screen.findByText("Document One")).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: "To missing" }));
-  expect(await screen.findByText("Document Two")).toBeVisible();
+  await waitFor(() => expect(seen).toHaveLength(1));
+  await waitFor(() => expect(window.location.pathname).toBe(read(1)));
+  expect(await screen.findByText("Document One")).toBeVisible();
   expect(seen).toEqual([
     {
       outcome: "cancel",
@@ -376,79 +378,51 @@ test("a missing fragment cancels, and the next move still completes", async () =
     },
   ]);
   fireEvent.click(order("Next"));
-  expect(await screen.findByText("Document Three")).toBeVisible();
-  expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen[1]).toEqual(complete("turn", read(2), { direction: "next" }));
 });
 
-test("a failed load cancels, and the next document still completes", async () => {
+test("a failed load restores the departure, including on a cached failure", async () => {
   failedDocuments.add("/text/two.xhtml");
   const seen = reports();
   open("scroll");
   expect(await screen.findByText("Document One")).toBeVisible();
-  fireEvent.click(order("Next"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "This document could not be loaded",
-  );
-  expect(seen).toEqual([
-    {
+  for (let count = 1; count <= 2; count++) {
+    fireEvent.click(order("Next"));
+    await waitFor(() => expect(seen).toHaveLength(count));
+    await waitFor(() => expect(window.location.pathname).toBe(read(1)));
+    expect(await screen.findByText("Document One")).toBeVisible();
+    expect(seen.at(-1)).toEqual({
       outcome: "cancel",
       reason: "failed-load",
       source: "turn",
       direction: "next",
       destination: { path: read(2), fragment: null, at: "start" },
-    },
-  ]);
-  fireEvent.click(order("Next"));
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Contents" }));
+  fireEvent.click(screen.getByRole("link", { name: "Three" }));
   expect(await screen.findByText("Document Three")).toBeVisible();
-  expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+  expect(seen[2]).toEqual(complete("contents", read(3)));
 });
 
-test("a cached failed document cancels the move that returned to it", async () => {
-  failedDocuments.add("/text/two.xhtml");
-  failedDocuments.add("/text/three.xhtml");
+test("a newer jump wins over an already scheduled recovery", async () => {
   const seen = reports();
   open("scroll");
   expect(await screen.findByText("Document One")).toBeVisible();
-  fireEvent.click(order("Next"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "This document could not be loaded",
+  stops.push(
+    subscribeNavigationReports((report) => {
+      if (report.outcome !== "cancel") return;
+      queueMicrotask(() => {
+        fireEvent.click(screen.getByRole("button", { name: "Contents" }));
+        fireEvent.click(screen.getByRole("link", { name: "Three" }));
+      });
+    }),
   );
-  fireEvent.click(order("Next"));
-  await waitFor(() => expect(window.location.pathname).toBe(read(3)));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "This document could not be loaded",
-  );
-  fireEvent.click(order("Previous"));
-  await waitFor(() => expect(window.location.pathname).toBe(read(2)));
-  await waitFor(() =>
-    expect(seen).toEqual([
-      {
-        outcome: "cancel",
-        reason: "failed-load",
-        source: "turn",
-        direction: "next",
-        destination: { path: read(2), fragment: null, at: "start" },
-      },
-      {
-        outcome: "cancel",
-        reason: "failed-load",
-        source: "turn",
-        direction: "next",
-        destination: { path: read(3), fragment: null, at: "start" },
-      },
-      {
-        outcome: "cancel",
-        reason: "failed-load",
-        source: "turn",
-        direction: "previous",
-        destination: { path: read(2), fragment: null, at: "start" },
-      },
-    ]),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Contents" }));
-  fireEvent.click(screen.getByRole("link", { name: "One" }));
-  expect(await screen.findByText("Document One")).toBeVisible();
-  expect(seen[3]).toEqual(complete("contents", read(1)));
+  fireEvent.click(screen.getByRole("link", { name: "To missing" }));
+  expect(await screen.findByText("Document Three")).toBeVisible();
+  expect(window.location.pathname).toBe(read(3));
+  expect(seen.map((report) => report.outcome)).toEqual(["cancel", "complete"]);
 });
 
 test("a failed manifest cancels the move that opened the book", async () => {
@@ -592,9 +566,9 @@ test("a failed backward pages turn does not place the next contents jump at the 
   open("pages", 2);
   expect(await screen.findByText("Document Two")).toBeVisible();
   fireEvent.click(order("Previous", "button"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "This document could not be loaded",
-  );
+  await waitFor(() => expect(seen).toHaveLength(1));
+  await waitFor(() => expect(window.location.pathname).toBe(read(2)));
+  expect(await screen.findByText("Document Two")).toBeVisible();
   expect(seen).toEqual([
     {
       outcome: "cancel",
