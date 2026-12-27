@@ -8,11 +8,11 @@ const fixtures = vi.hoisted(() => ({
   raw: null as string | null,
   user: "reader" as string | undefined,
   change: vi.fn(),
-  hidden: vi.fn(),
+  depart: vi.fn(),
   capture: vi.fn(),
   apply: vi.fn(),
 }));
-const queue = { change: fixtures.change, hidden: fixtures.hidden };
+const queue = { change: fixtures.change, depart: fixtures.depart };
 vi.mock("./auth", () => ({
   useIdentity: () =>
     fixtures.user
@@ -48,9 +48,10 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/books/book/read/2");
   document.body.innerHTML = '<article id="tomeshelf-content"></article>';
   fixtures.capture.mockReturnValue(viewing);
-  fixtures.apply.mockImplementation((_content, locator) =>
-    fixtures.capture.mockReturnValue(locator),
-  );
+  fixtures.apply.mockImplementation((_content, locator) => {
+    fixtures.capture.mockReturnValue(locator);
+    return "restored";
+  });
 });
 afterEach(() => {
   document.body.innerHTML = "";
@@ -159,10 +160,7 @@ it("leaving a temporary document preserves the pending ordinary move", () => {
     resume,
     mode: "temporary",
   });
-  expect(
-    fixtures.change.mock.calls.every(([, locator]) => locator === resume),
-  ).toBe(true);
-  expect(fixtures.change).toHaveBeenCalled();
+  expect(fixtures.change.mock.calls).toEqual([["book", resume]]);
 });
 
 it("late identity cannot restore a view after an ordinary move", () => {
