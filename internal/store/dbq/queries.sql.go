@@ -32,6 +32,35 @@ func (q *Queries) AccountUsername(ctx context.Context, id int64) (string, error)
 	return username, err
 }
 
+const advanceLocationHistorySequence = `-- name: AdvanceLocationHistorySequence :execrows
+INSERT INTO location_history_tabs (user_id, book_id, tab_id, highest_sequence)
+SELECT id, ?1, ?2, ?3
+FROM users WHERE username = ?4
+ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
+    highest_sequence = excluded.highest_sequence
+WHERE excluded.highest_sequence > location_history_tabs.highest_sequence
+`
+
+type AdvanceLocationHistorySequenceParams struct {
+	BookID   string
+	TabID    string
+	Sequence int64
+	Username string
+}
+
+func (q *Queries) AdvanceLocationHistorySequence(ctx context.Context, arg AdvanceLocationHistorySequenceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceLocationHistorySequence,
+		arg.BookID,
+		arg.TabID,
+		arg.Sequence,
+		arg.Username,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const bookFileNamed = `-- name: BookFileNamed :one
 SELECT EXISTS (SELECT 1 FROM catalog_books WHERE id = ?)
 `

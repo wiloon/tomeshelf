@@ -29,6 +29,13 @@ type LocationHistory struct {
 	AcceptedAt int64
 }
 
+type LocationHistoryTab struct {
+	UserID          int64
+	BookID          string
+	TabID           string
+	HighestSequence int64
+}
+
 type ReadingPosition struct {
 	UserID                 int64
 	BookID                 string

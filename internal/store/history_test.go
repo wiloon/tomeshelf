@@ -61,3 +61,72 @@ func TestLocationHistoryMigrationAndOrdering(t *testing.T) {
 		}
 	}
 }
+
+func historyStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	st, path := openStore(t)
+	if _, err := st.CreateAdmin(t.Context(), "ada", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddBook(t.Context(), "ada", store.Book{ID: shaShared, Title: "Shared"}); err != nil {
+		t.Fatal(err)
+	}
+	return st, path
+}
+
+func appendHistory(t *testing.T, st *store.Store, tab string, sequence int64, locator store.ReadingPosition) {
+	t.Helper()
+	if err := st.AppendLocationHistory(t.Context(), "ada", shaShared, tab, sequence, locator, tab); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func listHistory(t *testing.T, st *store.Store) []store.LocationHistoryEntry {
+	t.Helper()
+	got, err := st.ListLocationHistory(t.Context(), "ada", shaShared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestLocationHistoryCoalescesOnlyAdjacentEquivalentLocators(t *testing.T) {
+	st, _ := historyStore(t)
+	original := store.ReadingPosition{
+		Href: "one.xhtml", Progression: 0.2, TotalProgression: 0.1,
+		CSSSelector: new("p"), CharacterOffset: new(int64(3)), TextHighlight: new("anchor"),
+		Clicked: &store.ClickedCharacter{CSSSelector: new("p"), CharacterOffset: new(int64(5)), TextHighlight: new("clicked")},
+	}
+	st.Now = func() time.Time { return time.Unix(50, 0) }
+	appendHistory(t, st, "first", 1, original)
+	before := listHistory(t, st)
+	st.Now = func() time.Time { return time.Unix(100, 0) }
+	relayout := original
+	relayout.Progression, relayout.TotalProgression, relayout.TextHighlight = 0.8, 0.4, new("changed quote")
+	appendHistory(t, st, "second", 2, relayout)
+	if got := listHistory(t, st); !reflect.DeepEqual(got, before) {
+		t.Fatalf("coalescing changed the entry: got %+v, want %+v", got, before)
+	}
+
+	clickedElsewhere := relayout
+	clickedElsewhere.Clicked = &store.ClickedCharacter{CSSSelector: new("p"), CharacterOffset: new(int64(6))}
+	appendHistory(t, st, "first", 2, clickedElsewhere)
+	progression := store.ReadingPosition{Href: "image.xhtml", Progression: 0.25}
+	for _, sequence := range []int64{2, 1} {
+		appendHistory(t, st, "second", sequence, progression)
+	}
+	if got := listHistory(t, st); len(got) != 2 || !reflect.DeepEqual(got[0].Locator, clickedElsewhere) {
+		t.Fatalf("changed clicked character or replay after coalescing: %+v", got)
+	}
+
+	appendHistory(t, st, "second", 3, original)
+	appendHistory(t, st, "second", 4, progression)
+	progression.TotalProgression = 0.4
+	appendHistory(t, st, "second", 5, progression)
+	progression.Progression = 0.5
+	appendHistory(t, st, "second", 6, progression)
+	if got := listHistory(t, st); len(got) != 5 || got[0].Locator.Progression != 0.5 ||
+		got[1].Locator.Progression != 0.25 || !reflect.DeepEqual(got[2].Locator, original) {
+		t.Fatalf("progression-only moves or non-adjacent revisit: %+v", got)
+	}
+}

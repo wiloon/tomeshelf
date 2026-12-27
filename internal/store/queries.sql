@@ -109,6 +109,14 @@ INSERT INTO location_history (user_id, book_id, locator, source, accepted_at)
 SELECT id, sqlc.arg(book_id), sqlc.arg(locator), sqlc.arg(source), sqlc.arg(accepted_at)
 FROM users WHERE username = sqlc.arg(username);
 
+-- name: AdvanceLocationHistorySequence :execrows
+INSERT INTO location_history_tabs (user_id, book_id, tab_id, highest_sequence)
+SELECT id, sqlc.arg(book_id), sqlc.arg(tab_id), sqlc.arg(sequence)
+FROM users WHERE username = sqlc.arg(username)
+ON CONFLICT (user_id, book_id, tab_id) DO UPDATE SET
+    highest_sequence = excluded.highest_sequence
+WHERE excluded.highest_sequence > location_history_tabs.highest_sequence;
+
 -- name: ListLocationHistory :many
 SELECT write_order, locator, source, accepted_at
 FROM location_history

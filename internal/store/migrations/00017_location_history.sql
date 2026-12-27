@@ -10,5 +10,14 @@ CREATE TABLE location_history (
 );
 CREATE INDEX location_history_by_book ON location_history (user_id, book_id, write_order);
 
+CREATE TABLE location_history_tabs (
+    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL,
+    tab_id TEXT NOT NULL,
+    highest_sequence INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id, tab_id)
+);
+
 -- +goose Down
+DROP TABLE location_history_tabs;
 DROP TABLE location_history;
