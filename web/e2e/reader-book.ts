@@ -82,7 +82,7 @@ export function positionPuts(page: Page): Request[] {
   page.on("request", (req) => {
     if (
       req.method() === "PUT" &&
-      /\/api\/books\/[^/]+\/position$/.test(new URL(req.url()).pathname)
+      /\/api\/books\/[^/]+\/position$/.test(req.url())
     ) {
       puts.push(req);
     }
