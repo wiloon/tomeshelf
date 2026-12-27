@@ -40,7 +40,7 @@ export type PagesController = {
   // the spread start and measured, then the marker is removed again.
   progressionOf: (node: Text, offset: number) => number;
   // Makes the line holding the character the spread start.
-  showCharacter: (node: Text, offset: number) => void;
+  showCharacter: (node: Text, offset: number) => boolean;
   // Makes the first line of the page at that progression the spread start.
   showProgression: (progression: number) => void;
   // Makes the element's first line the spread start (a contents entry or a
@@ -1217,11 +1217,17 @@ export function attachPagesController(
     },
     showCharacter: (node, offset) => {
       ensureMeasured();
-      clickedKey = null;
       layout.removeMarker();
       layout.clearScrollEnd();
+      const line = lineHolding(node, offset);
+      if (!line) {
+        show(current);
+        return false;
+      }
+      clickedKey = null;
       memory.clear();
-      show(toStart(lineHolding(node, offset)));
+      show(toStart(line));
+      return true;
     },
     showProgression: (progression) => {
       ensureMeasured();

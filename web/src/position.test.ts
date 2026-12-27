@@ -1,11 +1,25 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { renderDocument } from "./navigator";
 import {
+  applyLocator,
   captureLocator,
   documentProgression,
   type Locator,
   resolveLocator,
 } from "./position";
+
+test("restoring a Locator reports whether it found a position to place", () => {
+  const content = article("<p>A visible paragraph.</p>");
+  const locator = {
+    href: place.readingOrder[0].href,
+    locations: { progression: 0 },
+  };
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  expect(applyLocator(content, locator, "pages")).toBe("unresolved");
+  expect(scroll).not.toHaveBeenCalled();
+  expect(applyLocator(content, locator, "scroll")).toBe("restored");
+  expect(scroll).toHaveBeenCalledOnce();
+});
 
 const place = {
   bookId: "7",
