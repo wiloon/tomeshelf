@@ -1,0 +1,331 @@
+import { createBrowserHistory } from "@tanstack/react-router";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { App } from "./app";
+import {
+  type NavigationReport,
+  setNavigationIntent,
+  subscribeNavigationReports,
+  takeNavigationIntent,
+} from "./navigation-intent";
+import { stashPendingRestore } from "./pending-restore";
+import { createAppRouter } from "./router";
+import { defaultSettings, type Layout } from "./settings";
+
+// jsdom does not measure layout. Empty boxes let arrival run without a
+// locator, and give the pages controller no following line so Next leaves
+// the document.
+const emptyBox = new DOMRect(0, 0, 0, 0);
+const rangeProto = Range.prototype as Range & {
+  getBoundingClientRect?: () => DOMRect;
+  getClientRects?: () => DOMRectList;
+};
+rangeProto.getBoundingClientRect = () => emptyBox;
+rangeProto.getClientRects = () => [] as unknown as DOMRectList;
+HTMLElement.prototype.scrollIntoView = () => {};
+if (!document.fonts) {
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  });
+}
+
+const book = "book";
+const read = (n: number) => `/books/${book}/read/${n}`;
+
+const documents: Record<string, string> = {
+  "/text/one.xhtml": [
+    "<p>Document One</p>",
+    '<a href="two.xhtml#second-target">To two</a>',
+    '<a href="two.xhtml#missing">To missing</a>',
+    '<p id="local-target">Local target</p>',
+    '<a href="#local-target">Jump local</a>',
+    '<p id="other-target">Other target</p>',
+    '<a href="#other-target">Jump other</a>',
+  ].join(""),
+  "/text/two.xhtml": '<p id="second-target">Document Two</p>',
+  "/text/three.xhtml": "<p>Document Three</p>",
+};
+
+const manifest = {
+  metadata: { title: "Reading Book" },
+  readingOrder: [
+    { href: "text/one.xhtml", title: "One" },
+    { href: "text/two.xhtml", title: "Two" },
+    { href: "text/three.xhtml", title: "Three" },
+  ],
+  toc: [
+    { href: "text/one.xhtml", title: "One" },
+    { href: "text/two.xhtml#second-target", title: "Two" },
+    { href: "text/three.xhtml", title: "Three" },
+  ],
+};
+
+// jsdom has no dialog methods. Opening Contents uses them.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal(
+    this: HTMLDialogElement,
+  ) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function closeDialog(
+    this: HTMLDialogElement,
+  ) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+}
+
+const stops: Array<() => void> = [];
+let closeMounted: (() => void) | null = null;
+let failTwo = false;
+
+afterEach(() => {
+  closeMounted?.();
+  closeMounted = null;
+  for (const stop of stops) stop();
+  stops.length = 0;
+  failTwo = false;
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  setNavigationIntent("move", window.location.href);
+  takeNavigationIntent();
+  vi.unstubAllGlobals();
+});
+
+function reports(): NavigationReport[] {
+  const list: NavigationReport[] = [];
+  stops.push(subscribeNavigationReports((report) => list.push(report)));
+  return list;
+}
+
+function installFetch(layout: Layout) {
+  let releaseSettings!: () => void;
+  const settingsGate = new Promise<void>((resolve) => {
+    releaseSettings = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/me") {
+        return Response.json({ username: "reader", role: "reader" });
+      }
+      if (url.startsWith("/api/settings")) {
+        if (method === "PUT") return new Response(null, { status: 204 });
+        releaseSettings();
+        return Response.json({ ...defaultSettings, layout });
+      }
+      if (url === `/api/books/${book}/position`) {
+        if (method === "PUT") return new Response(null, { status: 204 });
+        return new Response(null, { status: 404 });
+      }
+      if (url === `/api/books/${book}/manifest`) return Response.json(manifest);
+      if (url.startsWith(`/api/books/${book}/package`)) {
+        // Let the saved layout win the race with the document, so a scroll
+        // test never mounts the default pages controller.
+        await settingsGate;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const path = new URL(url, "http://reader.invalid").pathname.replace(
+          `/api/books/${book}/package`,
+          "",
+        );
+        if (failTwo && path === "/text/two.xhtml") {
+          return new Response(null, { status: 500 });
+        }
+        const html = documents[path];
+        if (html === undefined) return new Response(null, { status: 404 });
+        return new Response(html, {
+          headers: { "Content-Type": "application/xhtml+xml" },
+        });
+      }
+      return new Response(`unexpected ${method} ${url}`, { status: 500 });
+    }),
+  );
+}
+
+function open(layout: Layout) {
+  window.history.replaceState(null, "", read(1));
+  installFetch(layout);
+  const history = createBrowserHistory();
+  const view = render(<App router={createAppRouter(history)} />);
+  closeMounted = () => {
+    view.unmount();
+    history.destroy();
+  };
+}
+
+function order(name: "Previous" | "Next", role: "link" | "button" = "link") {
+  return within(
+    screen.getByRole("navigation", { name: "Reading order" }),
+  ).getByRole(role, { name });
+}
+
+function complete(
+  source: NavigationReport["source"],
+  path: string,
+  opts: {
+    direction?: "next" | "previous";
+    fragment?: string | null;
+    at?: "start" | "end";
+  } = {},
+): NavigationReport {
+  const report: NavigationReport = {
+    outcome: "complete",
+    source,
+    destination: {
+      path,
+      fragment: opts.fragment ?? null,
+      at: opts.at ?? "start",
+    },
+  };
+  if (opts.direction) report.direction = opts.direction;
+  return report;
+}
+
+test("a direct open, a restore and a re-layout emit no navigation completion", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  window.dispatchEvent(new Event("resize"));
+  expect(seen).toEqual([]);
+
+  closeMounted?.();
+  closeMounted = null;
+  stashPendingRestore({
+    bookId: book,
+    error: false,
+    locator: { href: "text/one.xhtml", locations: { progression: 0 } },
+  });
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  expect(seen).toEqual([]);
+});
+
+test("scroll turns, contents and in-book links name their source", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+
+  fireEvent.click(order("Next"));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen).toEqual([complete("turn", read(2), { direction: "next" })]);
+
+  fireEvent.click(order("Previous"));
+  expect(await screen.findByText("Document One")).toBeVisible();
+  expect(seen[1]).toEqual(complete("turn", read(1), { direction: "previous" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Contents" }));
+  fireEvent.click(screen.getByRole("link", { name: "Two" }));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen[2]).toEqual(
+    complete("contents", read(2), { fragment: "second-target" }),
+  );
+});
+
+test("an in-book link completes at its fragment, including one in the same document", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "To two" }));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen).toEqual([
+    complete("link", read(2), { fragment: "second-target" }),
+  ]);
+
+  closeMounted?.();
+  closeMounted = null;
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Jump local" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "local-target" }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Jump other" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "other-target" }),
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+    window.history.back();
+  });
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("traversal", read(1), { fragment: "local-target" }),
+    ),
+  );
+  expect(takeNavigationIntent()).toBe("address");
+});
+
+test("a missing fragment cancels, and the next move still completes", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "To missing" }));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen).toEqual([
+    {
+      outcome: "cancel",
+      reason: "missing-fragment",
+      source: "link",
+      destination: {
+        path: read(2),
+        fragment: "missing",
+        at: "start",
+      },
+    },
+  ]);
+  fireEvent.click(order("Next"));
+  expect(await screen.findByText("Document Three")).toBeVisible();
+  expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+});
+
+test("a failed load cancels, and the next document still completes", async () => {
+  failTwo = true;
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(order("Next"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This document could not be loaded",
+  );
+  expect(seen).toEqual([
+    {
+      outcome: "cancel",
+      reason: "failed-load",
+      source: "turn",
+      direction: "next",
+      destination: { path: read(2), fragment: null, at: "start" },
+    },
+  ]);
+  fireEvent.click(order("Next"));
+  expect(await screen.findByText("Document Three")).toBeVisible();
+  expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+});
+
+test("pages turns complete at the next document's start and the previous document's end", async () => {
+  const seen = reports();
+  open("pages");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(order("Next", "button"));
+  expect(await screen.findByText("Document Two")).toBeVisible();
+  expect(seen).toEqual([complete("turn", read(2), { direction: "next" })]);
+  fireEvent.click(order("Previous", "button"));
+  expect(await screen.findByText("Document One")).toBeVisible();
+  expect(seen[1]).toEqual(
+    complete("turn", read(1), { direction: "previous", at: "end" }),
+  );
+});
