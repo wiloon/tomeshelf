@@ -216,14 +216,14 @@ test("unknown books and documents show not found", async ({ page }) => {
   await expectNotFound(page);
 });
 
-test("a failed fetch shows an error, and a late response is discarded", async ({
+test("a failed direct open shows an error, and a late response is discarded", async ({
   page,
 }) => {
   const id = await openBook(page);
   await page.route("**/package/OEBPS/text/two.xhtml", (route) =>
     route.fulfill({ status: 500, body: "boom" }),
   );
-  await control(page, "Next").click();
+  await page.goto(`/books/${id}/read/2`);
   await expect(page).toHaveURL(/\/read\/2$/);
   await expect(page.getByRole("alert")).toContainText("could not be loaded");
   await expect(
@@ -1139,10 +1139,14 @@ test("cross-document scroll navigation keeps placement and position saves throug
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await failDocument(page);
   const beforeFail = puts.length;
-  await control(page, "Next").click();
-  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
-  await expect(page.getByRole("alert")).toContainText("could not be loaded");
-  await expect(article(page)).toHaveCount(0);
+  const failed = page.waitForResponse("**/package/OEBPS/text/three.xhtml");
+  await control(page, "Next").evaluate((el) => (el as HTMLElement).click());
+  expect((await failed).status()).toBe(500);
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  await expect(article(page)).toContainText("Document Two");
+  await expect
+    .poll(() => page.evaluate(() => Math.abs(window.scrollY - 600)))
+    .toBeLessThan(50);
   await expect
     .poll(() => puts.length, { timeout: 300 })
     .toBeGreaterThan(beforeFail);
@@ -1155,14 +1159,14 @@ test("cross-document scroll navigation keeps placement and position saves throug
   await restoreDocument(page);
   const beforeReturn = puts.length;
   await control(page, "Previous").click();
-  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
-  await expect(article(page)).toContainText("Document Two");
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+  await expect(article(page)).toContainText("Document One");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect
     .poll(() => puts.length, { timeout: 2000 })
     .toBeGreaterThan(beforeReturn);
   const returned = puts.at(-1);
   expect(
-    returned !== undefined && /two\.xhtml/.test(positionHref(returned)),
+    returned !== undefined && /one\.xhtml/.test(positionHref(returned)),
   ).toBe(true);
 });

@@ -451,6 +451,7 @@ function BookDocument({
 function TableOfContents({
   open,
   onClose,
+  onCurrentEntry,
   flushDeparting,
   bookId,
   readingOrder,
@@ -458,6 +459,7 @@ function TableOfContents({
 }: {
   open: boolean;
   onClose: () => void;
+  onCurrentEntry: () => void;
   flushDeparting: () => void;
   bookId: string;
   readingOrder: ManifestLink[];
@@ -482,7 +484,10 @@ function TableOfContents({
     event.preventDefault();
     ref.current?.close();
     flushDeparting();
-    setNavigationIntent("move", href, { source: "contents" });
+    if (setNavigationIntent("move", href, { source: "contents" }) === null) {
+      onCurrentEntry();
+      return;
+    }
     void navigate({ href, hashScrollIntoView: false, resetScroll: false });
   };
 
@@ -771,6 +776,7 @@ function BookReader() {
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
+  const [placementKey, setPlacementKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const pagesRef = useRef<PagesController | null>(null);
@@ -923,9 +929,12 @@ function BookReader() {
       failedToken !== null &&
       requestedPath === navigationDocumentPath(window.location.href) &&
       cancelNavigationLoad(requestedPath, failedToken)
-    )
+    ) {
+      // Losing the whole book also makes the departure unavailable.
+      if (!manifest.isSuccess) return;
       recoverDeparture(failedToken);
-  }, [failedToken, recoverDeparture, requestedPath]);
+    }
+  }, [failedToken, manifest.isSuccess, recoverDeparture, requestedPath]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
@@ -1244,6 +1253,7 @@ function BookReader() {
       {doc.isPending && <p role="status">Loading…</p>}
       {showDocument && (
         <BookDocument
+          key={placementKey}
           html={doc.data}
           place={{ bookId: id, readingOrder: manifest.data.readingOrder, n }}
           layout={settings.layout}
@@ -1311,6 +1321,7 @@ function BookReader() {
       <TableOfContents
         open={contentsOpen}
         onClose={() => setContentsOpen(false)}
+        onCurrentEntry={() => setPlacementKey((key) => key + 1)}
         flushDeparting={flushDeparting}
         bookId={id}
         readingOrder={manifest.data.readingOrder}
