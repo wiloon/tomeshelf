@@ -24,6 +24,7 @@ import {
   finishNavigationArrival,
   navigationDocumentPath,
   pendingNavigationToken,
+  reportResolvedTurn,
   setNavigationIntent,
   takeNavigationIntent,
 } from "./navigation-intent";
@@ -1194,7 +1195,24 @@ function BookReader() {
           markProgrammatic={markProgrammatic}
           noteArrival={noteArrival}
           flushDeparting={flushDeparting}
-          onMove={recordMove}
+          onMove={(direction) => {
+            recordMove();
+            if (!direction) return;
+            const controller = pagesRef.current;
+            const spreadStart = controller?.spreadStartKey() ?? 0;
+            const at =
+              spreadStart === 0
+                ? "start"
+                : controller?.atEnd()
+                  ? "end"
+                  : "spread";
+            reportResolvedTurn(direction, {
+              path: navigationDocumentPath(window.location.href),
+              fragment: null,
+              at,
+              spreadStart,
+            });
+          }}
           rememberView={rememberView}
           onEdges={setEdges}
           onSpread={onSpread}

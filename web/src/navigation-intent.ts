@@ -17,11 +17,14 @@ export type NavigationCancelReason =
   "missing-fragment" | "failed-load" | "superseded";
 
 // The document a navigation addresses, plus the fragment or the start/end
-// the arrival has to reach.
+// the arrival has to reach. A turn that stays in the document names the
+// spread it showed: `at` is "spread" and `spreadStart` is that spread's
+// offset into the article text (0 is the document's first spread).
 export type NavigationDestination = {
   path: string;
   fragment: string | null;
-  at: "start" | "end";
+  at: "start" | "end" | "spread";
+  spreadStart?: number;
 };
 
 export type NavigationCompletion = {
@@ -207,6 +210,17 @@ export function finishNavigationArrival(
   }
   pending = null;
   emit({ outcome: "complete", ...described(current) });
+}
+
+// A successful turn that stayed in the document. The spread is already
+// showing, so this completes immediately. The position save stays on the
+// reader's existing move path. #369 reads the direction and spread.
+export function reportResolvedTurn(
+  direction: Turn,
+  destination: NavigationDestination,
+): void {
+  supersede();
+  emit({ outcome: "complete", source: "turn", direction, destination });
 }
 
 // A document that failed to load never arrives. Another document's intent

@@ -7,6 +7,53 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+
+// One column exhausts a turn out of the document, which the cross-document
+// tests rely on. A test that stays inside the document raises the count.
+const spreadColumns = vi.hoisted(() => ({ count: 1 }));
+vi.mock("./spread-layout", () => {
+  return {
+    createSpreadLayout: () => {
+      let column = 0;
+      const lines = () =>
+        Array.from({ length: spreadColumns.count }, (_, index) => ({
+          start: index * 20,
+          end: index * 20 + 10,
+          col: index,
+          top: 0,
+        }));
+      const inRange = (
+        c0: number,
+        c1: number,
+        limit = Number.POSITIVE_INFINITY,
+      ) =>
+        lines()
+          .filter((line) => line.col >= c0 && line.col <= c1)
+          .slice(0, limit);
+      return {
+        show: (start: { key: number } | null) => {
+          column = start
+            ? (lines().find((line) => line.start === start.key)?.col ?? 0)
+            : 0;
+        },
+        removeMarker: () => {},
+        clearScrollEnd: () => {},
+        lines: inRange,
+        keyOf: () => 0,
+        textPoint: () => null,
+        get column() {
+          return column;
+        },
+        hasMarker: () => false,
+        visible: () => inRange(column, column),
+        lastVisible: () => inRange(column, column).at(-1) ?? null,
+        after: () => inRange(column + 1, 99, 1)[0] ?? null,
+        before: () => null,
+        columnAt: (x: number) => Math.max(0, Math.floor(x / 100)),
+      };
+    },
+  };
+});
 import { App } from "./app";
 import {
   type NavigationReport,
@@ -95,6 +142,7 @@ afterEach(() => {
   for (const stop of stops) stop();
   stops.length = 0;
   failTwo = false;
+  spreadColumns.count = 1;
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   setNavigationIntent("move", window.location.href);
@@ -176,7 +224,8 @@ function complete(
   opts: {
     direction?: "next" | "previous";
     fragment?: string | null;
-    at?: "start" | "end";
+    at?: "start" | "end" | "spread";
+    spreadStart?: number;
   } = {},
 ): NavigationReport {
   const report: NavigationReport = {
@@ -186,6 +235,9 @@ function complete(
       path,
       fragment: opts.fragment ?? null,
       at: opts.at ?? "start",
+      ...(opts.spreadStart === undefined
+        ? {}
+        : { spreadStart: opts.spreadStart }),
     },
   };
   if (opts.direction) report.direction = opts.direction;
@@ -314,6 +366,44 @@ test("a failed load cancels, and the next document still completes", async () =>
   fireEvent.click(order("Next"));
   expect(await screen.findByText("Document Three")).toBeVisible();
   expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+});
+
+test("a pages turn inside a document reports both directions and the spread it showed", async () => {
+  spreadColumns.count = 3;
+  const seen = reports();
+  open("pages");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(order("Next", "button"));
+  await waitFor(() =>
+    expect(seen).toEqual([
+      complete("turn", read(1), {
+        direction: "next",
+        at: "spread",
+        spreadStart: 20,
+      }),
+    ]),
+  );
+  // Previous stays disabled until a scroll event refreshes the edges.
+  // jsdom does not emit one for the spread move, so this turn uses the
+  // key the reader handles.
+  fireEvent.keyDown(document, { key: "ArrowLeft" });
+  await waitFor(() =>
+    expect(seen[1]).toEqual(
+      complete("turn", read(1), { direction: "previous", spreadStart: 0 }),
+    ),
+  );
+  expect(screen.getByText("Document One")).toBeVisible();
+  expect(window.location.pathname).toBe(read(1));
+  await waitFor(() => {
+    const puts = vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) =>
+          url === `/api/books/${book}/position` &&
+          (init as RequestInit | undefined)?.method === "PUT",
+      );
+    expect(puts.length).toBeGreaterThan(0);
+  });
 });
 
 test("pages turns complete at the next document's start and the previous document's end", async () => {
