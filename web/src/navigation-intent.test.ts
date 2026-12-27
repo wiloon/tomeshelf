@@ -373,6 +373,42 @@ test("back is a traversal even when it lands on a pending turn", async () => {
   seen.stop();
 });
 
+test("a stale failure token does not cancel a newer intent", () => {
+  const seen = reports();
+  window.history.replaceState(null, "", "/books/1/read/1");
+  setNavigationIntent("move", "/books/1/read/2", {
+    source: "turn",
+    direction: "next",
+  });
+  const stale = pendingNavigationToken("/books/1/read/2") ?? -1;
+  setNavigationIntent("move", "/books/1/read/2", {
+    source: "contents",
+    force: true,
+  });
+  cancelNavigationLoad("/books/1/read/2", stale);
+  finishNavigationArrival(pendingNavigationToken("/books/1/read/2") ?? -1, {
+    path: "/books/1/read/2",
+    fragment: null,
+    fragmentFound: false,
+    placed: "start",
+  });
+  expect(seen.list).toEqual([
+    {
+      outcome: "cancel",
+      reason: "superseded",
+      source: "turn",
+      direction: "next",
+      destination: { path: "/books/1/read/2", fragment: null, at: "start" },
+    },
+    {
+      outcome: "complete",
+      source: "contents",
+      destination: { path: "/books/1/read/2", fragment: null, at: "start" },
+    },
+  ]);
+  seen.stop();
+});
+
 test("leaving the reader cancels an in-flight move instead of completing it", async () => {
   const seen = reports();
   window.history.replaceState(null, "", "/");

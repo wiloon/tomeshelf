@@ -138,7 +138,8 @@ if (!HTMLDialogElement.prototype.showModal) {
 
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
-let failTwo = false;
+let failManifest = false;
+const failedDocuments = new Set<string>();
 let holdPath: string | null = null;
 let releaseHeld: (() => void) | null = null;
 
@@ -147,7 +148,8 @@ afterEach(() => {
   closeMounted = null;
   for (const stop of stops) stop();
   stops.length = 0;
-  failTwo = false;
+  failManifest = false;
+  failedDocuments.clear();
   releaseHeld?.();
   releaseHeld = null;
   holdPath = null;
@@ -186,7 +188,10 @@ function installFetch(layout: Layout) {
         if (method === "PUT") return new Response(null, { status: 204 });
         return new Response(null, { status: 404 });
       }
-      if (url === `/api/books/${book}/manifest`) return Response.json(manifest);
+      if (url === `/api/books/${book}/manifest`) {
+        if (failManifest) return new Response(null, { status: 500 });
+        return Response.json(manifest);
+      }
       if (url.startsWith(`/api/books/${book}/package`)) {
         // Let the saved layout win the race with the document, so a scroll
         // test never mounts the default pages controller.
@@ -196,7 +201,7 @@ function installFetch(layout: Layout) {
           `/api/books/${book}/package`,
           "",
         );
-        if (failTwo && path === "/text/two.xhtml") {
+        if (failedDocuments.has(path)) {
           return new Response(null, { status: 500 });
         }
         if (holdPath !== null && path === holdPath) {
@@ -360,7 +365,7 @@ test("a missing fragment cancels, and the next move still completes", async () =
 });
 
 test("a failed load cancels, and the next document still completes", async () => {
-  failTwo = true;
+  failedDocuments.add("/text/two.xhtml");
   const seen = reports();
   open("scroll");
   expect(await screen.findByText("Document One")).toBeVisible();
@@ -380,6 +385,75 @@ test("a failed load cancels, and the next document still completes", async () =>
   fireEvent.click(order("Next"));
   expect(await screen.findByText("Document Three")).toBeVisible();
   expect(seen[1]).toEqual(complete("turn", read(3), { direction: "next" }));
+});
+
+test("a cached failed document cancels the move that returned to it", async () => {
+  failedDocuments.add("/text/two.xhtml");
+  failedDocuments.add("/text/three.xhtml");
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  fireEvent.click(order("Next"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This document could not be loaded",
+  );
+  fireEvent.click(order("Next"));
+  await waitFor(() => expect(window.location.pathname).toBe(read(3)));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This document could not be loaded",
+  );
+  fireEvent.click(order("Previous"));
+  await waitFor(() => expect(window.location.pathname).toBe(read(2)));
+  await waitFor(() =>
+    expect(seen).toEqual([
+      {
+        outcome: "cancel",
+        reason: "failed-load",
+        source: "turn",
+        direction: "next",
+        destination: { path: read(2), fragment: null, at: "start" },
+      },
+      {
+        outcome: "cancel",
+        reason: "failed-load",
+        source: "turn",
+        direction: "next",
+        destination: { path: read(3), fragment: null, at: "start" },
+      },
+      {
+        outcome: "cancel",
+        reason: "failed-load",
+        source: "turn",
+        direction: "previous",
+        destination: { path: read(2), fragment: null, at: "start" },
+      },
+    ]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Contents" }));
+  fireEvent.click(screen.getByRole("link", { name: "One" }));
+  expect(await screen.findByText("Document One")).toBeVisible();
+  expect(seen[3]).toEqual(complete("contents", read(1)));
+});
+
+test("a failed manifest cancels the move that opened the book", async () => {
+  failManifest = true;
+  const seen = reports();
+  window.history.replaceState(null, "", read(1));
+  setNavigationIntent("move", read(1), { source: "contents", force: true });
+  open("scroll");
+  expect(
+    await screen.findByText("This book could not be loaded. Please try again."),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(seen).toEqual([
+      {
+        outcome: "cancel",
+        reason: "failed-load",
+        source: "contents",
+        destination: { path: read(1), fragment: null, at: "start" },
+      },
+    ]),
+  );
 });
 
 test("a hash change ignores reader chrome and a document that is not rendered yet", async () => {

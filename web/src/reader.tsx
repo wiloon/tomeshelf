@@ -891,9 +891,20 @@ function BookReader() {
     reapplyLocator,
   );
   useEffect(() => load(), [load]);
+  // The failure belongs to this document and the intent that requested it.
+  // isError can stay true across two cached failures, and the live URL can
+  // already name a newer move. A failed manifest never mounts a document.
+  const requestedPath = navigationDocumentPath(
+    `/books/${encodeURIComponent(id)}/read/${n}`,
+  );
+  const failedToken =
+    n > 0 && (manifest.isError || doc.isError)
+      ? pendingNavigationToken(requestedPath)
+      : null;
   useEffect(() => {
-    if (doc.isError) cancelNavigationLoad(window.location.href);
-  }, [doc.isError]);
+    if (failedToken === null) return;
+    cancelNavigationLoad(requestedPath, failedToken);
+  }, [failedToken, requestedPath]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
