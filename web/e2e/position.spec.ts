@@ -1,14 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  test as base,
-  expect,
-  type Page,
-  type Request,
-} from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
-import { holdIdentity } from "./reader-book";
+import { holdIdentity, positionPuts } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const test = base.extend<{ server: TestServer }>({
@@ -78,19 +73,6 @@ async function openFromLibrary(page: Page) {
 
 function article(page: Page) {
   return page.locator("article#tomeshelf-content");
-}
-
-function positionPuts(page: Page) {
-  const puts: Request[] = [];
-  page.on("request", (req) => {
-    if (
-      req.method() === "PUT" &&
-      /\/api\/books\/[^/]+\/position$/.test(req.url())
-    ) {
-      puts.push(req);
-    }
-  });
-  return puts;
 }
 
 // Only the admin can be created through the app; give another reader a session.

@@ -1,5 +1,10 @@
 import path from "node:path";
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Page,
+  type Request,
+} from "@playwright/test";
 import { startServer, type TestServer } from "./server";
 
 export const test = base.extend<{ server: TestServer }>({
@@ -68,6 +73,40 @@ export async function openBook(
 
 export function article(page: Page) {
   return page.locator("article#tomeshelf-content");
+}
+
+// Position saves the reader sends. Departure is flushed at once; arrival waits
+// out the debounce, so callers can tell them apart by order.
+export function positionPuts(page: Page): Request[] {
+  const puts: Request[] = [];
+  page.on("request", (req) => {
+    if (
+      req.method() === "PUT" &&
+      /\/api\/books\/[^/]+\/position$/.test(req.url())
+    ) {
+      puts.push(req);
+    }
+  });
+  return puts;
+}
+
+export function positionHref(req: Request): string {
+  const href = (req.postDataJSON() as { href?: string }).href;
+  return typeof href === "string" ? href : "";
+}
+
+// The third document of reader.epub. A failed document stays failed in the
+// reader's cache, so a later success has to be a different document.
+const failedDocument = "OEBPS/text/three.xhtml";
+
+export async function failDocument(page: Page) {
+  await page.route(`**/package/${failedDocument}`, (route) =>
+    route.fulfill({ status: 500, body: "boom" }),
+  );
+}
+
+export async function restoreDocument(page: Page) {
+  await page.unroute(`**/package/${failedDocument}`);
 }
 
 // Hold the identity response until the reader has laid out its document.

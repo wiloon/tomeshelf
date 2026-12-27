@@ -19,7 +19,16 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
-import { setNavigationIntent, takeNavigationIntent } from "./navigation-intent";
+import {
+  cancelNavigationLoad,
+  finishNavigationArrival,
+  navigationDocumentPath,
+  pendingNavigationAt,
+  pendingNavigationToken,
+  reportResolvedTurn,
+  setNavigationIntent,
+  takeNavigationIntent,
+} from "./navigation-intent";
 import {
   contentId,
   type DocumentPlace,
@@ -40,8 +49,6 @@ import type { Turn } from "./pages";
 import {
   attachPagesController,
   type PagesController,
-  setPagesArrive,
-  takePagesArrive,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
 import type { Locator, PagesRestore } from "./position";
@@ -84,8 +91,14 @@ function isUnmodifiedClick(event: MouseEvent | ReactMouseEvent): boolean {
   );
 }
 
-function readingNFromLocation(): number | null {
-  const match = window.location.pathname.match(/\/read\/(\d+)\/?$/);
+function readingNFromLocation(href = window.location.href): number | null {
+  let path = href;
+  try {
+    path = new URL(href, window.location.href).pathname;
+  } catch {
+    // A non-URL still gets the trailing /read/n test below.
+  }
+  const match = path.match(/\/read\/(\d+)\/?$/);
   return match ? Number(match[1]) : null;
 }
 
@@ -94,11 +107,19 @@ function isPlainClick(event: MouseEvent | ReactMouseEvent): boolean {
 }
 
 function decodeFragment(hash: string): string {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   try {
-    return decodeURIComponent(hash);
+    return decodeURIComponent(raw);
   } catch {
-    return hash;
+    return raw;
   }
+}
+
+// Book targets live in the article. An id on the reader chrome, or the
+// article's own id, is not one.
+function fragmentInArticle(article: HTMLElement, id: string): Element | null {
+  if (id === "") return null;
+  return article.querySelector(`#${CSS.escape(id)}`);
 }
 
 function availableArticleWidth(article: HTMLElement): number {
@@ -160,7 +181,7 @@ function BookDocument({
   markProgrammatic: () => void;
   noteArrival: (kind: "restore" | "address" | "move") => void;
   flushDeparting: () => void;
-  onMove: () => void;
+  onMove: (direction?: Turn) => void;
   rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
   // The shown spread's pages, after every move and re-layout; relaidOut
@@ -206,28 +227,48 @@ function BookDocument({
     // The router may update the URL before this document's route params; only
     // consume a move intent when the address already names this document.
     const atThisDocument = readingNFromLocation() === n;
+    const navigationToken = atThisDocument
+      ? pendingNavigationToken(navigationDocumentPath(window.location.href))
+      : null;
     const kind = pending
       ? "restore"
       : atThisDocument
         ? takeNavigationIntent()
         : "address";
+    const arrive =
+      navigationToken !== null
+        ? pendingNavigationAt(navigationDocumentPath(window.location.href))
+        : null;
+    const fragmentId = hash ? decodeFragment(hash) : "";
+    const fragmentTarget = fragmentId
+      ? fragmentInArticle(article, fragmentId)
+      : null;
+    // Restore and re-layout do not settle a navigation. A token from an older
+    // intent is ignored because pendingNavigationToken only returns the current one.
+    const settle = (placed: "start" | "end" | "fragment") => {
+      if (kind === "restore" || navigationToken === null) return;
+      finishNavigationArrival(navigationToken, {
+        path: navigationDocumentPath(window.location.href),
+        fragment: fragmentId || null,
+        fragmentFound: fragmentTarget !== null,
+        placed,
+      });
+    };
 
     if (layout !== "pages") {
       if (pending) {
         applyRestore(article, pending);
       } else {
         withoutCapture(() => {
-          const target = hash
-            ? document.getElementById(decodeFragment(hash))
-            : undefined;
-          if (target) {
-            target.scrollIntoView();
+          if (fragmentTarget) {
+            fragmentTarget.scrollIntoView();
           } else {
             window.scrollTo(0, 0);
           }
         });
       }
       noteArrival(kind);
+      settle(fragmentTarget ? "fragment" : "start");
       return;
     }
 
@@ -261,8 +302,8 @@ function BookDocument({
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
-      onMove: () => {
-        onMoveRef.current();
+      onMove: (direction) => {
+        onMoveRef.current(direction);
         // An alignment can place the marker without moving scrollLeft.
         reportSpread();
       },
@@ -275,24 +316,22 @@ function BookDocument({
     });
     pagesRef.current = controller;
 
+    let placed: "start" | "end" | "fragment" = "start";
     withoutCapture(() => {
       if (pending) {
         applyRestore(article, pending);
-      } else {
-        const arrive = takePagesArrive();
-        const target = hash
-          ? document.getElementById(decodeFragment(hash))
-          : undefined;
-        if (target) {
-          controller.showElement(target);
-        } else if (arrive === "end") {
-          controller.showEnd();
-        }
+      } else if (fragmentTarget) {
+        controller.showElement(fragmentTarget);
+        placed = "fragment";
+      } else if (arrive === "end") {
+        controller.showEnd();
+        placed = "end";
       }
       markProgrammatic();
       updateEdges();
     });
     noteArrival(kind);
+    settle(placed);
 
     article.addEventListener("scroll", updateEdges, { passive: true });
     const onResize = () => controller.relayout();
@@ -340,6 +379,33 @@ function BookDocument({
     rememberView,
   ]);
 
+  // A native hash change can arrive before the router updates. Settle it
+  // only against this article. After a cross-document traversal, placement
+  // settles the intent when the destination renders.
+  useEffect(() => {
+    const onHashChange = () => {
+      const rendered = navigationDocumentPath(
+        `/books/${encodeURIComponent(bookId)}/read/${n}`,
+      );
+      const addressed = navigationDocumentPath(window.location.href);
+      if (addressed !== rendered) return;
+      const token = pendingNavigationToken(addressed);
+      if (token === null) return;
+      const fragmentId = decodeFragment(window.location.hash);
+      const article = ref.current;
+      const fragmentTarget =
+        fragmentId && article ? fragmentInArticle(article, fragmentId) : null;
+      finishNavigationArrival(token, {
+        path: addressed,
+        fragment: fragmentId || null,
+        fragmentFound: fragmentTarget !== null,
+        placed: fragmentTarget ? "fragment" : "start",
+      });
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [bookId, n]);
+
   // Links to other documents (or fragments) move within the app and count as
   // an explicit navigation arrival (ADR-0005). Capture phase runs before the
   // router claims the click, so the intent is recorded while the address is
@@ -366,19 +432,25 @@ function BookDocument({
         event.preventDefault();
         return;
       }
-      if (href.startsWith("#")) {
-        flushDeparting();
-        setNavigationIntent("move", href, { force: true });
-        return;
-      }
-      if (!href.startsWith("/books/")) {
+      const fragmentLink = href.startsWith("#");
+      if (!fragmentLink && !href.startsWith("/books/")) {
         return;
       }
       flushDeparting();
-      setNavigationIntent("move", href, { force: true });
+      setNavigationIntent("move", href, { force: true, source: "link" });
       if (!event.defaultPrevented) {
         event.preventDefault();
-        void navigate({ href });
+        // The router gives each push its own history key and places the
+        // fragment through the reader's scroll or pages layout effect.
+        void navigate(
+          fragmentLink
+            ? {
+                href: `${target.pathname}${target.search}${target.hash}`,
+                hashScrollIntoView: false,
+                resetScroll: false,
+              }
+            : { href },
+        );
       }
     };
     article.addEventListener("click", onClick, true);
@@ -425,7 +497,7 @@ function TableOfContents({
     event.preventDefault();
     ref.current?.close();
     flushDeparting();
-    setNavigationIntent("move", href);
+    setNavigationIntent("move", href, { source: "contents" });
     void navigate({ href });
   };
 
@@ -583,7 +655,10 @@ function ScrollOrderNav({
           to="/books/$id/read/$n"
           params={{ id, n: String(n - 1) }}
           className="reading-order-control"
-          onClick={(event) => onNavigate(event.currentTarget.href)}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            onNavigate(event.currentTarget.href);
+          }}
         >
           Previous
         </Link>
@@ -597,7 +672,10 @@ function ScrollOrderNav({
           to="/books/$id/read/$n"
           params={{ id, n: String(n + 1) }}
           className="reading-order-control"
-          onClick={(event) => onNavigate(event.currentTarget.href)}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            onNavigate(event.currentTarget.href);
+          }}
         >
           Next
         </Link>
@@ -813,6 +891,20 @@ function BookReader() {
     reapplyLocator,
   );
   useEffect(() => load(), [load]);
+  // The failure belongs to this document and the intent that requested it.
+  // isError can stay true across two cached failures, and the live URL can
+  // already name a newer move. A failed manifest never mounts a document.
+  const requestedPath = navigationDocumentPath(
+    `/books/${encodeURIComponent(id)}/read/${n}`,
+  );
+  const failedToken =
+    n > 0 && (manifest.isError || doc.isError)
+      ? pendingNavigationToken(requestedPath)
+      : null;
+  useEffect(() => {
+    if (failedToken === null) return;
+    cancelNavigationLoad(requestedPath, failedToken);
+  }, [failedToken, requestedPath]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
@@ -933,10 +1025,10 @@ function BookReader() {
   const onExhausted = (direction: Turn) => {
     if (direction === "next" && n < readingOrder.length) {
       flushDeparting();
-      setPagesArrive("start");
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n + 1}`,
+        { source: "turn", direction: "next", at: "start" },
       );
       void navigate({
         to: "/books/$id/read/$n",
@@ -944,10 +1036,10 @@ function BookReader() {
       });
     } else if (direction === "previous" && n > 1) {
       flushDeparting();
-      setPagesArrive("end");
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n - 1}`,
+        { source: "turn", direction: "previous", at: "end" },
       );
       void navigate({
         to: "/books/$id/read/$n",
@@ -1133,7 +1225,24 @@ function BookReader() {
           markProgrammatic={markProgrammatic}
           noteArrival={noteArrival}
           flushDeparting={flushDeparting}
-          onMove={recordMove}
+          onMove={(direction) => {
+            recordMove();
+            if (!direction) return;
+            const controller = pagesRef.current;
+            const spreadStart = controller?.spreadStartKey() ?? 0;
+            const at =
+              spreadStart === 0
+                ? "start"
+                : controller?.atEnd()
+                  ? "end"
+                  : "spread";
+            reportResolvedTurn(direction, {
+              path: navigationDocumentPath(window.location.href),
+              fragment: null,
+              at,
+              spreadStart,
+            });
+          }}
           rememberView={rememberView}
           onEdges={setEdges}
           onSpread={onSpread}
@@ -1155,7 +1264,17 @@ function BookReader() {
           length={readingOrder.length}
           onNavigate={(href) => {
             flushDeparting();
-            setNavigationIntent("move", href);
+            const target = readingNFromLocation(href);
+            const direction =
+              target !== null && target > n
+                ? "next"
+                : target !== null && target < n
+                  ? "previous"
+                  : undefined;
+            setNavigationIntent("move", href, {
+              source: "turn",
+              ...(direction ? { direction } : {}),
+            });
           }}
         />
       )}

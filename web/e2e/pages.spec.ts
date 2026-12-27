@@ -6,9 +6,13 @@ import {
   books,
   type defaults,
   expectToolbarFit,
+  failDocument,
   holdIdentity,
   openBook,
   overrideBookTitle,
+  positionHref,
+  positionPuts,
+  restoreDocument,
   saveSettings,
   test,
 } from "./reader-book";
@@ -2552,3 +2556,94 @@ for (const width of [375, 1280]) {
     ).toBeVisible();
   });
 }
+
+test("cross-document pages navigation keeps placement and position saves through a failed load", async ({
+  page,
+}) => {
+  // Each within-document turn waits out its debounced save before the next.
+  test.setTimeout(90_000);
+  await resize(page, { width: 800, height: 700 });
+  const id = await openBook(page);
+  const puts = positionPuts(page);
+  // A within-document turn saves on a debounce. Wait that save out before
+  // the click that leaves the document, so it cannot satisfy the departure
+  // check. The baseline is the length immediately before that click.
+  const nextUntil = async (suffix: string) => {
+    let boundaryAt = puts.length;
+    let turnedInside = false;
+    for (let i = 0; i < 40 && !page.url().endsWith(suffix); i++) {
+      const saved = puts.length;
+      const before = await article(page).evaluate((el) => el.scrollLeft);
+      await control(page, "Next").click();
+      // The address can follow the departure save. A within-document turn
+      // only grows the save list, after its debounce.
+      await expect
+        .poll(() => page.url().endsWith(suffix) || puts.length > saved, {
+          timeout: 2000,
+        })
+        .toBe(true);
+      if (!page.url().endsWith(suffix) && puts.length > saved) {
+        await page.waitForTimeout(100);
+      }
+      if (page.url().endsWith(suffix)) {
+        boundaryAt = saved;
+        break;
+      }
+      const after = await article(page).evaluate((el) => el.scrollLeft);
+      if (after !== before) turnedInside = true;
+    }
+    return { boundaryAt, turnedInside };
+  };
+  const crossed = await nextUntil("/read/2");
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  expect(crossed.turnedInside).toBe(true);
+  await expect(article(page)).toContainText("Document Two");
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(0);
+  const boundaryHrefs = (from: number) => puts.slice(from).map(positionHref);
+  const oneBeforeTwo = (from: number) => {
+    const hrefs = boundaryHrefs(from);
+    const departure = hrefs.findIndex((href) => /one\.xhtml/.test(href));
+    const arrival = hrefs.findIndex((href) => /two\.xhtml/.test(href));
+    return departure >= 0 && arrival > departure;
+  };
+  await expect
+    .poll(() => oneBeforeTwo(crossed.boundaryAt), { timeout: 2000 })
+    .toBe(true);
+
+  await failDocument(page);
+  const failed = await nextUntil("/read/3");
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
+  await expect(page.getByRole("alert")).toContainText("could not be loaded");
+  await expect(article(page)).toHaveCount(0);
+  await expect
+    .poll(
+      () =>
+        boundaryHrefs(failed.boundaryAt).some((href) =>
+          /two\.xhtml/.test(href),
+        ),
+      { timeout: 300 },
+    )
+    .toBe(true);
+  await page.waitForTimeout(800);
+  expect(
+    boundaryHrefs(failed.boundaryAt).some((href) => /three\.xhtml/.test(href)),
+  ).toBe(false);
+
+  await restoreDocument(page);
+  const beforeReturn = puts.length;
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page
+    .getByRole("dialog", { name: "Contents" })
+    .getByRole("link", { name: "Two" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+  await expect(article(page)).toContainText("Document Two");
+  expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(0);
+  await expect
+    .poll(() => puts.length, { timeout: 2000 })
+    .toBeGreaterThan(beforeReturn);
+  const returned = puts.at(-1);
+  expect(
+    returned !== undefined && /two\.xhtml/.test(positionHref(returned)),
+  ).toBe(true);
+});
