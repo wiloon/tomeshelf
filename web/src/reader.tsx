@@ -4,6 +4,7 @@ import {
   Link,
   useLocation,
   useNavigate,
+  useRouter,
 } from "@tanstack/react-router";
 import {
   type FocusEvent,
@@ -191,7 +192,8 @@ function BookDocument({
 }) {
   const ref = useRef<HTMLElement>(null);
   const navigate = useNavigate();
-  const hash = useLocation({ select: (location) => location.hash });
+  const { hash, state } = useLocation();
+  const { history } = useRouter();
   const { bookId, readingOrder, n } = place;
   const { settings } = useReadingSettings();
   const textWidthRem = useRef(settings.width);
@@ -226,33 +228,38 @@ function BookDocument({
     const pending = restoreRef.current;
     // The router may update the URL before this document's route params; only
     // consume a move intent when the address already names this document.
-    const atThisDocument = readingNFromLocation() === n;
-    const navigationToken = atThisDocument
-      ? pendingNavigationToken(navigationDocumentPath(window.location.href))
-      : null;
+    // The router can render a hash-only push before the browser URL updates.
+    history.flush();
+    const path = navigationDocumentPath(window.location.href);
+    const fragmentId = decodeFragment(hash);
+    const atThisAddress =
+      path.replace(/\/$/, "") ===
+        navigationDocumentPath(`/books/${encodeURIComponent(bookId)}/read/${n}`) &&
+      fragmentId === decodeFragment(window.location.hash);
+    const navigationToken = atThisAddress ? pendingNavigationToken(path) : null;
     const kind = pending
       ? "restore"
-      : atThisDocument
+      : atThisAddress
         ? takeNavigationIntent()
         : "address";
-    const arrive =
-      navigationToken !== null
-        ? pendingNavigationAt(navigationDocumentPath(window.location.href))
-        : null;
-    const fragmentId = hash ? decodeFragment(hash) : "";
+    const arrive = navigationToken !== null ? pendingNavigationAt(path) : null;
     const fragmentTarget = fragmentId
       ? fragmentInArticle(article, fragmentId)
       : null;
     // Restore and re-layout do not settle a navigation. A token from an older
     // intent is ignored because pendingNavigationToken only returns the current one.
     const settle = (placed: "start" | "end" | "fragment") => {
-      if (kind === "restore" || navigationToken === null) return;
-      finishNavigationArrival(navigationToken, {
-        path: navigationDocumentPath(window.location.href),
-        fragment: fragmentId || null,
-        fragmentFound: fragmentTarget !== null,
-        placed,
-      });
+      if (!atThisAddress) return;
+      if (kind !== "restore" && navigationToken !== null) {
+        const outcome = finishNavigationArrival(navigationToken, {
+          path,
+          fragment: fragmentId || null,
+          fragmentFound: fragmentTarget !== null,
+          placed,
+        });
+        if (outcome !== "complete") return;
+      }
+      noteArrival(kind);
     };
 
     if (layout !== "pages") {
@@ -267,7 +274,6 @@ function BookDocument({
           }
         });
       }
-      noteArrival(kind);
       settle(fragmentTarget ? "fragment" : "start");
       return;
     }
@@ -330,7 +336,6 @@ function BookDocument({
       markProgrammatic();
       updateEdges();
     });
-    noteArrival(kind);
     settle(placed);
 
     article.addEventListener("scroll", updateEdges, { passive: true });
@@ -370,6 +375,8 @@ function BookDocument({
     readingOrder,
     n,
     hash,
+    state.__TSR_key,
+    history,
     layout,
     pagesRef,
     applyRestore,
@@ -378,33 +385,6 @@ function BookDocument({
     noteArrival,
     rememberView,
   ]);
-
-  // A native hash change can arrive before the router updates. Settle it
-  // only against this article. After a cross-document traversal, placement
-  // settles the intent when the destination renders.
-  useEffect(() => {
-    const onHashChange = () => {
-      const rendered = navigationDocumentPath(
-        `/books/${encodeURIComponent(bookId)}/read/${n}`,
-      );
-      const addressed = navigationDocumentPath(window.location.href);
-      if (addressed !== rendered) return;
-      const token = pendingNavigationToken(addressed);
-      if (token === null) return;
-      const fragmentId = decodeFragment(window.location.hash);
-      const article = ref.current;
-      const fragmentTarget =
-        fragmentId && article ? fragmentInArticle(article, fragmentId) : null;
-      finishNavigationArrival(token, {
-        path: addressed,
-        fragment: fragmentId || null,
-        fragmentFound: fragmentTarget !== null,
-        placed: fragmentTarget ? "fragment" : "start",
-      });
-    };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, [bookId, n]);
 
   // Links to other documents (or fragments) move within the app and count as
   // an explicit navigation arrival (ADR-0005). Capture phase runs before the
@@ -442,15 +422,11 @@ function BookDocument({
         event.preventDefault();
         // The router gives each push its own history key and places the
         // fragment through the reader's scroll or pages layout effect.
-        void navigate(
-          fragmentLink
-            ? {
-                href: `${target.pathname}${target.search}${target.hash}`,
-                hashScrollIntoView: false,
-                resetScroll: false,
-              }
-            : { href },
-        );
+        void navigate({
+          href: `${target.pathname}${target.search}${target.hash}`,
+          hashScrollIntoView: false,
+          resetScroll: false,
+        });
       }
     };
     article.addEventListener("click", onClick, true);
@@ -498,7 +474,7 @@ function TableOfContents({
     ref.current?.close();
     flushDeparting();
     setNavigationIntent("move", href, { source: "contents" });
-    void navigate({ href });
+    void navigate({ href, hashScrollIntoView: false, resetScroll: false });
   };
 
   const list = (entries: ManifestLink[], nested = false) => (

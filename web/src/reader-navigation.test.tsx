@@ -342,6 +342,21 @@ test("an in-book link completes at its fragment, including one in the same docum
   expect(takeNavigationIntent()).toBe("address");
 });
 
+test("a hash event alone cannot complete an unplaced fragment", async () => {
+  const seen = reports();
+  open("scroll");
+  expect(await screen.findByText("Document One")).toBeVisible();
+  setNavigationIntent("move", "#local-target", { source: "link", force: true });
+  History.prototype.replaceState.call(
+    window.history,
+    window.history.state,
+    "",
+    `${read(1)}#local-target`,
+  );
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(seen).toEqual([]);
+});
+
 test("a missing fragment cancels, and the next move still completes", async () => {
   const seen = reports();
   open("scroll");

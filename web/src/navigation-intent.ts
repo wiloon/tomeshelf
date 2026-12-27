@@ -7,7 +7,6 @@ let target: string | null = null;
 
 // One pending completion. Its token is the same rule as a reading-location
 // pending token: a stale arrival cannot settle or consume a newer intent.
-// Completing here does not enter temporary navigation; #369 does that.
 let pending: Pending | null = null;
 let tokenSeq = 0;
 
@@ -201,7 +200,7 @@ export function pendingNavigationAt(path: string): "start" | "end" | null {
 export function finishNavigationArrival(
   token: number,
   placement: NavigationPlacement,
-): void {
+): NavigationReport["outcome"] | undefined {
   const current = pending;
   if (!current || current.token !== token) return;
   if (current.destination.path !== placement.path) return;
@@ -215,7 +214,7 @@ export function finishNavigationArrival(
         reason: "missing-fragment",
         ...described(current),
       });
-      return;
+      return "cancel";
     }
   } else if (
     placement.fragment !== null ||
@@ -225,11 +224,12 @@ export function finishNavigationArrival(
   }
   pending = null;
   emit({ outcome: "complete", ...described(current) });
+  return "complete";
 }
 
 // A successful turn that stayed in the document. The spread is already
 // showing, so this completes immediately. The position save stays on the
-// reader's existing move path. #369 reads the direction and spread.
+// reader's existing move path.
 export function reportResolvedTurn(
   direction: Turn,
   destination: NavigationDestination,
