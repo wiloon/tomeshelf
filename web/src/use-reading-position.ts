@@ -306,7 +306,8 @@ export function useReadingPosition({
     if (
       location.current ||
       address.current !== window.location.href ||
-      !options.loadSettled ||
+      (!options.loadSettled &&
+        (recovery.current !== null || options.durableResume != null)) ||
       !content ||
       !viewing ||
       viewing.href !== hrefRef.current

@@ -383,6 +383,7 @@ test("a visible scrolling pre supplies the saved spread anchor", async ({
       response.url().endsWith(`/books/${id}/position`),
   );
   await article.getByRole("link", { name: "Jump to source" }).click();
+  await page.getByRole("button", { name: "Continue reading here" }).click();
   expect((await saved).status()).toBe(204);
   expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
     true,
