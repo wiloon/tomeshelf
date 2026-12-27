@@ -160,7 +160,7 @@ function BookDocument({
   markProgrammatic: () => void;
   noteArrival: (kind: "restore" | "address" | "move") => void;
   flushDeparting: () => void;
-  onMove: () => void;
+  onMove: (direction?: Turn) => void;
   rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
   // The shown spread's pages, after every move and re-layout; relaidOut
@@ -261,8 +261,8 @@ function BookDocument({
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
-      onMove: () => {
-        onMoveRef.current();
+      onMove: (direction) => {
+        onMoveRef.current(direction);
         // An alignment can place the marker without moving scrollLeft.
         reportSpread();
       },

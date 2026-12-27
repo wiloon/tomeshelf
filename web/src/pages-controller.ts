@@ -75,10 +75,11 @@ export type PagesControllerOptions = {
   repeatedLines: () => number;
   // Called when a turn would leave the document.
   onExhausted: (direction: Turn) => void;
-  // Called after a spread turn, once a scroll the reader did not make has
-  // been aligned to a spread start, or when a click or selection stores a new
-  // clicked character (not restore or re-layout).
-  onMove?: () => void;
+  // Called after a successful spread turn (with that turn's direction), once
+  // a scroll the reader did not make has been aligned to a spread start, or
+  // when a click or selection stores a new clicked character. Alignment and
+  // clicks pass no direction. Restore and re-layout do not call it.
+  onMove?: (direction?: Turn) => void;
   // Called after every re-layout, which can change atStart and atEnd
   // without a scroll event. bookWide is false when only this document
   // reflowed (a late-loading picture), true when the window, a reading
@@ -625,7 +626,7 @@ export function attachPagesController(
         }
       }
     }
-    queueMicrotask(() => onMove?.());
+    queueMicrotask(() => onMove?.(direction));
     return true;
   };
 
