@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -131,6 +132,17 @@ func TestLocationHistoryCoalescesOnlyAdjacentEquivalentLocators(t *testing.T) {
 		got[1].Locator.Progression != 0.25 || !reflect.DeepEqual(got[2].Locator, original) {
 		t.Fatalf("progression-only moves or non-adjacent revisit: %+v", got)
 	}
+
+	quote := store.ReadingPosition{Href: "one.xhtml", TextHighlight: new("quote")}
+	appendHistory(t, st, "second", 7, quote)
+	quote.Progression = 0.75
+	appendHistory(t, st, "second", 8, quote)
+	quote.TextBefore = new("")
+	appendHistory(t, st, "second", 9, quote)
+	if got := listHistory(t, st); len(got) != 7 || !reflect.DeepEqual(got[0].Locator, quote) ||
+		got[1].Locator.Progression != 0 {
+		t.Fatalf("quote-only moves or changed quote context: %+v", got)
+	}
 }
 
 func TestLocationHistoryPruneFailureRollsBackEntryAndSequence(t *testing.T) {
@@ -173,5 +185,61 @@ func TestLocationHistoryPruneFailureRollsBackEntryAndSequence(t *testing.T) {
 	appendHistory(t, st, "evicted", 1, store.ReadingPosition{Href: "stale.xhtml"})
 	if after := listHistory(t, st); !reflect.DeepEqual(after, got) {
 		t.Fatal("replayed sequence changed history after its entry was evicted")
+	}
+}
+
+func TestLocationHistoryCatalogLifecycleAndIsolation(t *testing.T) {
+	st, _ := historyStore(t)
+	ctx := t.Context()
+	if err := st.RemoveMembership(ctx, "ada", shaShared); err != nil {
+		t.Fatal(err)
+	}
+	if got := listHistory(t, st); len(got) != 0 {
+		t.Fatalf("available book with no memberships has history: %+v", got)
+	}
+	if _, err := st.CreateMember(ctx, "bob", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddBook(ctx, "ada", store.Book{ID: shaOwn, Title: "Own"}); err != nil {
+		t.Fatal(err)
+	}
+	scopes := []struct{ user, book, href string }{
+		{"ada", shaShared, "ada-shared.xhtml"},
+		{"bob", shaShared, "bob-shared.xhtml"},
+		{"ada", shaOwn, "ada-own.xhtml"},
+	}
+	for _, scope := range scopes {
+		locator := store.ReadingPosition{Href: scope.href}
+		if err := st.AppendLocationHistory(ctx, scope.user, scope.book, "tab", 7, locator, "jump"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scope := range scopes {
+		got, err := st.ListLocationHistory(ctx, scope.user, scope.book)
+		if err != nil || len(got) != 1 || got[0].Locator.Href != scope.href {
+			t.Fatalf("history for %s at %s = %+v, %v", scope.user, scope.href, got, err)
+		}
+	}
+	before := listHistory(t, st)
+	if err := st.DeleteCatalogBook(ctx, shaShared); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ListLocationHistory(ctx, "ada", shaShared); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("list removed book = %v, want ErrUnknownBook", err)
+	}
+	changed := store.ReadingPosition{Href: "changed.xhtml"}
+	if err := st.AppendLocationHistory(ctx, "ada", shaShared, "tab", 8, changed, "jump"); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("append to removed book = %v, want ErrUnknownBook", err)
+	}
+	if _, err := st.AddBook(ctx, "ada", store.Book{ID: shaShared, Title: "Reimported"}); err != nil {
+		t.Fatal(err)
+	}
+	appendHistory(t, st, "tab", 7, changed)
+	if got := listHistory(t, st); !reflect.DeepEqual(got, before) {
+		t.Fatalf("history after reimport and replay = %+v, want %+v", got, before)
+	}
+	appendHistory(t, st, "tab", 8, changed)
+	if got := listHistory(t, st); len(got) != 2 || got[0].Locator.Href != changed.Href {
+		t.Fatalf("sequence rejected during removal did not succeed after reimport: %+v", got)
 	}
 }
