@@ -48,7 +48,11 @@ export type NavigationPlacement = {
   placed: "start" | "end" | "fragment" | "locator" | "unresolved";
 };
 
-type Pending = NavigationCompletion & { token: number; locator?: Locator };
+type Pending = NavigationCompletion & {
+  token: number;
+  locator?: Locator;
+  recordJump?: (arrival: Locator) => void;
+};
 
 const listeners = new Set<(report: NavigationReport) => void>();
 
@@ -142,6 +146,7 @@ export function setNavigationIntent(
     direction?: Turn;
     at?: "start" | "end";
     locator?: Locator;
+    recordJump?: (arrival: Locator) => void;
   },
 ): number | null {
   const token = ++tokenSeq;
@@ -164,6 +169,7 @@ export function setNavigationIntent(
         ...(opts.locator ? { at: "locator" as const } : {}),
       },
       locator: opts.locator,
+      recordJump: opts.recordJump,
     };
     return token;
   }
@@ -216,7 +222,10 @@ export function pendingNavigationAt(path: string): "start" | "end" | null {
 export function finishNavigationArrival(
   token: number,
   placement: NavigationPlacement,
-  onComplete?: (completion: NavigationCompletion) => void,
+  onComplete?: (
+    completion: NavigationCompletion,
+    recordJump?: Pending["recordJump"],
+  ) => void,
 ): NavigationReport["outcome"] | undefined {
   const current = pending;
   if (!current || current.token !== token) return;
@@ -237,7 +246,7 @@ export function finishNavigationArrival(
     emit({ outcome: "cancel", reason: failure, ...completion });
     return "cancel";
   }
-  onComplete?.(completion);
+  onComplete?.(completion, current.recordJump);
   emit({ outcome: "complete", ...completion });
   return "complete";
 }

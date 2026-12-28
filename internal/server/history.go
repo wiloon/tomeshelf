@@ -9,7 +9,8 @@ import (
 
 type appendHistoryJSON struct {
 	savePositionJSON
-	Source string `json:"source"`
+	Source          string  `json:"source"`
+	ExpectedAccount *string `json:"expectedAccount"`
 }
 
 type historyEntryJSON struct {

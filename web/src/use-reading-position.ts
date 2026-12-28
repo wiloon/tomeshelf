@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { useIdentity } from "./auth";
+import type { HistorySource } from "./history-queue";
 import {
   initialLocation,
   type LocationAction,
@@ -62,6 +63,7 @@ export function useReadingPosition({
   compareToDocument?: (resume: string) => number | undefined;
 }) {
   const queue = usePositionQueue();
+  const { history } = queue;
   const me = useIdentity();
   const user = useRef(me.data?.username);
   user.current = me.isSuccess ? me.data.username : undefined;
@@ -131,6 +133,21 @@ export function useReadingPosition({
   const activeLocator = useRef<Locator | null>(null);
   // The tab remembers every settled view even when there is no remote move.
   const currentView = useRef<Locator | null>(null);
+  const pendingPageView = useRef<Locator | null>(null);
+  const scrollHistory = useRef<{
+    timer: number;
+    start: Locator | null;
+    record: (locator: Locator, source: HistorySource) => void;
+    end: Locator;
+  } | null>(null);
+  const settleScroll = useCallback(() => {
+    const gesture = scrollHistory.current;
+    if (!gesture) return;
+    window.clearTimeout(gesture.timer);
+    scrollHistory.current = null;
+    if (!gesture.start || !sameLocation(gesture.start, gesture.end))
+      gesture.record(gesture.end, "scroll");
+  }, []);
   const hrefRef = useRef(href);
   const layoutRef = useRef(layout);
   const bookIdRef = useRef(bookId);
@@ -193,7 +210,11 @@ export function useReadingPosition({
   );
 
   const recordMove = useCallback(
-    (direction?: Turn, ignoreRestoreNoOp = false) => {
+    (
+      direction?: Turn,
+      ignoreRestoreNoOp = false,
+      source?: HistorySource,
+    ): (() => void) | undefined => {
       if (restoring.current || address.current !== window.location.href) return;
       const locator = capture();
       if (!locator) return;
@@ -204,14 +225,63 @@ export function useReadingPosition({
         sameLocation(activeLocator.current, locator)
       )
         return;
+      const previous = pendingPageView.current ?? currentView.current;
+      if (source && location.current) {
+        const gesture = scrollHistory.current;
+        const writer = history.writer(bookIdRef.current);
+        if (source === "scroll" && layoutRef.current === "scroll") {
+          if (gesture) {
+            window.clearTimeout(gesture.timer);
+            gesture.end = locator;
+            gesture.timer = window.setTimeout(settleScroll, 150);
+          } else if (
+            writer &&
+            (!previous || !sameLocation(previous, locator))
+          ) {
+            scrollHistory.current = {
+              timer: window.setTimeout(settleScroll, 150),
+              start: previous,
+              record: writer,
+              end: locator,
+            };
+          }
+        } else if (!previous || !sameLocation(previous, locator)) {
+          settleScroll();
+          writer?.(locator, source);
+        }
+      }
+      if (source && source !== "click" && layoutRef.current === "pages") {
+        // Take history at settlement. Resume keeps the controller's deferred save.
+        pendingPageView.current = locator;
+        return () => {
+          if (pendingPageView.current === locator)
+            pendingPageView.current = null;
+          recordMove(direction);
+        };
+      }
       navigateLocation({
         kind: "move",
         locator,
         temporary: direction === "previous",
       });
     },
-    [capture, navigateLocation],
+    [capture, history, navigateLocation, settleScroll],
   );
+
+  const captureJump = useCallback(() => {
+    const writer = history.writer(bookIdRef.current);
+    if (!writer) return;
+    const departure =
+      address.current === window.location.href
+        ? capture()
+        : currentView.current;
+    if (!departure) return;
+    return (arrival: Locator) => {
+      if (sameLocation(departure, arrival)) return;
+      writer(departure, "jump-departure");
+      writer(arrival, "jump-arrival");
+    };
+  }, [capture, history]);
 
   const getDeparture = useCallback(
     () => ({ address: address.current, locator: currentView.current }),
@@ -258,6 +328,7 @@ export function useReadingPosition({
       !earlyMove.current &&
       address.current === window.location.href
     ) {
+      pendingPageView.current = null;
       currentView.current = locator;
       if (location.current && location.current.pending === undefined) {
         location.current = { ...location.current, viewing: locator };
@@ -292,7 +363,10 @@ export function useReadingPosition({
     return true;
   }, [markProgrammatic, rememberView]);
 
-  const flushDeparting = queue.depart;
+  const flushDeparting = useCallback(() => {
+    settleScroll();
+    queue.depart();
+  }, [queue, settleScroll]);
   useLayoutEffect(() => flushDeparting, [flushDeparting]);
   useEffect(() => {
     window.addEventListener("popstate", flushDeparting, true);
@@ -365,7 +439,11 @@ export function useReadingPosition({
   }, [applyRestore, rememberView, updateLocation, withoutCapture]);
 
   const noteArrival = useCallback(
-    (kind: NavigationKind, completion?: NavigationCompletion) => {
+    (
+      kind: NavigationKind,
+      completion?: NavigationCompletion,
+      recordJump?: (locator: Locator) => void,
+    ) => {
       const changedAddress = address.current !== window.location.href;
       if (changedAddress) earlyMove.current = false;
       address.current = window.location.href;
@@ -389,6 +467,12 @@ export function useReadingPosition({
       const jump = completion !== undefined && completion.source !== "turn";
       const temporary = jump || completion?.direction === "previous";
       const previous = location.current;
+      recordJump?.(locator);
+      if (
+        completion?.source === "turn" &&
+        (!previous || !sameLocation(previous.viewing, locator))
+      )
+        history.writer(bookIdRef.current)?.(locator, "page-turn");
       if (!previous) {
         initialPlacement.current = temporary ? "temporary" : "move";
         currentView.current = locator;
@@ -399,7 +483,7 @@ export function useReadingPosition({
       }
       navigateLocation({ kind: "move", locator, temporary });
     },
-    [capture, initialize, navigateLocation, rememberView],
+    [capture, history, initialize, navigateLocation, rememberView],
   );
 
   useLayoutEffect(() => {
@@ -427,7 +511,7 @@ export function useReadingPosition({
       if (layoutRef.current === "pages") {
         return;
       }
-      recordMove(undefined, true);
+      recordMove(undefined, true, "scroll");
     };
 
     // In the pages layout the controller reports moves itself: a turn, or a
@@ -473,6 +557,7 @@ export function useReadingPosition({
     rememberView,
     reapplyLocator,
     recordMove,
+    captureJump,
     noteArrival,
     markProgrammatic,
     flushDeparting,

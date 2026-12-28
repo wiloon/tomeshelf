@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { AccountManagement } from "./account-management";
+import { identityQuery } from "./identity-api";
 import { usePositionQueue } from "./position-queue";
 import { useReadingSettings } from "./settings";
 
@@ -32,14 +33,6 @@ async function postCredentials(
     messages[res.status] ??
     `Something went wrong (${res.status}). Please try again.`
   );
-}
-
-async function fetchMe(): Promise<{ username: string; role?: string }> {
-  const res = await fetch("/api/me");
-  if (!res.ok) {
-    throw new Error(`/api/me answered ${res.status}`);
-  }
-  return res.json();
 }
 
 function CredentialsForm({
@@ -145,7 +138,7 @@ export function SignInPage() {
 }
 
 export function useIdentity() {
-  return useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  return useQuery(identityQuery);
 }
 
 export function isAdministrator(me: ReturnType<typeof useIdentity>) {

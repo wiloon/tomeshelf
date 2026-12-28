@@ -69,6 +69,31 @@ func (e env) history(t *testing.T, id string, c *http.Cookie) []historyEntry {
 	return entries
 }
 
+func TestHistoryCapabilityAndExpectedAccount(t *testing.T) {
+	e := openEnv(t, buildFS(), envOptions{})
+	admin := e.setup(t)
+	other := e.otherUser(t, "other")
+	res := e.get(t, "/api/me", admin)
+	requireStatus(t, res, http.StatusOK)
+	var identity struct {
+		PrivateHistory bool `json:"privateHistory"`
+	}
+	if err := json.Unmarshal([]byte(body(t, res)), &identity); err != nil || !identity.PrivateHistory {
+		t.Fatalf("private history capability = %t, decode error = %v", identity.PrivateHistory, err)
+	}
+
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	legacy := historyBody("tab", 1, href, 0.25, "click")
+	bound := legacy[:len(legacy)-1] + fmt.Sprintf(`,"expectedAccount":%q}`, me(t, e, admin))
+	requireJSONError(t, e.postHistory(t, id, other, bound), http.StatusForbidden)
+	if got := e.history(t, id, other); len(got) != 0 {
+		t.Fatalf("mismatched account received history: %+v", got)
+	}
+	requireStatus(t, e.postHistory(t, id, admin, bound), http.StatusNoContent)
+	requireStatus(t, e.postHistory(t, id, other, legacy), http.StatusNoContent)
+}
+
 func TestHistoryListsDistinctMovesInWriteOrder(t *testing.T) {
 	e := openEnv(t, buildFS(), envOptions{})
 	c := e.setup(t)

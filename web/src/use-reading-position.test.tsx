@@ -12,7 +12,11 @@ const fixtures = vi.hoisted(() => ({
   capture: vi.fn(),
   apply: vi.fn(),
 }));
-const queue = { change: fixtures.change, depart: fixtures.depart };
+const queue = {
+  change: fixtures.change,
+  depart: fixtures.depart,
+  history: { writer: () => undefined },
+};
 vi.mock("./auth", () => ({
   useIdentity: () =>
     fixtures.user

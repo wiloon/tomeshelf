@@ -8,13 +8,16 @@ import {
   useMemo,
   useState,
 } from "react";
+import { createHistoryQueue } from "./history-queue";
+import { identityQuery } from "./identity-api";
 import type { Locator } from "./position";
-import { type PositionSave, savePosition } from "./position-api";
+import { type PositionSave, readingTabId, savePosition } from "./position-api";
 import { createSaveQueue, type SaveQueue } from "./save-queue";
 
 const debounceMs = 500;
 
 type PositionQueue = {
+  history: ReturnType<typeof createHistoryQueue>;
   // Records a move and schedules a debounced save.
   change: (bookId: string, locator: Locator) => void;
   // A pending departure skips its debounce and precedes later moves.
@@ -31,6 +34,21 @@ const PositionQueueContext = createContext<PositionQueue | null>(null);
 // survives the reader unmounting; the library refetches once it settles.
 export function PositionQueueProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const [history] = useState(() => createHistoryQueue(readingTabId()));
+  useEffect(() => {
+    const identify = () => {
+      const me = queryClient.getQueryState(identityQuery.queryKey);
+      history.identify(me?.status === "success" ? me.data : undefined);
+    };
+    identify();
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] === identityQuery.queryKey[0]) identify();
+    });
+    return () => {
+      unsubscribe();
+      history.identify(undefined);
+    };
+  }, [history, queryClient]);
   // Set around hide/pagehide sends, which happen synchronously inside the
   // queue call, so those requests are keepalive whatever visibilityState says.
   const [keepalive] = useState({ on: false });
@@ -74,6 +92,7 @@ export function PositionQueueProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<PositionQueue>(
     () => ({
+      history,
       change(bookId, locator) {
         queue.change({ bookId, locator });
       },
@@ -85,7 +104,7 @@ export function PositionQueueProvider({ children }: { children: ReactNode }) {
         withKeepalive(() => queue.pagehide());
       },
     }),
-    [queue, withKeepalive],
+    [history, queue, withKeepalive],
   );
 
   return (

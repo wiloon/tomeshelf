@@ -55,6 +55,7 @@ import type { Turn } from "./pages";
 import {
   attachPagesController,
   type PagesController,
+  type PagesMove,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
 import type { Locator, LocatorPlacement, PagesRestore } from "./position";
@@ -175,7 +176,7 @@ function BookDocument({
   noteArrival,
   canNavigate,
   recoverDeparture,
-  flushDeparting,
+  beginJump,
   onMove,
   rememberView,
   onEdges,
@@ -193,11 +194,12 @@ function BookDocument({
   noteArrival: (
     kind: NavigationKind,
     completion?: NavigationCompletion,
+    recordJump?: (locator: Locator) => void,
   ) => void;
   canNavigate: () => boolean;
   recoverDeparture: (token: number) => void;
-  flushDeparting: () => void;
-  onMove: (direction?: Turn) => void;
+  beginJump: (href: string, source: "link" | "contents") => void;
+  onMove: (move: PagesMove) => () => void;
   rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
   // The shown spread's pages, after every move and re-layout; relaidOut
@@ -282,7 +284,7 @@ function BookDocument({
             fragmentFound: fragmentTarget !== null,
             placed,
           },
-          (completion) => noteArrival(kind, completion),
+          (completion, recordJump) => noteArrival(kind, completion, recordJump),
         );
         if (outcome === "cancel") recoverDeparture(navigationToken);
       } else {
@@ -343,11 +345,17 @@ function BookDocument({
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
-      onMove: (direction) => {
+      onMove: (move) => {
         if (!active) return;
-        onMoveRef.current(direction);
-        // An alignment can place the marker without moving scrollLeft.
-        reportSpread();
+        const finish = onMoveRef.current(move);
+        const report = () => {
+          if (!active) return;
+          finish();
+          // An alignment can place the marker without moving scrollLeft.
+          reportSpread();
+        };
+        if (move.source === "click") report();
+        else queueMicrotask(report);
       },
       onRelayout: (bookWide) => {
         onSpreadRef.current(null, bookWide);
@@ -457,8 +465,7 @@ function BookDocument({
         event.preventDefault();
         return;
       }
-      flushDeparting();
-      setNavigationIntent("move", href, { force: true, source: "link" });
+      beginJump(href, "link");
       if (!event.defaultPrevented) {
         event.preventDefault();
         // The router gives each push its own history key and places the
@@ -472,7 +479,7 @@ function BookDocument({
     };
     article.addEventListener("click", onClick, true);
     return () => article.removeEventListener("click", onClick, true);
-  }, [navigate, flushDeparting, canNavigate]);
+  }, [navigate, beginJump, canNavigate]);
 
   return <article id={contentId} ref={ref} tabIndex={-1} />;
 }
@@ -485,7 +492,7 @@ function TableOfContents({
   onClose,
   onCurrentEntry,
   canNavigate,
-  flushDeparting,
+  beginJump,
   bookId,
   readingOrder,
   toc,
@@ -494,7 +501,7 @@ function TableOfContents({
   onClose: () => void;
   onCurrentEntry: () => void;
   canNavigate: () => boolean;
-  flushDeparting: () => void;
+  beginJump: (href: string, source: "link" | "contents") => void;
   bookId: string;
   readingOrder: ManifestLink[];
   toc: ManifestLink[];
@@ -518,8 +525,7 @@ function TableOfContents({
     event.preventDefault();
     if (!canNavigate()) return;
     ref.current?.close();
-    flushDeparting();
-    setNavigationIntent("move", href, { source: "contents", force: true });
+    beginJump(href, "contents");
     if (isCurrentNavigationAddress(href)) {
       onCurrentEntry();
       return;
@@ -893,6 +899,7 @@ function BookReader() {
     rememberView,
     reapplyLocator,
     recordMove,
+    captureJump,
     noteArrival,
     markProgrammatic,
     flushDeparting,
@@ -916,6 +923,17 @@ function BookReader() {
       return target >= 0 ? n - 1 - target : undefined;
     },
   });
+  const beginJump = useCallback(
+    (href: string, source: "link" | "contents") => {
+      flushDeparting();
+      setNavigationIntent("move", href, {
+        source,
+        force: true,
+        recordJump: captureJump(),
+      });
+    },
+    [captureJump, flushDeparting],
+  );
   const rollback = useRef<{
     address: string;
     locator: Locator;
@@ -1341,24 +1359,29 @@ function BookReader() {
           noteArrival={noteArrival}
           canNavigate={canNavigate}
           recoverDeparture={recoverDeparture}
-          flushDeparting={flushDeparting}
-          onMove={(direction) => {
-            recordMove(direction);
-            if (!direction) return;
-            const controller = pagesRef.current;
-            const spreadStart = controller?.spreadStartKey() ?? 0;
-            const at =
-              spreadStart === 0
-                ? "start"
-                : controller?.atEnd()
-                  ? "end"
-                  : "spread";
-            reportResolvedTurn(direction, {
-              path: navigationDocumentPath(window.location.href),
-              fragment: null,
-              at,
-              spreadStart,
-            });
+          beginJump={beginJump}
+          onMove={(move) => {
+            const direction =
+              move.source === "page-turn" ? move.direction : undefined;
+            const finish = recordMove(direction, false, move.source);
+            return () => {
+              finish?.();
+              if (direction === undefined) return;
+              const controller = pagesRef.current;
+              const spreadStart = controller?.spreadStartKey() ?? 0;
+              const at =
+                spreadStart === 0
+                  ? "start"
+                  : controller?.atEnd()
+                    ? "end"
+                    : "spread";
+              reportResolvedTurn(direction, {
+                path: navigationDocumentPath(window.location.href),
+                fragment: null,
+                at,
+                spreadStart,
+              });
+            };
           }}
           rememberView={rememberView}
           onEdges={setEdges}
@@ -1423,7 +1446,7 @@ function BookReader() {
         onClose={() => setContentsOpen(false)}
         onCurrentEntry={() => setPlacementKey((key) => key + 1)}
         canNavigate={canNavigate}
-        flushDeparting={flushDeparting}
+        beginJump={beginJump}
         bookId={id}
         readingOrder={manifest.data.readingOrder}
         toc={manifest.data.toc ?? []}
