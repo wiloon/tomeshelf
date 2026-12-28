@@ -84,7 +84,7 @@ func (s *site) createReadingExcerpt(w http.ResponseWriter, r *http.Request, user
 	if !body.matches(w, user) {
 		return
 	}
-	excerpt, err := s.books.CreateReadingExcerpt(r.Context(), user, id, body.IdempotencyKey, store.ExcerptContent{
+	result, err := s.books.CreateReadingExcerpt(r.Context(), user, id, body.IdempotencyKey, store.ExcerptContent{
 		Href: body.Href, Text: body.Text,
 		Range: store.ExcerptRange{
 			Start: store.ExcerptEndpoint{Block: body.Range.Start.Block, Offset: *body.Range.Start.Offset},
@@ -95,7 +95,7 @@ func (s *site) createReadingExcerpt(w http.ResponseWriter, r *http.Request, user
 		s.excerptError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, excerpt)
+	writeJSON(w, http.StatusCreated, result)
 }
 
 func (s *site) deleteReadingExcerpt(w http.ResponseWriter, r *http.Request, user, bookID string) {

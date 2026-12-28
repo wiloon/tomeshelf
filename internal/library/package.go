@@ -7,12 +7,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/readium/go-toolkit/pkg/manifest"
 	"github.com/readium/go-toolkit/pkg/util/url"
+	"github.com/wiloon/tomeshelf/internal/document"
 )
 
 // maxPackageFileBytes caps how much of one package file is extracted, whatever
@@ -59,12 +59,12 @@ func (l *Library) addTextCounts(epubPath string, links manifest.LinkList) error 
 	}
 	byName := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
-		byName[path.Clean("/"+f.Name)] = f
+		byName[document.CleanPath(f.Name)] = f
 	}
 	for i := range links {
 		characters, pictures := 0, 0
 		if href, ok := links[i].URL(nil, nil).(url.RelativeURL); ok {
-			if f := byName[path.Clean("/"+href.Path())]; f != nil {
+			if f := byName[document.CleanPath(href.Path())]; f != nil {
 				if rc, err := f.Open(); err == nil {
 					characters, pictures = countText(io.LimitReader(rc, maxPackageFileBytes))
 					rc.Close()

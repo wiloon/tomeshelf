@@ -1,12 +1,16 @@
 package server_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pressly/goose/v3"
+	"github.com/wiloon/tomeshelf/internal/store"
 )
 
 const excerptText = "One 𐐷 sentence.\nAcross blocks."
@@ -18,6 +22,7 @@ type excerptResponse struct {
 	Text      string
 	Range     json.RawMessage
 	CreatedAt time.Time
+	Created   *bool
 }
 
 func excerptsPath(id string) string {
@@ -201,4 +206,96 @@ func TestExcerptDeletionAndCatalogLifecycle(t *testing.T) {
 	e.importedID(t, admin, epub)
 	list(id, admin)
 	list(id, other, theirs)
+}
+
+func TestExcerptSavesDeduplicateByDocumentAndRange(t *testing.T) {
+	e := openEnv(t, buildFS(), envOptions{})
+	admin := e.setup(t)
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	path := excerptsPath(id)
+	post := func(href, key, text, span string) *http.Response {
+		return e.requestJSON(t, http.MethodPost, path, admin, excerptBody(href, adminName, key, text, span))
+	}
+	original := decodeJSONResponse[excerptResponse](t, post(href, "first", excerptText, excerptRange), http.StatusCreated)
+	alias := "./" + href + "?query=1#fragment"
+	for range 2 {
+		got := decodeJSONResponse[excerptResponse](t, post(alias, "alias", "Different selection text", excerptRange), http.StatusCreated)
+		if got.ID != original.ID || !got.CreatedAt.Equal(original.CreatedAt) || got.Href != href || got.Text != excerptText ||
+			got.Created == nil || *got.Created {
+			t.Fatalf("deduplicated save or retry = %+v, want original %+v with created false", got, original)
+		}
+	}
+	if original.Created == nil || !*original.Created {
+		t.Fatalf("first save = %+v, want created true", original)
+	}
+	requireJSONError(t, post(href, "alias", "Different selection text", excerptRange), http.StatusConflict)
+	requireJSONError(t, post(alias, "alias", excerptText, excerptRange), http.StatusConflict)
+	distinct := strings.Replace(excerptRange, `"offset":14`, `"offset":15`, 1)
+	requireJSONError(t, post(alias, "alias", "Different selection text", distinct), http.StatusConflict)
+	for _, span := range []string{distinct, strings.Replace(excerptRange, `"block":1`, `"block":2`, 1)} {
+		got := decodeJSONResponse[excerptResponse](t, post(href, span, excerptText, span), http.StatusCreated)
+		if got.ID == original.ID || got.Created == nil || !*got.Created {
+			t.Fatalf("distinct range %s returned %+v", span, got)
+		}
+	}
+	requireStatus(t, e.requestJSON(t, http.MethodDelete, fmt.Sprintf("%s/%d", path, original.ID), admin,
+		fmt.Sprintf(`{"expectedAccount":%q}`, adminName)), http.StatusNoContent)
+	resaved := decodeJSONResponse[excerptResponse](t, post(alias, "alias", excerptText, excerptRange), http.StatusCreated)
+	if resaved.ID == original.ID || resaved.Created == nil || !*resaved.Created {
+		t.Fatalf("save after deletion = %+v, want a new excerpt", resaved)
+	}
+	got := decodeJSONResponse[excerptResponse](t, post(href, "first", excerptText, excerptRange), http.StatusCreated)
+	if got.ID != resaved.ID || got.Created == nil || *got.Created {
+		t.Fatalf("save using deleted original key = %+v, want resaved excerpt %+v", got, resaved)
+	}
+}
+
+func TestExcerptPostReplaysMergedKeys(t *testing.T) {
+	e := openEnv(t, buildFS(), envOptions{})
+	admin := e.setup(t)
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	alias := href + "#saved"
+	if err := e.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, store.Migrations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(t.Context(), 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO reading_excerpts (id, user_id, book_id, idempotency_key, href, text, text_range, created_at)
+		SELECT 1, id, ?, 'original', ?, ?, ?, 1000 FROM users WHERE username = ?
+		UNION ALL SELECT 2, id, ?, 'duplicate', ?, 'submitted text', ?, 2000 FROM users WHERE username = ?`,
+		id, href, excerptText, excerptRange, adminName, id, alias, excerptRange, adminName); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded := openEnv(t, buildFS(), envOptions{dataDir: e.dataDir})
+	post := func(book, key, href, text, span string) *http.Response {
+		return upgraded.requestJSON(t, http.MethodPost, excerptsPath(book), admin, excerptBody(href, adminName, key, text, span))
+	}
+	for _, req := range []struct{ key, href, text string }{
+		{"original", href, excerptText}, {"duplicate", alias, "submitted text"},
+	} {
+		got := decodeJSONResponse[excerptResponse](t, post(id, req.key, req.href, req.text, excerptRange), http.StatusCreated)
+		if got.ID != 1 || got.CreatedAt.UnixMilli() != 1000 || got.Href != href || got.Text != excerptText ||
+			got.Created == nil || *got.Created {
+			t.Fatalf("retry of %q = %+v, want original with created false", req.key, got)
+		}
+	}
+	second := upgraded.importedID(t, admin, fixture(t, "epub3.epub"))
+	requireJSONError(t, post(second, "duplicate", alias, "submitted text", excerptRange), http.StatusConflict)
+	requireJSONError(t, post(id, "duplicate", href, "submitted text", excerptRange), http.StatusConflict)
+	requireJSONError(t, post(id, "duplicate", alias, excerptText, excerptRange), http.StatusConflict)
+	requireJSONError(t, post(id, "duplicate", alias, "submitted text",
+		strings.Replace(excerptRange, `"offset":14`, `"offset":15`, 1)), http.StatusConflict)
 }

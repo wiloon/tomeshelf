@@ -61,6 +61,15 @@ type ReadingExcerpt struct {
 	CreatedAt      int64
 }
 
+type ReadingExcerptAlias struct {
+	UserID         int64
+	IdempotencyKey string
+	ExcerptID      int64
+	Href           string
+	Text           string
+	TextRange      string
+}
+
 type ReadingPosition struct {
 	UserID                 int64
 	BookID                 string
