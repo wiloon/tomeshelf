@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
-import type { Turn } from "./pages";
 import {
   attachPagesController,
   type PagesController,
+  type PagesMove,
 } from "./pages-controller";
 
 // jsdom has no layout. The fake reports three columns so a turn can succeed;
@@ -60,14 +60,14 @@ afterEach(() => {
 function mount(): {
   article: HTMLElement;
   controller: PagesController;
-  moves: Array<Turn | undefined>;
+  moves: Array<PagesMove["source"] | "next" | "previous">;
 } {
   const host = document.createElement("div");
   const article = document.createElement("article");
   article.id = "tomeshelf-content";
   host.append(article);
   document.body.append(host);
-  const moves: Array<Turn | undefined> = [];
+  const moves: ReturnType<typeof mount>["moves"] = [];
   const controller = attachPagesController({
     article,
     availableWidth: () => 800,
@@ -76,8 +76,8 @@ function mount(): {
     wheelTurnsPages: () => true,
     repeatedLines: () => 0,
     onExhausted: () => {},
-    onMove: (direction) => {
-      moves.push(direction);
+    onMove: (move) => {
+      moves.push(move.source === "page-turn" ? move.direction : move.source);
     },
   });
   return { article, controller, moves };
@@ -85,7 +85,7 @@ function mount(): {
 
 async function reported(
   run: (controller: PagesController, article: HTMLElement) => void,
-): Promise<Array<Turn | undefined>> {
+): Promise<ReturnType<typeof mount>["moves"]> {
   const { article, controller, moves } = mount();
   run(controller, article);
   await Promise.resolve();
@@ -158,7 +158,7 @@ test("toolbar, keyboard, wheel and touch report forward and backward turns", asy
   ).toEqual(["next", "previous"]);
 });
 
-test("scroll alignment reports a move without a turn direction", async () => {
+test("scroll alignment reports a scroll move", async () => {
   const { article, controller, moves } = mount();
   let left = 0;
   Object.defineProperty(article, "scrollLeft", {
@@ -172,5 +172,5 @@ test("scroll alignment reports a move without a turn direction", async () => {
   article.dispatchEvent(new Event("scroll"));
   await new Promise((resolve) => setTimeout(resolve, 80));
   controller.destroy();
-  expect(moves).toEqual([undefined]);
+  expect(moves).toEqual(["scroll"]);
 });

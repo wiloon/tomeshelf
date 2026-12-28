@@ -64,6 +64,9 @@ export type PagesController = {
   spreadPages: () => { page: number; pages: number; perSpread: number };
 };
 
+export type PagesMove =
+  { source: "page-turn"; direction: Turn } | { source: "click" | "scroll" };
+
 export type PagesControllerOptions = {
   article: HTMLElement;
   // The space the article may occupy, in CSS pixels.
@@ -79,7 +82,7 @@ export type PagesControllerOptions = {
   // a scroll the reader did not make has been aligned to a spread start, or
   // when a click or selection stores a new clicked character. Alignment and
   // clicks pass no direction. Restore and re-layout do not call it.
-  onMove?: (direction?: Turn) => void;
+  onMove?: (move: PagesMove) => void;
   // Called after every re-layout, which can change atStart and atEnd
   // without a scroll event. bookWide is false when only this document
   // reflowed (a late-loading picture), true when the window, a reading
@@ -626,7 +629,7 @@ export function attachPagesController(
         }
       }
     }
-    queueMicrotask(() => onMove?.(direction));
+    onMove?.({ source: "page-turn", direction });
     return true;
   };
 
@@ -873,7 +876,7 @@ export function attachPagesController(
     }
     clickedKey = key;
     readingMark.schedule();
-    onMove?.();
+    onMove?.({ source: "click" });
   };
 
   // A press of the primary button or one touch, remembered so a click that
@@ -999,7 +1002,7 @@ export function attachPagesController(
     memory.clear();
     clickedKey = null;
     show(start);
-    queueMicrotask(() => onMove?.());
+    onMove?.({ source: "scroll" });
   };
 
   // A scroll the reader did not make, not aligned yet, is aligned before
@@ -1045,7 +1048,7 @@ export function attachPagesController(
       // A scroll the reader did not make sets a new spread start.
       clickedKey = null;
       show(toStart(lineHolding(point.node, point.offset)));
-      queueMicrotask(() => onMove?.());
+      onMove?.({ source: "scroll" });
     } else {
       keepClicked();
     }

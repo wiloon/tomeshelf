@@ -76,6 +76,187 @@ function article(page: Page) {
   return page.locator("article#tomeshelf-content");
 }
 
+async function historyEntries(page: Page, id: string) {
+  const response = await page.request.get(`/api/books/${id}/history`);
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+test("location history keeps the original book and account across an in-flight retry", async ({
+  page,
+  server,
+}) => {
+  await setUp(page, "scroll");
+  await importReader(page);
+  await importChapters(page);
+  const first = await openFromLibrary(page);
+  const url = `/api/books/${first}/history`;
+  const requests: string[] = [];
+  let retry = () => {};
+  const held = new Promise<void>((resolve) => {
+    retry = resolve;
+  });
+  await page.route(`**${url}`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    requests.push(route.request().postData() ?? "");
+    if (requests.length === 1) {
+      await held;
+      await route.fulfill({ status: 503 });
+    } else await route.continue();
+  });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await expect.poll(() => requests.length).toBe(1);
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+  await expect(article(page)).toContainText("Document One");
+  const second = new URL(page.url()).pathname.split("/")[2];
+  await page.evaluate(() => window.scrollTo(0, 700));
+  await expect
+    .poll(() => historyEntries(page, second))
+    .toMatchObject([
+      { source: "scroll", locator: { href: "OEBPS/text/one.xhtml" } },
+    ]);
+  const mismatch = page.waitForResponse(
+    (res) =>
+      res.url().endsWith(url) &&
+      res.request().method() === "POST" &&
+      res.status() !== 503,
+  );
+  await page.context().addCookies([
+    {
+      name: "tomeshelf_session",
+      value: addReader(server, "other"),
+      url: server.url,
+    },
+  ]);
+  retry();
+  expect((await mismatch).status()).toBe(403);
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(await historyEntries(page, first)).toEqual([]);
+});
+
+test("location history skips an older provider and still saves resume", async ({
+  page,
+}) => {
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    const { username, role } = await response.json();
+    await route.fulfill({ response, json: { username, role } });
+  });
+  await setUp(page, "scroll");
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  const posts: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/history"))
+      posts.push(req.url());
+  });
+  const saved = page.waitForResponse(
+    (res) =>
+      res.url().endsWith("/position") &&
+      res.request().method() === "PUT" &&
+      res.ok(),
+  );
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await saved;
+  expect(posts).toEqual([]);
+  expect(await historyEntries(page, id)).toEqual([]);
+});
+
+for (const layout of ["pages", "scroll"] as const) {
+  test(`location history records exact normal and temporary moves in ${layout}`, async ({
+    page,
+  }) => {
+    await setUp(page, layout);
+    await importReader(page);
+    await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+    await expect(article(page)).toContainText("Document One");
+    const id = new URL(page.url()).pathname.split("/")[2];
+    const position = `/api/books/${id}/position`;
+    const puts = positionPuts(page);
+    const source = layout === "pages" ? "click" : "scroll";
+    const move = async () => {
+      if (layout === "scroll") {
+        await page.evaluate(() => {
+          window.scrollBy(0, 300);
+          requestAnimationFrame(() => window.scrollBy(0, 300));
+        });
+        return;
+      }
+      const { x, y } = await article(page)
+        .locator("h1")
+        .evaluate((heading) => {
+          const range = document.createRange();
+          range.setStart(heading.firstChild as Text, 3);
+          range.setEnd(heading.firstChild as Text, 4);
+          const box = range.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        });
+      await page.mouse.click(x, y);
+    };
+    await move();
+    await expect.poll(() => puts.length).toBe(1);
+    await expect
+      .poll(async () => (await historyEntries(page, id)).length)
+      .toBe(1);
+    const resume = await (await page.request.get(position)).json();
+    expect(resume.href).toBe("OEBPS/text/one.xhtml");
+    expect(resume.locations.cssSelector).toMatch(/data-tomeshelf-block/);
+    expect(resume.locations.characterOffset).toEqual(expect.any(Number));
+    if (layout === "pages") {
+      expect(resume.clicked).toMatchObject({
+        cssSelector: '[data-tomeshelf-block="1"]',
+        characterOffset: 3,
+      });
+    }
+    expect(await historyEntries(page, id)).toMatchObject([
+      { source, locator: resume },
+    ]);
+    await page.getByRole("button", { name: "Contents" }).dispatchEvent("click");
+    await page.getByRole("link", { name: "Two", exact: true }).click();
+    await expect(article(page)).toContainText("Document Two");
+    const arrival = {
+      href: "OEBPS/text/two.xhtml",
+      locations: {
+        cssSelector: '[data-tomeshelf-block="1"]',
+        characterOffset: 0,
+      },
+    };
+    await expect
+      .poll(() => historyEntries(page, id))
+      .toMatchObject([
+        { source: "jump-arrival", locator: arrival },
+        { source, locator: resume },
+      ]);
+    await move();
+    await expect
+      .poll(async () => (await historyEntries(page, id)).length)
+      .toBe(3);
+    const [temporary] = await historyEntries(page, id);
+    expect(temporary).toMatchObject({
+      source,
+      locator: { href: arrival.href },
+    });
+    if (layout === "pages") {
+      expect(temporary.locator.clicked).toMatchObject({
+        cssSelector: '[data-tomeshelf-block="1"]',
+        characterOffset: 3,
+      });
+    } else {
+      expect(temporary.locator.locations.cssSelector).not.toBe(
+        arrival.locations.cssSelector,
+      );
+    }
+    await page
+      .getByRole("button", { name: "Return to reading position" })
+      .click();
+    await expect(article(page)).toContainText("Document One");
+    expect(await (await page.request.get(position)).json()).toEqual(resume);
+    expect(await historyEntries(page, id)).toHaveLength(3);
+    expect(puts).toHaveLength(1);
+  });
+}
+
 // Only the admin can be created through the app; give another reader a session.
 function addReader(server: TestServer, username: string): string {
   const db = new DatabaseSync(path.join(server.dataDir, "tomeshelf.db"));
@@ -152,6 +333,9 @@ test("turning a spread saves a debounced position and the library resumes there"
   const saved = (await response.json()) as {
     locations: { totalProgression: number };
   };
+  await expect
+    .poll(() => historyEntries(page, id))
+    .toMatchObject([{ source: "page-turn", locator: saved }]);
   const expected = Math.max(
     0,
     Math.min(100, Math.floor(saved.locations.totalProgression * 100)),
@@ -1397,6 +1581,30 @@ test("an in-book link protects resume and Return restores its document", async (
     .click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect(article(page)).toContainText("Document One");
+  await expect
+    .poll(() => historyEntries(page, id))
+    .toMatchObject([
+      {
+        source: "jump-arrival",
+        locator: {
+          href: "OEBPS/text/two.xhtml",
+          locations: {
+            cssSelector: '[data-tomeshelf-block="82"]',
+            characterOffset: 0,
+          },
+        },
+      },
+      {
+        source: "jump-departure",
+        locator: {
+          href: "OEBPS/text/one.xhtml",
+          locations: {
+            cssSelector: '[data-tomeshelf-block="1"]',
+            characterOffset: 0,
+          },
+        },
+      },
+    ]);
   expect(puts).toHaveLength(0);
 });
 
@@ -1407,6 +1615,7 @@ for (const failure of ["missing fragment", "failed document"] as const) {
     await setUp(page, "scroll");
     await importReader(page);
     await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+    const id = new URL(page.url()).pathname.split("/")[2];
     const puts = positionPuts(page);
     await article(page).waitFor();
     await page.evaluate(() => window.scrollTo(0, 400));
@@ -1448,6 +1657,11 @@ for (const failure of ["missing fragment", "failed document"] as const) {
       .toBeLessThan(50);
     await page.waitForTimeout(650);
     expect(puts).toHaveLength(1);
+    expect(
+      (await historyEntries(page, id)).map(
+        (entry: { source: string }) => entry.source,
+      ),
+    ).toEqual(["scroll", "jump-arrival", "scroll"]);
   });
 }
 
