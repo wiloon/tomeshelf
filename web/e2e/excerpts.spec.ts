@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import {
   article,
   books,
@@ -156,6 +156,42 @@ for (const layout of ["pages", "scroll"] as const) {
     await expect(
       page.getByRole("dialog", { name: "Excerpts" }).getByRole("listitem"),
     ).toHaveCount(1);
+  });
+
+  test(`keeps a failed save retryable in ${layout}`, async ({ page }) => {
+    await openBook(page);
+    await saveSettings(page, { layout });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-layout",
+      layout,
+    );
+    const button = page.getByRole("button", { name: "Save excerpt" });
+    const failure = page
+      .getByRole("status")
+      .filter({ hasText: "Could not save the excerpt." });
+    const rejectSave = (route: Route) => route.fulfill({ status: 500 });
+    await page.route("**/excerpts", rejectSave, { times: 1 });
+    await page.clock.install();
+    await selectExcerpt(page, "h1");
+    await button.click();
+    await expect(failure).toBeVisible();
+    await expect(button).toBeEnabled();
+    await page.clock.runFor(4500);
+    await expect(failure).toBeVisible();
+    await page.mouse.wheel(0, 100);
+    await page.clock.runFor(200);
+    await expect(failure).toBeVisible();
+    await expect(failure).toHaveText(
+      "Could not save the excerpt. Select the text and try again.",
+    );
+
+    await selectExcerpt(page, "h1");
+    await button.click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Excerpt saved." }),
+    ).toBeVisible();
+    await expect(failure).toBeHidden();
   });
 
   test(`saves and reopens formatted selections in ${layout}`, async ({

@@ -11,7 +11,7 @@ import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
 import { ReaderDialog } from "./reader-dialog";
 
-type Feedback = { text: string; created?: boolean };
+type Feedback = { text: string; created?: boolean; retry?: boolean };
 
 export function ReaderExcerpts({
   bookId,
@@ -37,7 +37,7 @@ export function ReaderExcerpts({
     () =>
       subscribeNavigationReports((report) => {
         if (report.source !== "excerpt") {
-          setStatus(null);
+          setStatus((current) => (current?.retry ? current : null));
           return;
         }
         if (!opening.current) return;
@@ -55,12 +55,13 @@ export function ReaderExcerpts({
   useEffect(() => {
     if (!status) return;
     const dismiss = () => setStatus(null);
-    const timer = window.setTimeout(dismiss, 4000);
+    const timer = status.retry ? undefined : window.setTimeout(dismiss, 4000);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("wheel", dismiss, { passive: true });
+    if (!status.retry)
+      window.addEventListener("wheel", dismiss, { passive: true });
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
@@ -106,7 +107,10 @@ export function ReaderExcerpts({
         created: result.created,
       });
     } else {
-      setStatus({ text: "Could not save the excerpt." });
+      setStatus({
+        text: "Could not save the excerpt. Select the text and try again.",
+        retry: true,
+      });
     }
   }
 
