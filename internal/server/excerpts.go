@@ -45,6 +45,9 @@ func (s *site) registerReadingExcerpts(mux *http.ServeMux) {
 }
 
 func (s *site) readingExcerpts(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	user, ok := s.requireUser(w, r)
 	if !ok {
 		return
@@ -59,6 +62,12 @@ func (s *site) readingExcerpts(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		s.deleteReadingExcerpt(w, r, user, id)
 	default:
+		if expected := expectedQueryAccount(r); expected != nil {
+			account := expectedAccountJSON{ExpectedAccount: *expected}
+			if !account.matches(w, user) {
+				return
+			}
+		}
 		excerpts, err := s.books.ListReadingExcerpts(r.Context(), user, id)
 		if err != nil {
 			s.excerptError(w, err)

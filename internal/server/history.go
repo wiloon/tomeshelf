@@ -25,13 +25,6 @@ type historyRetentionJSON struct {
 	ExpectedAccount *string `json:"expectedAccount,omitempty"`
 }
 
-func expectedHistoryAccount(r *http.Request) *string {
-	if values := r.URL.Query()["expectedAccount"]; len(values) > 0 {
-		return &values[0]
-	}
-	return nil
-}
-
 // postHistory accepts one move. A tab sends moves serially for each book,
 // awaiting success before sending the next sequence or a jump's arrival.
 func (s *site) postHistory(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +41,7 @@ func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !matchesHistoryAccount(w, user, expectedHistoryAccount(r)) {
+	if !matchesHistoryAccount(w, user, expectedQueryAccount(r)) {
 		return
 	}
 	entries, err := s.books.ListLocationHistory(r.Context(), user, id)
@@ -104,7 +97,7 @@ func (s *site) historyRetention(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.books.SetLocationHistoryRetention(r.Context(), user, id, *body.Limit)
 	} else {
-		expected := expectedHistoryAccount(r)
+		expected := expectedQueryAccount(r)
 		if !matchesHistoryAccount(w, user, expected) {
 			return
 		}

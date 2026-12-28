@@ -51,6 +51,13 @@ type expectedAccountJSON struct {
 	ExpectedAccount string `json:"expectedAccount"`
 }
 
+func expectedQueryAccount(r *http.Request) *string {
+	if values := r.URL.Query()["expectedAccount"]; len(values) > 0 {
+		return &values[0]
+	}
+	return nil
+}
+
 func (a expectedAccountJSON) matches(w http.ResponseWriter, user string) bool {
 	switch {
 	case a.ExpectedAccount == "":
