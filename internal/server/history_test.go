@@ -333,7 +333,12 @@ func TestHistoryRetentionAPI(t *testing.T) {
 	before := e.history(t, id, c)
 	path := historyPath(id) + "/retention"
 	mismatch := e.get(t, path+"?expectedAccount=other", c)
-	requireJSONError(t, mismatch, http.StatusForbidden)
+	requireStatus(t, mismatch, http.StatusForbidden)
+	var rejected map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body(t, mismatch)), &rejected); err != nil ||
+		rejected["error"] == nil || rejected["limit"] != nil {
+		t.Fatalf("mismatched retention returned %v, want an error without a limit", rejected)
+	}
 	if got := mismatch.Header.Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("mismatched retention Cache-Control = %q", got)
 	}

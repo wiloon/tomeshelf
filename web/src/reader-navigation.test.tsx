@@ -146,6 +146,8 @@ let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let waitForHistory: Promise<void> | undefined;
 let failHistory = false;
+let retentionEvidence = true;
+let retentionSave: (() => Response | Promise<Response>) | undefined;
 
 const failedDocuments = new Set<string>();
 let holdPath: string | null = null;
@@ -160,6 +162,8 @@ afterEach(() => {
   historyOwner = "reader";
   waitForHistory = undefined;
   failHistory = false;
+  retentionEvidence = true;
+  retentionSave = undefined;
   failedDocuments.clear();
   releaseHeld?.();
   releaseHeld = null;
@@ -194,6 +198,19 @@ function installFetch(layout: Layout, history?: TestHistory) {
           username: historyOwner,
           role: "reader",
           privateHistory: history !== undefined,
+        });
+      }
+      if (url.startsWith(`/api/books/${book}/history/retention`)) {
+        if (method === "PUT")
+          return retentionSave?.() ?? new Response(null, { status: 204 });
+        const expected = new URL(url, window.location.origin).searchParams.get(
+          "expectedAccount",
+        );
+        const original = !otherBook && expected === "reader";
+        if (original) await waitForHistory;
+        return Response.json({
+          limit: original ? 100 : 42,
+          ...(retentionEvidence ? { account: expected } : {}),
         });
       }
       if (url.startsWith(`/api/books/${book}/history?`)) {
@@ -704,9 +721,7 @@ test.each(["cancel", "invalid offset", "stale identity", "navigation"])(
 );
 
 async function chooseHistory(name: RegExp) {
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Location history" }),
-  );
+  await chooseHistoryDialog();
   const dialog = within(
     screen.getByRole("dialog", { name: "Location history" }),
   );
@@ -832,8 +847,167 @@ test("the location history dialog hides the empty state after a failed refresh",
   expect(dialog.queryByText("No locations yet.")).not.toBeInTheDocument();
 });
 
+test("location history without retention account evidence cannot be edited", async () => {
+  retentionEvidence = false;
+  open("scroll", 1, [{ href: "two", progression: 0 }]);
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
+  await screen.findByText("Could not load the history limit.");
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Two/ })).toBeEnabled();
+});
+
+test("a saved history limit blocks stale placements until the list is refreshed", async () => {
+  holdPath = "/text/two.xhtml";
+  open("scroll", 1, [{ href: "two", progression: 0 }]);
+  await screen.findByText("Document One");
+  const log = reports();
+  const back = screen.getByRole("button", { name: "Location Back" });
+  await waitFor(() => expect(back).toBeEnabled());
+  fireEvent.click(back);
+  await waitFor(() => expect(releaseHeld).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
+  const input = await screen.findByRole("spinbutton", {
+    name: "History limit",
+  });
+  const save = screen.getByRole("button", { name: "Save limit" });
+  for (const invalid of ["", "0", "1.5", "1001", "100"]) {
+    fireEvent.change(input, { target: { value: invalid } });
+    expect(save).toBeDisabled();
+  }
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(save);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(fetch).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ method: "PUT" }),
+  );
+
+  retentionSave = () => new Response(null, { status: 500 });
+  const confirm = () => {
+    fireEvent.click(save);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
+  };
+  confirm();
+  await screen.findByText("Could not save the history limit.");
+  expect(fetch).toHaveBeenCalledWith(
+    `/api/books/${book}/history/retention`,
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ limit: 1, expectedAccount: "reader" }),
+    }),
+  );
+  expect(screen.getByRole("button", { name: /Two/ })).toBeEnabled();
+
+  retentionSave = () => {
+    failHistory = true;
+    return new Response(null, { status: 204 });
+  };
+  confirm();
+  await screen.findByText(
+    "History limit saved. Could not refresh location history.",
+  );
+  expect(input).toHaveValue(1);
+  expect(screen.queryByRole("button", { name: /Two/ })).not.toBeInTheDocument();
+  expect(back).toBeDisabled();
+  releaseHeld?.();
+  await waitFor(() =>
+    expect(log).toContainEqual(
+      expect.objectContaining({ source: "history", outcome: "cancel" }),
+    ),
+  );
+  await screen.findByText("Document One");
+  failHistory = false;
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry history refresh" }),
+  );
+  await waitFor(() => expect(back).toBeEnabled());
+});
+
+test("a retention save removes evicted moves from the tab's Back path", async () => {
+  const entries: TestHistory = [];
+  open("scroll", 1, entries);
+  await screen.findByText("Document One");
+  fireEvent.click(order("Next"));
+  await screen.findByText("Document Two");
+  fireEvent.click(order("Next"));
+  await screen.findByText("Document Three");
+  await waitFor(() => expect(entries.length).toBeGreaterThan(1));
+  const back = screen.getByRole("button", { name: "Location Back" });
+  expect(back).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
+  const input = await screen.findByRole("spinbutton", {
+    name: "History limit",
+  });
+  retentionSave = () => {
+    entries.splice(0, entries.length - 1);
+    return new Response(null, { status: 204 });
+  };
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
+  await screen.findByText("History limit saved.");
+  expect(back).toBeDisabled();
+});
+
 test.each(["account", "book"])(
-  "a late list response stays in its original %s",
+  "a late retention save stays in its original %s",
+  async (changed) => {
+    let release!: (response: Response) => void;
+    retentionSave = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    open("scroll", 1, []);
+    await chooseHistoryDialog();
+    fireEvent.change(
+      await screen.findByRole("spinbutton", { name: "History limit" }),
+      {
+        target: { value: "1" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
+    await screen.findByText("Saving history limit…");
+    await changeHistoryScope(changed);
+    await chooseHistoryDialog();
+    expect(
+      await screen.findByRole("spinbutton", { name: "History limit" }),
+    ).toHaveValue(42);
+    await act(async () => release(new Response(null, { status: 204 })));
+    expect(
+      screen.getByRole("spinbutton", { name: "History limit" }),
+    ).toHaveValue(42);
+    expect(screen.queryByText("History limit saved.")).not.toBeInTheDocument();
+  },
+);
+
+async function chooseHistoryDialog() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Location history" }),
+  );
+}
+
+async function changeHistoryScope(changed: string) {
+  if (changed === "account") {
+    historyOwner = "other";
+    fireEvent(window, new Event("visibilitychange"));
+  } else {
+    await act(() =>
+      appRouter.navigate({ href: read(1).replace("/book/", "/other-book/") }),
+    );
+  }
+  const next =
+    changed === "account"
+      ? `${book}/history?expectedAccount=other`
+      : "other-book/history?expectedAccount=reader";
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(`/api/books/${next}`, expect.anything()),
+  );
+}
+
+test.each(["account", "book"])(
+  "late list and retention responses stay in their original %s",
   async (scope) => {
     let release!: () => void;
     waitForHistory = new Promise((resolve) => {
@@ -841,31 +1015,16 @@ test.each(["account", "book"])(
     });
     open("scroll", 1, [{ href: "two", progression: 0 }]);
     await screen.findByText("Document One");
-    const readList = () =>
-      fireEvent.click(screen.getByRole("button", { name: "Location history" }));
-    readList();
+    await chooseHistoryDialog();
     await screen.findByText("Loading location history…");
-    if (scope === "account") {
-      historyOwner = "other";
-      fireEvent(window, new Event("visibilitychange"));
-    } else {
-      await act(() =>
-        appRouter.navigate({ href: read(1).replace("/book/", "/other-book/") }),
-      );
-    }
-    const next =
-      scope === "account"
-        ? `${book}/history?expectedAccount=other`
-        : "other-book/history?expectedAccount=reader";
-    await waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(
-        `/api/books/${next}`,
-        expect.anything(),
-      ),
-    );
+    await screen.findByText("Loading history limit…");
+    await changeHistoryScope(scope);
     await act(async () => release());
-    readList();
+    await chooseHistoryDialog();
     await screen.findByText("No locations yet.");
+    expect(
+      await screen.findByRole("spinbutton", { name: "History limit" }),
+    ).toHaveValue(42);
     expect(
       screen.getByRole("button", { name: "Location Back" }),
     ).toBeDisabled();
