@@ -2641,22 +2641,33 @@ for (const layout of ["pages", "scroll"] as const) {
   });
 }
 
-for (const outcome of ["cancel", "invalid", "timeout", "turn"] as const) {
-  test(`extension Locate leaves pages in the expected place after ${outcome}`, async ({
+for (const [layout, outcome] of [
+  ["pages", "cancel"],
+  ["pages", "invalid"],
+  ["pages", "timeout"],
+  ["pages", "turn"],
+  ["scroll", "cancel"],
+  ["scroll", "invalid"],
+  ["scroll", "timeout"],
+] as const) {
+  test(`extension Locate leaves ${layout} in the expected place after ${outcome}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 800, height: 640 });
-    await setUp(page);
+    await setUp(page, layout);
     await importChapters(page);
     const id = await openFromLibrary(page);
     const puts = positionPuts(page);
     const ack = await beginLocate(page);
-    const left = () => article(page).evaluate((el) => el.scrollLeft);
-    const before = await left();
+    const scroll = () =>
+      layout === "pages"
+        ? article(page).evaluate((el) => el.scrollLeft)
+        : page.evaluate(() => window.scrollY);
+    const before = await scroll();
     await article(page)
       .locator('[data-tomeshelf-block="16"]')
       .evaluate((el) => el.scrollIntoView());
-    await expect.poll(left).toBeGreaterThan(before);
+    await expect.poll(scroll).toBeGreaterThan(before);
     if (outcome === "cancel" || outcome === "invalid") {
       await finishLocate(page, outcome === "cancel" ? "cancel" : "complete", {
         ...ack,
@@ -2665,22 +2676,25 @@ for (const outcome of ["cancel", "invalid", "timeout", "turn"] as const) {
       });
     }
     if (outcome === "turn") {
-      const revealed = await left();
+      const revealed = await scroll();
       await page
         .getByRole("navigation", { name: "Reading order" })
         .getByRole("button", { name: "Next" })
         .click();
       await expect.poll(() => puts.length).toBe(1);
-      const afterTurn = await left();
+      const afterTurn = await scroll();
       expect(afterTurn).toBeGreaterThan(revealed);
       await finishLocate(page, "cancel", ack);
       await finishLocate(page, "complete", { ...ack, block: 16, offset: 0 });
       await expect
         .poll(() => historyEntries(page, id))
         .toMatchObject([{ source: "page-turn" }]);
-      expect(await left()).toBe(afterTurn);
+      expect(await scroll()).toBe(afterTurn);
     } else {
-      await expect.poll(left, { timeout: 7000 }).toBe(before);
+      await expect.poll(scroll, { timeout: 7000 }).toBe(before);
+      // Leave time for scroll history and any debounced position save.
+      await page.waitForTimeout(750);
+      expect(await scroll()).toBe(before);
       expect(await historyEntries(page, id)).toEqual([]);
       expect(puts).toHaveLength(0);
     }
