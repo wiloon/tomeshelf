@@ -343,11 +343,25 @@ test("reports unavailable lists and unsupported selections while reading works",
   await expect(dialog.getByText("Could not load excerpts.")).toBeVisible();
   await page.keyboard.press("Escape");
   await selectExcerpt(page, "pre");
-  await page.getByRole("button", { name: "Save excerpt" }).click();
-  await expect(
-    page.getByText("Select text in a numbered block to save an excerpt."),
-  ).toBeVisible();
+  const saveButton = page.getByRole("button", { name: "Save excerpt" });
+  const feedback = page.getByText(
+    "Select text in a numbered block to save an excerpt.",
+  );
+  await page.clock.install();
+  await saveButton.click();
+  await expect(feedback).toBeVisible();
+  await page.clock.fastForward(5000);
+  await expect(feedback).toBeHidden({ timeout: 1000 });
+
+  await saveButton.click();
+  await expect(feedback).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(feedback).toBeHidden();
+
+  await saveButton.click();
+  await expect(feedback).toBeVisible();
   await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(feedback).toBeHidden({ timeout: 1000 });
   await expect(article(page)).toBeVisible();
   await expect
     .poll(() => article(page).evaluate((el) => el.scrollLeft))

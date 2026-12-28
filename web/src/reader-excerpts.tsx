@@ -24,6 +24,7 @@ export function ReaderExcerpts({
 }) {
   const client = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
+  const opening = useRef(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -33,7 +34,12 @@ export function ReaderExcerpts({
   useEffect(
     () =>
       subscribeNavigationReports((report) => {
-        if (report.source !== "excerpt") return;
+        if (report.source !== "excerpt") {
+          setStatus("");
+          return;
+        }
+        if (!opening.current) return;
+        opening.current = false;
         setBusy(false);
         setStatus(
           report.outcome === "complete" ? "" : "Could not reopen the excerpt.",
@@ -42,11 +48,29 @@ export function ReaderExcerpts({
     [],
   );
 
+  useEffect(() => {
+    if (!status) return;
+    const dismiss = () => setStatus("");
+    const timer = window.setTimeout(dismiss, 4000);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismiss();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", dismiss, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", dismiss);
+    };
+  }, [status]);
+
   async function choose(excerpt: ReadingExcerpt) {
     dialog.current?.close();
+    opening.current = true;
     setBusy(true);
     setStatus("Opening excerpt…");
     if (await reopen(excerpt).catch(() => false)) return;
+    opening.current = false;
     setBusy(false);
     setStatus("Could not reopen the excerpt.");
   }
@@ -121,6 +145,7 @@ export function ReaderExcerpts({
         title="Excerpts"
         disabled={busy}
         onClick={() => {
+          setStatus("");
           setOpen(true);
           dialog.current?.showModal();
         }}
