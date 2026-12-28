@@ -188,6 +188,50 @@ test("reading pages carry the generator and book meta tags, updated on every mov
   await expect(meta(page, "tomeshelf:restores-position")).toHaveCount(1);
 });
 
+test("extension Locate advertises the live render without changing the reading contract", async ({
+  page,
+}) => {
+  await setUp(page);
+  await importBook(page, "chapters.epub", chapters);
+  const bookId = await chooseBook(page, chapters, "CHAPTER I.");
+  const content = article(page);
+  await expect(content).toHaveAttribute("data-tomeshelf-locate", "1");
+  const first = await content.getAttribute("data-tomeshelf-render");
+  expect(first).toMatch(/^\d+$/);
+  if (!first) throw new Error("Expected a ready render");
+  await nextDocument(page);
+  await expect(content).toContainText("A short note.");
+  await expect(content).not.toHaveAttribute("data-tomeshelf-render", first);
+  const result = await content.evaluate((el, previous) => {
+    const render = Number(el.getAttribute("data-tomeshelf-render"));
+    const acknowledgements: unknown[] = [];
+    const record = (event: Event) =>
+      acknowledgements.push((event as CustomEvent).detail);
+    el.addEventListener("tomeshelf:locate-ack", record);
+    for (const [requestId, target] of [
+      ["stale", Number(previous)],
+      ["current", render],
+    ] as const)
+      el.dispatchEvent(
+        new CustomEvent("tomeshelf:locate-begin", {
+          detail: { requestId, render: target },
+        }),
+      );
+    el.removeEventListener("tomeshelf:locate-ack", record);
+    return { acknowledgements, render };
+  }, first);
+  expect(result.acknowledgements).toEqual([
+    {
+      requestId: "current",
+      bookId,
+      document: 2,
+      render: result.render,
+      token: expect.any(Number),
+    },
+  ]);
+  expect(await containers(page)).toEqual(inMainDom);
+});
+
 test("one article holds the text in the main DOM, with blocks numbered per document", async ({
   page,
 }) => {

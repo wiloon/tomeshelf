@@ -28,6 +28,7 @@ export type PagesController = {
   // spread start as the first line of the first page (ADR-0010 Re-layout).
   relayout: (apply?: () => void) => void;
   turn: (direction: Turn) => boolean;
+  settle: () => void;
   atStart: () => boolean;
   atEnd: () => boolean;
   // Removes the marker, so restoring measures progressions on the document
@@ -78,6 +79,7 @@ export type PagesControllerOptions = {
   repeatedLines: () => number;
   // Called when a turn would leave the document.
   onExhausted: (direction: Turn) => void;
+  beforeTurn?: () => void;
   // Called after a successful spread turn (with that turn's direction), once
   // a scroll the reader did not make has been aligned to a spread start, or
   // when a click or selection stores a new clicked character. Alignment and
@@ -583,6 +585,7 @@ export function attachPagesController(
   };
 
   const go = (direction: Turn): boolean => {
+    options.beforeTurn?.();
     // A scroll the reader did not make comes first: re-showing the old
     // spread start for a new width would undo it.
     settle();
@@ -1008,8 +1011,9 @@ export function attachPagesController(
   // A scroll the reader did not make, not aligned yet, is aligned before
   // anything is measured from the spread start.
   const settle = () => {
+    window.clearTimeout(alignTimer);
+    alignPending = false;
     if (ownLeft === null || Math.abs(article.scrollLeft - ownLeft) > 1) {
-      window.clearTimeout(alignTimer);
       align();
     }
   };
@@ -1200,6 +1204,7 @@ export function attachPagesController(
     },
     relayout: (apply) => relayout(apply),
     turn: go,
+    settle,
     atStart,
     atEnd,
     prepareProgression: () => {

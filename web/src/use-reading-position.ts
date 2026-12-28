@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { useIdentity } from "./auth";
+import type { BeginLocate } from "./extension-locate";
 import type { HistorySource } from "./history-queue";
 import {
   initialLocation,
@@ -134,6 +135,7 @@ export function useReadingPosition({
   // The tab remembers every settled view even when there is no remote move.
   const currentView = useRef<Locator | null>(null);
   const pendingPageView = useRef<Locator | null>(null);
+  const captureEpoch = useRef(0);
   const scrollHistory = useRef<{
     timer: number;
     start: Locator | null;
@@ -215,7 +217,12 @@ export function useReadingPosition({
       ignoreRestoreNoOp = false,
       source?: HistorySource,
     ): (() => void) | undefined => {
-      if (restoring.current || address.current !== window.location.href) return;
+      if (
+        restoring.current ||
+        location.current?.pending !== undefined ||
+        address.current !== window.location.href
+      )
+        return;
       const locator = capture();
       if (!locator) return;
       if (
@@ -253,10 +260,11 @@ export function useReadingPosition({
       if (source && source !== "click" && layoutRef.current === "pages") {
         // Take history at settlement. Resume keeps the controller's deferred save.
         pendingPageView.current = locator;
+        const epoch = captureEpoch.current;
         return () => {
           if (pendingPageView.current === locator)
             pendingPageView.current = null;
-          recordMove(direction);
+          if (captureEpoch.current === epoch) recordMove(direction);
         };
       }
       navigateLocation({
@@ -320,7 +328,56 @@ export function useReadingPosition({
     [markProgrammatic],
   );
 
+  const beginLocate = useCallback<BeginLocate>(
+    (article, token) => {
+      if (
+        address.current !== window.location.href ||
+        pendingPageView.current ||
+        location.current?.pending !== undefined
+      )
+        return;
+      const departure = location.current;
+      if (!departure) return;
+      const scrollY = window.scrollY;
+      const layout = layoutRef.current;
+      const recordJump = captureJump();
+      settleScroll();
+      captureEpoch.current++;
+      navigateLocation({ kind: "begin", token });
+      return (outcome) => {
+        if (location.current?.pending !== token) return;
+        if (outcome === "success") {
+          const locator = capture();
+          if (locator && !sameLocation(departure.viewing, locator)) {
+            markProgrammatic();
+            navigateLocation({ kind: "success", token, locator });
+            recordJump?.(locator);
+            return;
+          }
+        } else if (outcome === "cancel") {
+          if (layout === "pages") applyRestore(article, departure.viewing);
+          else
+            withoutCapture(() =>
+              window.scrollTo({ top: scrollY, behavior: "instant" }),
+            );
+        }
+        markProgrammatic();
+        navigateLocation({ kind: "cancel", token });
+      };
+    },
+    [
+      applyRestore,
+      capture,
+      captureJump,
+      markProgrammatic,
+      navigateLocation,
+      settleScroll,
+      withoutCapture,
+    ],
+  );
+
   const rememberView = useCallback(() => {
+    if (location.current?.pending !== undefined) return null;
     const locator = capture();
     if (
       locator &&
@@ -345,6 +402,7 @@ export function useReadingPosition({
   }, [rememberView]);
 
   const reapplyLocator = useCallback((): boolean => {
+    if (location.current?.pending !== undefined) return false;
     const locator = activeLocator.current;
     const content = contentEl();
     if (!locator || !content) {
@@ -558,6 +616,7 @@ export function useReadingPosition({
     reapplyLocator,
     recordMove,
     captureJump,
+    beginLocate,
     noteArrival,
     markProgrammatic,
     flushDeparting,

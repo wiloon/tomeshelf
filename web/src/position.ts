@@ -459,6 +459,30 @@ function resolveQuote(
   return { kind: "character", node: picked.node, offset: picked.offset };
 }
 
+function numberedBlock(content: HTMLElement, block: number) {
+  return content.querySelector(`[data-tomeshelf-block="${block}"]`);
+}
+
+export function resolveBlockCharacter(
+  content: HTMLElement,
+  block: unknown,
+  offset: unknown,
+): CharacterPoint | null {
+  if (
+    typeof block !== "number" ||
+    !Number.isSafeInteger(block) ||
+    block < 1 ||
+    typeof offset !== "number" ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0
+  )
+    return null;
+  const el = numberedBlock(content, block);
+  return el && offset < (el.textContent?.length ?? 0)
+    ? atOffset(el, offset)
+    : null;
+}
+
 function resolveBlock(
   content: HTMLElement,
   locator: Locator,
@@ -473,8 +497,7 @@ function resolveBlock(
   const n = exactBlockSelectorRe.test(cssSelector)
     ? parseBlockNumber(cssSelector)
     : null;
-  const el =
-    n === null ? null : content.querySelector(`[data-tomeshelf-block="${n}"]`);
+  const el = n === null ? null : numberedBlock(content, n);
   if (!el) {
     return null;
   }

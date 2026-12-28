@@ -40,3 +40,42 @@ The layout is not part of the contract: do not depend on the article's CSS.
 ## Stability
 
 Each item above is a public API. Changing any of them (renaming, removing or moving a tag or attribute, changing what counts as a block or how blocks are numbered, or moving the text out of the main DOM) is a breaking change for extensions. Playwright contract tests in `web/e2e/contract.spec.ts` pin every item.
+
+## Extension Locate, version 1
+
+The ready article advertises `data-tomeshelf-locate="1"` and
+`data-tomeshelf-render="<number>"`. The render number is opaque and changes
+whenever the reader replaces or places the article's content, including
+same-document address changes. Read it from the live article and convert it
+to a number. With no supported capability, use ordinary `scrollIntoView()`.
+With the capability present, wait for acknowledgement before revealing text.
+
+1. Add a listener for `tomeshelf:locate-ack` to the live article. Dispatch a
+   `CustomEvent("tomeshelf:locate-begin", { detail: { requestId, render } })`
+   directly on that article. Use a fresh nonempty string for `requestId`.
+2. The reader replies synchronously on the same article. The acknowledgement
+   detail is `{ requestId, bookId, document, render, token }`. Match the request
+   ID and render. The book ID matches the book meta tag, `document` is the
+   one-based reading-order index, and `token` is an opaque reader-issued
+   number scoped to this transaction. Only one request can be active. If
+   there is no acknowledgement, the reader may still be loading its position
+   or handling another move. Retry with a fresh request ID while the render
+   is still current.
+3. Reveal the target. After the reveal has stopped scrolling, dispatch
+   `tomeshelf:locate-complete` with `detail: { ...ack, block, offset }` on the
+   same article. `block` is the numeric block number and `offset` is an
+   integer UTF-16 offset into that block's `textContent`, from 0 inclusive
+   to its length exclusive. Point to the first character of the sentence.
+   The reader finishes any pending pages alignment and marks that character's
+   line, even on the same spread. In scroll layout it captures the settled
+   visible character. A distinct arrival enters temporary navigation and
+   preserves the resume position.
+4. If reveal fails, stop any ongoing reveal and dispatch
+   `tomeshelf:locate-cancel` with the acknowledgement as its detail. A matched
+   cancel, invalid coordinate or 5-second timeout restores the departure
+   without adding history. A finish with a mismatched acknowledgement is
+   ignored. Reader navigation invalidates the request, so late events can
+   neither commit nor roll back the reader's new position.
+
+The events are local DOM messages. Tomeshelf owns the reading mark, position
+and history; an extension should leave those to the reader.
