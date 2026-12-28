@@ -68,7 +68,7 @@ type Store interface {
 	ListLocationHistory(ctx context.Context, username, bookID string) ([]store.LocationHistoryEntry, error)
 	LocationHistoryRetention(ctx context.Context, username, bookID string) (int64, error)
 	SetLocationHistoryRetention(ctx context.Context, username, bookID string, limit int64) error
-	CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content store.ExcerptContent) (store.ReadingExcerpt, error)
+	CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content store.ExcerptContent, validateDocument func() error) (store.ReadingExcerpt, error)
 	ListReadingExcerpts(ctx context.Context, username, bookID string) ([]store.ReadingExcerpt, error)
 	DeleteReadingExcerpt(ctx context.Context, username, bookID string, excerptID int64) error
 }

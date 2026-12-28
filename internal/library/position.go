@@ -33,6 +33,9 @@ var ErrBadHref = errors.New("href is not in the reading order")
 func (l *Library) TotalProgression(ctx context.Context, id string, href string, progression float64) (float64, error) {
 	unlock := l.locks.lock(id)
 	defer unlock()
+	if err := l.requireAvailable(ctx, id); err != nil {
+		return 0, err
+	}
 	hrefs, index, err := l.readingOrderDocument(ctx, id, href)
 	if err != nil {
 		return 0, err
@@ -44,11 +47,8 @@ func (l *Library) TotalProgression(ctx context.Context, id string, href string, 
 	return weightedProgression(sizes, index, progression), nil
 }
 
-// readingOrderDocument finds the document while the caller holds the book lock.
+// readingOrderDocument finds the document in an available book held by the caller's lock.
 func (l *Library) readingOrderDocument(ctx context.Context, id, href string) ([]string, int, error) {
-	if err := l.requireAvailable(ctx, id); err != nil {
-		return nil, 0, err
-	}
 	original := filepath.Join(l.booksDir, id+".epub")
 	publication, err := open(ctx, original)
 	if err != nil {

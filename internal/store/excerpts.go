@@ -37,8 +37,10 @@ type ReadingExcerpt struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// CreateReadingExcerpt saves the excerpt or returns the original for an identical retry.
-func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content ExcerptContent) (ReadingExcerpt, error) {
+// CreateReadingExcerpt saves the excerpt after validating its document, or
+// returns the original for an identical retry. Validation runs only for a new
+// excerpt and must not call back into the store while the transaction is open.
+func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content ExcerptContent, validateDocument func() error) (ReadingExcerpt, error) {
 	span, err := json.Marshal(content.Range)
 	if err != nil {
 		return ReadingExcerpt{}, err
@@ -60,6 +62,8 @@ func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key 
 				row.Text != content.Text || row.TextRange != string(span)) {
 				return ErrExcerptConflict
 			}
+		} else if err == nil {
+			err = validateDocument()
 		}
 		if err != nil {
 			return err

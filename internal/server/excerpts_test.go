@@ -114,7 +114,6 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
 	second := e.importedID(t, admin, fixture(t, "epub3.epub"))
 	href := readingOrderHref(t, e, id, admin, 0)
-	secondHref := readingOrderHref(t, e, second, admin, 0)
 	post := func(id string, user *http.Cookie, payload string) *http.Response {
 		return e.excerptRequest(t, http.MethodPost, excerptsPath(id), user, payload)
 	}
@@ -128,7 +127,8 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 	now = now.Add(time.Second)
 	conflicts := []struct{ book, payload string }{
 		{id, excerptBody(href, adminName, "key", "Changed", excerptRange)},
-		{second, excerptBody(secondHref, adminName, "key", excerptText, excerptRange)},
+		{id, excerptBody("missing.xhtml", adminName, "key", excerptText, excerptRange)},
+		{second, payload},
 	}
 	for _, conflict := range conflicts {
 		res := post(conflict.book, admin, conflict.payload)
