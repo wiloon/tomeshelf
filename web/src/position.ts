@@ -500,29 +500,47 @@ type BlockOffset = { block: number; offset: number };
 
 export type BlockRange = { start: BlockOffset; end: BlockOffset };
 
+function* rangeTextSlices(range: Range) {
+  for (const node of textNodes(range.commonAncestorContainer)) {
+    if (!range.intersectsNode(node)) continue;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    if (start < end) yield { node, start, end };
+  }
+}
+
+export function firstVisibleRangeCharacter(range: Range) {
+  for (const { node, start, end } of rangeTextSlices(range)) {
+    for (const match of node.data.slice(start, end).matchAll(/\S/gu)) {
+      const offset = start + match.index;
+      const rect = charBox(node, offset);
+      if (rect.width > 0 && rect.height > 0) return { node, offset, rect };
+    }
+  }
+  return null;
+}
+
 export function captureBlockRange(
   content: HTMLElement,
   selection: Range,
-): BlockRange | null {
+): { range: BlockRange; text: string } | null {
   if (
-    selection.collapsed ||
-    !content.contains(selection.commonAncestorContainer)
+    !content.contains(selection.commonAncestorContainer) ||
+    !selection.toString().trim()
   )
     return null;
 
   let first: CharacterPoint | undefined;
   let last: CharacterPoint | undefined;
-  for (const node of textNodes(selection.commonAncestorContainer)) {
-    if (!selection.intersectsNode(node)) continue;
-    const start = node === selection.startContainer ? selection.startOffset : 0;
-    const end =
-      node === selection.endContainer ? selection.endOffset : node.length;
-    if (start >= end) continue;
+  for (const { node, start, end } of rangeTextSlices(selection)) {
+    if (!node.data.slice(start, end).trim() && !innermostBlock(node, content))
+      continue;
     first ??= { node, offset: start };
     last = { node, offset: end };
   }
-  const endpoint = (point: CharacterPoint | undefined) => {
-    if (!point) return null;
+  if (!first || !last) return null;
+
+  const endpoint = (point: CharacterPoint) => {
     const block = innermostBlock(point.node, content);
     const number = blockNumber(block);
     return block && number !== null
@@ -531,11 +549,15 @@ export function captureBlockRange(
   };
   const start = endpoint(first);
   const end = endpoint(last);
-  return start &&
-    end &&
-    resolveExactBlockRange(content, { start, end }, selection.toString())
-    ? { start, end }
-    : null;
+  if (!start || !end) return null;
+  const range = { start, end };
+  const resolved = resolveBlockRange(content, start, end);
+  if (!resolved) return null;
+  const trimmed = selection.cloneRange();
+  trimmed.setStart(first.node, first.offset);
+  trimmed.setEnd(last.node, last.offset);
+  const text = resolved.toString();
+  return text === trimmed.toString() ? { range, text } : null;
 }
 
 export function resolveBlockRange(

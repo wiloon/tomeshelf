@@ -65,6 +65,7 @@ import {
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
 import {
+  firstVisibleRangeCharacter,
   type Locator,
   type LocatorPlacement,
   type PagesRestore,
@@ -355,16 +356,14 @@ function BookDocument({
         excerpt.range,
         excerpt.text,
       );
-      if (!range || !(range.startContainer instanceof Text))
-        return "unresolved";
+      const first = range && firstVisibleRangeCharacter(range);
+      if (!first) return "unresolved";
       if (controller) {
-        if (!controller.showCharacter(range.startContainer, range.startOffset))
+        if (!controller.showCharacter(first.node, first.offset))
           return "unresolved";
         controller.settle();
       } else {
-        const first = range.getClientRects()[0];
-        if (!first) return "unresolved";
-        const top = window.scrollY + first.top;
+        const top = window.scrollY + first.rect.top;
         window.scrollTo({ top, behavior: "instant" });
       }
       excerptPlaced = true;

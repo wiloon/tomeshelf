@@ -56,16 +56,16 @@ export function ReaderExcerpts({
     const selection = window.getSelection();
     const selected =
       selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
-    const range = article && selected && captureBlockRange(article, selected);
-    if (!href || !range || !selected) {
+    const captured =
+      article && selected && captureBlockRange(article, selected);
+    if (!href || !captured) {
       setStatus("Select text in a numbered block to save an excerpt.");
       return;
     }
     setBusy(true);
     const result = await saveExcerpt(bookId, account, crypto.randomUUID(), {
       href,
-      range,
-      text: selected.toString(),
+      ...captured,
     });
     setBusy(false);
     setStatus(

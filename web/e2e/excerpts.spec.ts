@@ -30,10 +30,12 @@ async function addSelectionFixture(page: Page) {
     const response = await route.fetch();
     await route.fulfill({
       response,
-      body: (await response.text()).replace(
-        "</h1>",
-        '</h1><p id="sample">A 😀 <em>book</em> with inline text.</p><pre>Unnumbered text</pre>',
-      ),
+      body: (await response.text())
+        .replace("Document One</h1>", "\n  Document One</h1>")
+        .replace(
+          "</h1>",
+          '</h1>\n<p id="sample">A 😀 <em>book</em> with inline text.</p>\n<pre>Unnumbered text</pre>',
+        ),
     });
   });
 }
@@ -113,6 +115,54 @@ function visibleHighlight(page: Page) {
 }
 
 for (const layout of ["pages", "scroll"] as const) {
+  test(`saves and reopens formatted selections in ${layout}`, async ({
+    page,
+  }) => {
+    await addSelectionFixture(page);
+    const id = await openBook(page);
+    if (layout === "scroll") {
+      await saveSettings(page, { layout });
+      await page.reload();
+    }
+    const saveButton = page.getByRole("button", { name: "Save excerpt" });
+    const heading = article(page).locator("h1");
+    await heading.evaluate((el) => {
+      const { firstChild } = el;
+      if (!(firstChild instanceof Text))
+        throw new Error("Expected leading formatting whitespace");
+      window.getSelection()?.setBaseAndExtent(firstChild, 0, firstChild, 3);
+    });
+    await saveButton.click();
+    await expect(
+      page.getByText("Select text in a numbered block to save an excerpt."),
+    ).toBeVisible();
+
+    await article(page)
+      .locator("#sample")
+      .evaluate((el) => {
+        const { previousSibling, nextSibling } = el;
+        if (!(previousSibling instanceof Text && nextSibling instanceof Text))
+          throw new Error("Expected inter-block formatting whitespace");
+        window
+          .getSelection()
+          ?.setBaseAndExtent(previousSibling, 0, nextSibling, 1);
+      });
+    await saveButton.click();
+    await expect(
+      page.getByText("Excerpt saved.", { exact: true }),
+    ).toBeVisible();
+    await selectExcerpt(page, "h1");
+    await saveButton.click();
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(`/api/books/${id}/excerpts`);
+        return (await response.json()).map((row: { text: string }) => row.text);
+      })
+      .toEqual(["\n  Document One", sample]);
+    await openExcerpt(page, "Document One");
+    await expect.poll(() => visibleHighlight(page)).toBe("\n  Document One");
+  });
+
   test(`reopens exact excerpts and rolls back failed jumps in ${layout}`, async ({
     page,
   }) => {
