@@ -9,7 +9,7 @@ export type HistoryIdentity = { username?: string; privateHistory?: boolean };
 type Write = { locator: Locator; body: string };
 type BookQueue = { pending: Write[]; accepted?: Locator };
 const backoff = [125, 250];
-const unavailable = new Set([0, 401, 403, 404, 405, 410, 501]);
+const unavailable = new Set([0, 401, 403, 405, 410, 501]);
 
 export function createHistoryQueue(tabId: string) {
   let account: string | undefined;

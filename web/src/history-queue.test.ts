@@ -50,6 +50,33 @@ test("history retries the identical head twice before sending the next sequence"
   expect(tail.sequence).toBeGreaterThan(head.sequence);
 });
 
+test("history keeps another book's pending write when a book returns 404", async () => {
+  vi.useFakeTimers();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  const queue = createHistoryQueue("this-tab");
+  queue.identify(supported);
+  queue.writer("missing")?.(point(4), "click");
+  const record = queue.writer("second");
+  record?.(point(1), "page-turn");
+  record?.(point(2), "page-turn");
+
+  await vi.runAllTimersAsync();
+
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/api/books/missing/history",
+    "/api/books/second/history",
+    "/api/books/second/history",
+  ]);
+  expect(JSON.parse(send.mock.calls[2][1]?.body as string)).toMatchObject({
+    ...point(2),
+    expectedAccount: "reader",
+  });
+});
+
 test("history discards pending writes on a change of account, capability or authorization", async () => {
   vi.useFakeTimers();
   const send = vi
