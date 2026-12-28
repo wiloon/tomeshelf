@@ -7,6 +7,14 @@ type Identity = {
   privateExcerpts?: boolean;
 };
 
+export function excerptAccount(
+  identity: Identity | undefined,
+): string | undefined {
+  return identity?.privateExcerpts === true
+    ? identity.username || undefined
+    : undefined;
+}
+
 export const identityQuery = queryOptions({
   queryKey: ["me"],
   async queryFn(): Promise<Identity> {

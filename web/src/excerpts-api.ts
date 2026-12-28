@@ -1,8 +1,20 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { BlockRange } from "./position";
+import { type BlockRange, resolveBlockRange } from "./position";
 
 type ExcerptContent = { href: string; text: string; range: BlockRange };
 export type ReadingExcerpt = ExcerptContent & { id: number };
+
+export function resolveExcerpt(
+  article: HTMLElement,
+  excerpt: Pick<ExcerptContent, "range" | "text">,
+) {
+  const range = resolveBlockRange(
+    article,
+    excerpt.range.start,
+    excerpt.range.end,
+  );
+  return range?.toString() === excerpt.text ? range : null;
+}
 
 function collection(bookId: string) {
   return `/api/books/${encodeURIComponent(bookId)}/excerpts`;

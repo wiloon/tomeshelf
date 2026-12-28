@@ -1,5 +1,11 @@
 import { expect, type Page } from "@playwright/test";
-import { article, openBook, test } from "./reader-book";
+import {
+  article,
+  failDocument,
+  openBook,
+  saveSettings,
+  test,
+} from "./reader-book";
 
 const sample = "A 😀 book with inline text.";
 
@@ -9,7 +15,11 @@ async function selectExcerpt(page: Page, selector: string) {
     .evaluate((element) => {
       const selection = window.getSelection();
       const { firstChild, lastChild } = element;
-      if (!selection || !(firstChild instanceof Text) || !(lastChild instanceof Text))
+      if (
+        !selection ||
+        !(firstChild instanceof Text) ||
+        !(lastChild instanceof Text)
+      )
         throw new Error("Expected selectable text");
       selection.setBaseAndExtent(lastChild, lastChild.length, firstChild, 0);
     });
@@ -57,4 +67,215 @@ test("saves the full selection and lists it after returning from the bookshelf",
       .getByRole("dialog", { name: "Excerpts" })
       .getByText(sample, { exact: true }),
   ).toBeVisible();
+});
+
+const excerptsButton = (page: Page) =>
+  page.getByRole("button", { name: "Excerpts", exact: true });
+
+async function seedExcerpt(
+  page: Page,
+  endpoint: string,
+  document: string,
+  text: string,
+  end: number,
+) {
+  const response = await page.request.post(endpoint, {
+    data: {
+      expectedAccount: "reader",
+      idempotencyKey: text,
+      href: `OEBPS/text/${document}.xhtml`,
+      range: { start: { block: 1, offset: 0 }, end: { block: 1, offset: end } },
+      text,
+    },
+  });
+  expect(response.status()).toBe(201);
+}
+
+async function openExcerpt(page: Page, text: string) {
+  await excerptsButton(page).click();
+  await page
+    .getByRole("button", { name: text, exact: true })
+    .click({ timeout: 3000 });
+}
+
+function visibleHighlight(page: Page) {
+  return article(page).evaluate((el) => {
+    const range = [...(CSS.highlights.get("tomeshelf-excerpt") ?? [])][0];
+    if (
+      !(range instanceof Range) ||
+      !el.contains(range.commonAncestorContainer)
+    )
+      return null;
+    const box = range.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      box.left + 1,
+      box.top + box.height / 2,
+    );
+    return hit && el.contains(hit) ? range.toString() : null;
+  });
+}
+
+for (const layout of ["pages", "scroll"] as const) {
+  test(`reopens exact excerpts and rolls back failed jumps in ${layout}`, async ({
+    page,
+  }) => {
+    const id = await openBook(page);
+    const endpoint = `/api/books/${id}/excerpts`;
+    if (layout === "scroll") {
+      await saveSettings(page, { layout });
+      await page.reload();
+    }
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-layout",
+      layout,
+    );
+    const position = `/api/books/${id}/position`;
+    const readResume = async () => (await page.request.get(position)).json();
+    if (layout === "pages") await page.keyboard.press("ArrowRight");
+    else await page.mouse.wheel(0, 1800);
+    await expect
+      .poll(async () => (await readResume())?.locations?.progression)
+      .toBeGreaterThan(0);
+    const resume = await readResume();
+
+    await seedExcerpt(page, endpoint, "one", "Document On", 11);
+    await seedExcerpt(page, endpoint, "two", "Document Tw", 11);
+    await seedExcerpt(page, endpoint, "one", "Wrong saved text", 12);
+    await seedExcerpt(page, endpoint, "one", "Out of bounds", 9999);
+    await seedExcerpt(page, endpoint, "three", "Document Three", 14);
+    await failDocument(page);
+    await page.route("**/excerpts", async (route) => {
+      const response = await route.fetch();
+      const excerpts = await response.json();
+      await route.fulfill({
+        response,
+        json: [
+          ...excerpts,
+          {
+            ...excerpts[0],
+            id: 9999,
+            href: "missing.xhtml",
+            text: "Missing document",
+          },
+        ],
+      });
+    });
+
+    for (const [n, text] of [
+      [1, "Document On"],
+      [2, "Document Tw"],
+    ] as const) {
+      await openExcerpt(page, text);
+      await expect(page).toHaveURL(new RegExp(`/read/${n}$`));
+      await expect(
+        page.getByText("Temporary navigation", { exact: true }),
+      ).toBeVisible();
+      await expect.poll(() => visibleHighlight(page)).toBe(text);
+    }
+
+    for (const text of [
+      "Wrong saved text",
+      "Out of bounds",
+      "Document Three",
+      "Missing document",
+    ]) {
+      await openExcerpt(page, text);
+      await expect(
+        page.getByText("Could not reopen the excerpt.", { exact: true }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(/\/read\/2$/);
+      await expect.poll(() => visibleHighlight(page)).toBe("Document Tw");
+      await expect(
+        page.getByText("Temporary navigation", { exact: true }),
+      ).toBeVisible();
+    }
+    expect(await readResume()).toEqual(resume);
+    await page
+      .getByRole("button", { name: "Return to reading position" })
+      .click();
+    await expect(page).toHaveURL(/\/read\/1$/);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).not.toBeVisible();
+    expect(await readResume()).toEqual(resume);
+  });
+}
+
+test("removes an excerpt with the initiating account", async ({ page }) => {
+  const id = await openBook(page);
+  const endpoint = `/api/books/${id}/excerpts`;
+  await seedExcerpt(page, endpoint, "one", "Document One", 12);
+  await excerptsButton(page).click();
+  await expect(
+    page.getByRole("button", { name: "Document One", exact: true }),
+  ).toBeVisible();
+  const removed = page.waitForRequest(
+    (request) =>
+      request.method() === "DELETE" && request.url().includes(endpoint),
+  );
+  await page
+    .getByRole("button", { name: "Remove excerpt" })
+    .click({ timeout: 3000 });
+  expect((await removed).postDataJSON()).toEqual({ expectedAccount: "reader" });
+  await expect(page.getByText("No saved excerpts.")).toBeVisible();
+  expect(await (await page.request.get(endpoint)).json()).toEqual([]);
+});
+
+test("reports unavailable lists and unsupported selections while reading works", async ({
+  page,
+}) => {
+  await addSelectionFixture(page);
+  let fail = false;
+  await page.route("**/excerpts", async (route) => {
+    if (!fail) {
+      await expect(page.getByText("Loading excerpts…")).toBeVisible();
+      await route.continue();
+    } else await route.fulfill({ status: 500 });
+  });
+  await openBook(page);
+  const dialog = page.getByRole("dialog", { name: "Excerpts" });
+  await excerptsButton(page).click();
+  await expect(dialog.getByText("No saved excerpts.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  fail = true;
+  await excerptsButton(page).click();
+  await expect(dialog.getByText("Could not load excerpts.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await selectExcerpt(page, "pre");
+  await page.getByRole("button", { name: "Save excerpt" }).click();
+  await expect(
+    page.getByText("Select text in a numbered block to save an excerpt."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(article(page)).toBeVisible();
+  await expect
+    .poll(() => article(page).evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(0);
+});
+
+test("an identity without the capability has no excerpt controls or requests", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/excerpts")) requests.push(request.url());
+  });
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), privateExcerpts: false },
+    });
+  });
+  await openBook(page);
+  await expect(
+    page.getByRole("button", { name: "reader", exact: true }),
+  ).toBeVisible();
+  await selectExcerpt(page, "h1");
+  await expect(excerptsButton(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save excerpt" })).toHaveCount(
+    0,
+  );
+  expect(requests).toEqual([]);
 });

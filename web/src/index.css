@@ -1078,3 +1078,8 @@
     display: none;
   }
 }
+
+#tomeshelf-content::highlight(tomeshelf-excerpt) {
+  background-color: #ffde80;
+  color: #241900;
+}
