@@ -39,6 +39,10 @@ func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if values, present := r.URL.Query()["expectedAccount"]; present &&
+		!matchesHistoryAccount(w, user, &values[0]) {
+		return
+	}
 	entries, err := s.books.ListLocationHistory(r.Context(), user, id)
 	switch {
 	case errors.Is(err, store.ErrUnknownBook):
@@ -57,6 +61,14 @@ func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+func matchesHistoryAccount(w http.ResponseWriter, user string, expected *string) bool {
+	if expected != nil && *expected != user {
+		writeError(w, http.StatusForbidden, "history account does not match the session")
+		return false
+	}
+	return true
 }
 
 func (s *site) historyRetention(w http.ResponseWriter, r *http.Request) {

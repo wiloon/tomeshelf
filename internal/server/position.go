@@ -160,8 +160,7 @@ func (s *site) writeLocator(w http.ResponseWriter, r *http.Request, history bool
 		writeError(w, http.StatusBadRequest, "clicked needs a non-empty cssSelector with characterOffset ≥ 0, a text.highlight, or both")
 		return
 	}
-	if body.ExpectedAccount != nil && *body.ExpectedAccount != user {
-		writeError(w, http.StatusForbidden, "history account does not match the session")
+	if !matchesHistoryAccount(w, user, body.ExpectedAccount) {
 		return
 	}
 
