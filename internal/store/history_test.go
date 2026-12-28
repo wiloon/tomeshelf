@@ -145,6 +145,18 @@ func TestLocationHistoryCoalescesOnlyAdjacentEquivalentLocators(t *testing.T) {
 	}
 }
 
+func failHistoryPrune(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	mustExec(t, db, `CREATE TRIGGER fail_history_prune BEFORE DELETE ON location_history
+		BEGIN SELECT RAISE(ABORT, 'injected history prune failure'); END`)
+	return db
+}
+
 func TestLocationHistoryPruneFailureRollsBackEntryAndSequence(t *testing.T) {
 	st, path := historyStore(t)
 	ctx := t.Context()
@@ -160,16 +172,10 @@ func TestLocationHistoryPruneFailureRollsBackEntryAndSequence(t *testing.T) {
 		t.Fatalf("history before pruning has %d entries, want 100", len(before))
 	}
 
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	mustExec(t, db, `CREATE TRIGGER fail_history_prune BEFORE DELETE ON location_history
-		BEGIN SELECT RAISE(ABORT, 'injected history prune failure'); END`)
+	db := failHistoryPrune(t, path)
 	st.Now = func() time.Time { return time.Unix(50, 0) }
 	locator.Progression = 1
-	err = st.AppendLocationHistory(ctx, "ada", shaShared, "main", 100, locator, "main")
+	err := st.AppendLocationHistory(ctx, "ada", shaShared, "main", 100, locator, "main")
 	if err == nil || !strings.Contains(err.Error(), "injected history prune failure") {
 		t.Fatalf("append error = %v, want prune failure", err)
 	}
@@ -197,6 +203,7 @@ func TestLocationHistoryCatalogLifecycleAndIsolation(t *testing.T) {
 	if got := listHistory(t, st); len(got) != 0 {
 		t.Fatalf("available book with no memberships has history: %+v", got)
 	}
+	setRetention(t, st, 2)
 	if _, err := st.CreateMember(ctx, "bob", "hash"); err != nil {
 		t.Fatal(err)
 	}
@@ -220,12 +227,20 @@ func TestLocationHistoryCatalogLifecycleAndIsolation(t *testing.T) {
 			t.Fatalf("history for %s at %s = %+v, %v", scope.user, scope.href, got, err)
 		}
 	}
+	requireRetention(t, st, "bob", shaShared, 100)
+	requireRetention(t, st, "ada", shaOwn, 100)
 	before := listHistory(t, st)
 	if err := st.DeleteCatalogBook(ctx, shaShared); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.ListLocationHistory(ctx, "ada", shaShared); !errors.Is(err, store.ErrUnknownBook) {
 		t.Fatalf("list removed book = %v, want ErrUnknownBook", err)
+	}
+	if _, err := st.LocationHistoryRetention(ctx, "ada", shaShared); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("get removed book's limit = %v, want ErrUnknownBook", err)
+	}
+	if err := st.SetLocationHistoryRetention(ctx, "ada", shaShared, 1); !errors.Is(err, store.ErrUnknownBook) {
+		t.Fatalf("set removed book's limit = %v, want ErrUnknownBook", err)
 	}
 	changed := store.ReadingPosition{Href: "changed.xhtml"}
 	if err := st.AppendLocationHistory(ctx, "ada", shaShared, "tab", 8, changed, "jump"); !errors.Is(err, store.ErrUnknownBook) {
@@ -234,6 +249,7 @@ func TestLocationHistoryCatalogLifecycleAndIsolation(t *testing.T) {
 	if _, err := st.AddBook(ctx, "ada", store.Book{ID: shaShared, Title: "Reimported"}); err != nil {
 		t.Fatal(err)
 	}
+	requireRetention(t, st, "ada", shaShared, 2)
 	appendHistory(t, st, "tab", 7, changed)
 	if got := listHistory(t, st); !reflect.DeepEqual(got, before) {
 		t.Fatalf("history after reimport and replay = %+v, want %+v", got, before)

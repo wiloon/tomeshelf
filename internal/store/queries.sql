@@ -134,6 +134,17 @@ DELETE FROM location_history WHERE write_order IN (
     LIMIT -1 OFFSET sqlc.arg(retain_count)
 );
 
+-- name: GetLocationHistoryRetention :one
+SELECT retain_count FROM location_history_retention
+WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+  AND book_id = sqlc.arg(book_id);
+
+-- name: PutLocationHistoryRetention :exec
+INSERT INTO location_history_retention (user_id, book_id, retain_count)
+SELECT id, sqlc.arg(book_id), sqlc.arg(retain_count)
+FROM users WHERE username = sqlc.arg(username)
+ON CONFLICT (user_id, book_id) DO UPDATE SET retain_count = excluded.retain_count;
+
 -- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,

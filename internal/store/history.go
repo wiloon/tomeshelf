@@ -2,13 +2,18 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/wiloon/tomeshelf/internal/store/dbq"
 )
 
-const locationHistoryLimit = 100
+const defaultLocationHistoryLimit = 100
+
+// ErrBadHistoryRetention reports a limit outside the supported range.
+var ErrBadHistoryRetention = errors.New("limit must be an integer from 1 to 1000")
 
 // LocationHistoryEntry records an accepted move and its durable write order.
 type LocationHistoryEntry struct {
@@ -49,9 +54,66 @@ func (s *Store) AppendLocationHistory(ctx context.Context, username, bookID, tab
 		}); err != nil {
 			return err
 		}
-		return q.PruneLocationHistory(ctx, dbq.PruneLocationHistoryParams{
-			Username: username, BookID: bookID, RetainCount: locationHistoryLimit,
-		})
+		limit, err := readLocationHistoryRetention(ctx, q, username, bookID)
+		if err != nil {
+			return err
+		}
+		return pruneLocationHistory(ctx, q, username, bookID, limit)
+	})
+}
+
+// LocationHistoryRetention returns the effective limit for an available book.
+func (s *Store) LocationHistoryRetention(ctx context.Context, username, bookID string) (int64, error) {
+	var limit int64
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
+			return err
+		}
+		var err error
+		limit, err = readLocationHistoryRetention(ctx, q, username, bookID)
+		return err
+	})
+	return limit, err
+}
+
+// SetLocationHistoryRetention saves the limit and prunes a decrease atomically.
+func (s *Store) SetLocationHistoryRetention(ctx context.Context, username, bookID string, limit int64) error {
+	if limit < 1 || limit > 1000 {
+		return ErrBadHistoryRetention
+	}
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
+			return err
+		}
+		previous, err := readLocationHistoryRetention(ctx, q, username, bookID)
+		if err != nil {
+			return err
+		}
+		if err := q.PutLocationHistoryRetention(ctx, dbq.PutLocationHistoryRetentionParams{
+			Username: username, BookID: bookID, RetainCount: limit,
+		}); err != nil {
+			return err
+		}
+		if limit < previous {
+			return pruneLocationHistory(ctx, q, username, bookID, limit)
+		}
+		return nil
+	})
+}
+
+func readLocationHistoryRetention(ctx context.Context, q *dbq.Queries, username, bookID string) (int64, error) {
+	limit, err := q.GetLocationHistoryRetention(ctx, dbq.GetLocationHistoryRetentionParams{
+		Username: username, BookID: bookID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return defaultLocationHistoryLimit, nil
+	}
+	return limit, err
+}
+
+func pruneLocationHistory(ctx context.Context, q *dbq.Queries, username, bookID string, limit int64) error {
+	return q.PruneLocationHistory(ctx, dbq.PruneLocationHistoryParams{
+		Username: username, BookID: bookID, RetainCount: limit,
 	})
 }
 
