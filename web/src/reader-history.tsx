@@ -317,8 +317,7 @@ function HistoryLimit({
       {confirmation !== undefined && (
         <div className="mt-2 rounded border p-2">
           <p>
-            If the limit decreases, the oldest entries beyond {confirmation} are
-            removed immediately.
+            The oldest entries beyond {confirmation} are removed immediately.
           </p>
           <div className="mt-2 flex flex-wrap gap-3">
             <button

@@ -255,7 +255,9 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await limit.fill("3");
   await dialog.getByRole("button", { name: "Save limit" }).click();
   await expect(
-    dialog.getByText(/oldest entries beyond 3 are removed immediately/),
+    dialog.getByText("The oldest entries beyond 3 are removed immediately.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Confirm save" }).click();
   await expect(rows).toHaveCount(3);
