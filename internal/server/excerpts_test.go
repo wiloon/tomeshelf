@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,46 @@ func TestExcerptCreateValidatesRangeAndAccount(t *testing.T) {
 	requireJSONError(t, post(excerptBody(href, "other", "invalid", excerptText, excerptRange)), http.StatusForbidden)
 	if got := decodeJSONResponse[[]excerptResponse](t, e.get(t, path, admin), http.StatusOK); got == nil || len(got) != 0 {
 		t.Fatalf("excerpts after rejected writes = %+v, want []", got)
+	}
+}
+
+func TestExcerptListBindsExpectedAccountAcrossCookieSwitch(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	const readerName = "other"
+	reader := e.otherUser(t, readerName)
+	id := e.importedID(t, admin, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, admin, 0)
+	path := excerptsPath(id)
+	created := decodeJSONResponse[excerptResponse](t, e.requestJSON(t, http.MethodPost, path, reader,
+		excerptBody(href, readerName, "key", excerptText, excerptRange)), http.StatusCreated)
+
+	for _, tc := range []struct {
+		name, expected string
+		status         int
+	}{
+		{"stale account", adminName, http.StatusForbidden},
+		{"current account", readerName, http.StatusOK},
+		{"omitted account", "", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := path
+			if tc.expected != "" {
+				target += "?" + url.Values{"expectedAccount": {tc.expected}}.Encode()
+			}
+			res := e.get(t, target, reader)
+			if tc.status == http.StatusForbidden {
+				requireJSONError(t, res, tc.status)
+			} else {
+				got := decodeJSONResponse[[]excerptResponse](t, res, tc.status)
+				if len(got) != 1 || got[0].ID != created.ID || got[0].Text != excerptText {
+					t.Fatalf("excerpts = %+v, want reader's excerpt %+v", got, created)
+				}
+			}
+			if got := res.Header.Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
+		})
 	}
 }
 
