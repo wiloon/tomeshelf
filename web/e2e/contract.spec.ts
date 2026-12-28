@@ -196,39 +196,53 @@ test("extension Locate advertises the live render without changing the reading c
   const bookId = await chooseBook(page, chapters, "CHAPTER I.");
   const content = article(page);
   await expect(content).toHaveAttribute("data-tomeshelf-locate", "1");
-  const first = await content.getAttribute("data-tomeshelf-render");
-  expect(first).toMatch(/^\d+$/);
-  if (!first) throw new Error("Expected a ready render");
+  const readRender = async () =>
+    Number(await content.getAttribute("data-tomeshelf-render"));
+  const begin = (render: number, requestId: string) =>
+    content.evaluate(
+      (el, detail) => {
+        let ack: object | null = null;
+        const record = (event: Event) => {
+          ack = (event as CustomEvent).detail;
+        };
+        el.addEventListener("tomeshelf:locate-ack", record);
+        el.dispatchEvent(new CustomEvent("tomeshelf:locate-begin", { detail }));
+        el.removeEventListener("tomeshelf:locate-ack", record);
+        return ack;
+      },
+      { requestId, render },
+    );
+  const first = await readRender();
+  const previous: { ack?: object } = {};
+  await expect
+    .poll(
+      async () => (previous.ack = (await begin(first, "first")) ?? undefined),
+    )
+    .toMatchObject({ bookId, document: 1 });
   await nextDocument(page);
   await expect(content).toContainText("A short note.");
-  await expect(content).not.toHaveAttribute("data-tomeshelf-render", first);
-  const result = await content.evaluate((el, previous) => {
-    const render = Number(el.getAttribute("data-tomeshelf-render"));
-    const acknowledgements: unknown[] = [];
-    const record = (event: Event) =>
-      acknowledgements.push((event as CustomEvent).detail);
-    el.addEventListener("tomeshelf:locate-ack", record);
-    for (const [requestId, target] of [
-      ["stale", Number(previous)],
-      ["current", render],
-    ] as const)
-      el.dispatchEvent(
-        new CustomEvent("tomeshelf:locate-begin", {
-          detail: { requestId, render: target },
-        }),
-      );
-    el.removeEventListener("tomeshelf:locate-ack", record);
-    return { acknowledgements, render };
-  }, first);
-  expect(result.acknowledgements).toEqual([
-    {
+  const render = await readRender();
+  expect(render).not.toBe(first);
+  expect(await begin(first, "stale")).toBeNull();
+  await expect
+    .poll(() => begin(render, "current"))
+    .toMatchObject({
       requestId: "current",
       bookId,
       document: 2,
-      render: result.render,
+      render,
       token: expect.any(Number),
-    },
-  ]);
+    });
+  await content.evaluate(
+    (el, ack) =>
+      el.dispatchEvent(
+        new CustomEvent("tomeshelf:locate-complete", {
+          detail: { ...ack, block: 1, offset: 0 },
+        }),
+      ),
+    previous.ack,
+  );
+  expect(await begin(render, "busy")).toBeNull();
   expect(await containers(page)).toEqual(inMainDom);
 });
 
