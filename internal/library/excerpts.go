@@ -6,7 +6,7 @@ import (
 	"github.com/wiloon/tomeshelf/internal/store"
 )
 
-func (l *Library) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content store.ExcerptContent) (store.ReadingExcerpt, error) {
+func (l *Library) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content store.ExcerptContent) (store.SaveReadingExcerptResult, error) {
 	unlock := l.locks.lock(bookID)
 	defer unlock()
 	return l.store.CreateReadingExcerpt(ctx, username, bookID, key, content, func() error {

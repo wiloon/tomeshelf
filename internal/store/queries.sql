@@ -241,8 +241,31 @@ ON CONFLICT (user_id, idempotency_key) DO NOTHING
 RETURNING *;
 
 -- name: GetReadingExcerptByKey :one
+-- An alias accepted before a rollback takes precedence if the older code reuses its key.
+WITH account AS (
+    SELECT id FROM users WHERE username = sqlc.arg(username)
+), bindings AS (
+    SELECT excerpt_id, href, text, text_range, 0 AS priority
+    FROM reading_excerpt_aliases WHERE reading_excerpt_aliases.user_id = (SELECT id FROM account) AND reading_excerpt_aliases.idempotency_key = sqlc.arg(idempotency_key)
+    UNION ALL
+    SELECT id, href, text, text_range, 1 AS priority
+    FROM reading_excerpts WHERE reading_excerpts.user_id = (SELECT id FROM account) AND reading_excerpts.idempotency_key = sqlc.arg(idempotency_key)
+)
+SELECT sqlc.embed(reading_excerpts), bindings.href AS request_href,
+    bindings.text AS request_text, bindings.text_range AS request_range
+FROM bindings
+JOIN reading_excerpts ON reading_excerpts.id = bindings.excerpt_id
+ORDER BY bindings.priority LIMIT 1;
+
+-- name: GetReadingExcerptByRange :one
 SELECT reading_excerpts.* FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
-WHERE users.username = sqlc.arg(username) AND idempotency_key = sqlc.arg(idempotency_key);
+WHERE users.username = sqlc.arg(username) AND book_id = sqlc.arg(book_id) AND text_range = sqlc.arg(text_range)
+    AND excerpt_document_path(href) = excerpt_document_path(CAST(sqlc.arg(href) AS TEXT))
+ORDER BY created_at, reading_excerpts.id LIMIT 1;
+
+-- name: InsertReadingExcerptAlias :exec
+INSERT INTO reading_excerpt_aliases (user_id, idempotency_key, excerpt_id, href, text, text_range)
+VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: ListReadingExcerpts :many
 SELECT reading_excerpts.* FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id

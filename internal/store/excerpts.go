@@ -37,38 +37,73 @@ type ReadingExcerpt struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// CreateReadingExcerpt saves the excerpt after validating its document, or
-// returns the original for an identical retry. Validation runs only for a new
-// excerpt and must not call back into the store while the transaction is open.
-func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content ExcerptContent, validateDocument func() error) (ReadingExcerpt, error) {
+type SaveReadingExcerptResult struct {
+	ReadingExcerpt
+	Created bool `json:"created"`
+}
+
+// CreateReadingExcerpt binds each accepted key to the user's excerpt for the
+// document and range. Validation runs only when creating an excerpt and must
+// not call back into the store while the transaction is open.
+func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content ExcerptContent, validateDocument func() error) (SaveReadingExcerptResult, error) {
 	span, err := json.Marshal(content.Range)
 	if err != nil {
-		return ReadingExcerpt{}, err
+		return SaveReadingExcerptResult{}, err
 	}
-	var excerpt ReadingExcerpt
+	var result SaveReadingExcerptResult
 	err = s.inAvailableBookTx(ctx, username, bookID, func(q *dbq.Queries) error {
-		row, err := q.InsertReadingExcerpt(ctx, dbq.InsertReadingExcerptParams{
+		row, created, err := s.saveReadingExcerpt(ctx, q, dbq.InsertReadingExcerptParams{
 			Username: username, BookID: bookID, IdempotencyKey: key, Href: content.Href,
-			Text: content.Text, TextRange: string(span), CreatedAt: s.Now().UnixMilli(),
-		})
-		if errors.Is(err, sql.ErrNoRows) {
-			row, err = q.GetReadingExcerptByKey(ctx, dbq.GetReadingExcerptByKeyParams{
-				Username: username, IdempotencyKey: key,
-			})
-			if err == nil && (row.BookID != bookID || row.Href != content.Href ||
-				row.Text != content.Text || row.TextRange != string(span)) {
-				return ErrExcerptConflict
-			}
-		} else if err == nil {
-			err = validateDocument()
-		}
+			Text: content.Text, TextRange: string(span),
+		}, validateDocument)
 		if err != nil {
 			return err
 		}
-		excerpt, err = readingExcerpt(row)
+		result.Created = created
+		result.ReadingExcerpt, err = readingExcerpt(row)
 		return err
 	})
-	return excerpt, err
+	if err != nil {
+		return SaveReadingExcerptResult{}, err
+	}
+	return result, nil
+}
+
+func (s *Store) saveReadingExcerpt(ctx context.Context, q *dbq.Queries, p dbq.InsertReadingExcerptParams, validateDocument func() error) (dbq.ReadingExcerpt, bool, error) {
+	replay, err := q.GetReadingExcerptByKey(ctx, dbq.GetReadingExcerptByKeyParams{
+		Username: p.Username, IdempotencyKey: p.IdempotencyKey,
+	})
+	if err == nil {
+		if replay.ReadingExcerpt.BookID != p.BookID || replay.RequestHref != p.Href ||
+			replay.RequestText != p.Text || replay.RequestRange != p.TextRange {
+			return dbq.ReadingExcerpt{}, false, ErrExcerptConflict
+		}
+		return replay.ReadingExcerpt, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return dbq.ReadingExcerpt{}, false, err
+	}
+
+	// The immediate transaction serializes range matching, creation and key binding.
+	row, err := q.GetReadingExcerptByRange(ctx, dbq.GetReadingExcerptByRangeParams{
+		Username: p.Username, BookID: p.BookID, Href: p.Href, TextRange: p.TextRange,
+	})
+	if err == nil {
+		err = q.InsertReadingExcerptAlias(ctx, dbq.InsertReadingExcerptAliasParams{
+			UserID: row.UserID, ExcerptID: row.ID, IdempotencyKey: p.IdempotencyKey,
+			Href: p.Href, Text: p.Text, TextRange: p.TextRange,
+		})
+		return row, false, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return dbq.ReadingExcerpt{}, false, err
+	}
+	if err := validateDocument(); err != nil {
+		return dbq.ReadingExcerpt{}, false, err
+	}
+	p.CreatedAt = s.Now().UnixMilli()
+	row, err = q.InsertReadingExcerpt(ctx, p)
+	return row, err == nil, err
 }
 
 func (s *Store) ListReadingExcerpts(ctx context.Context, username, bookID string) ([]ReadingExcerpt, error) {

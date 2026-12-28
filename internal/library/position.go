@@ -4,11 +4,11 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
-	"path"
 	"path/filepath"
 
 	"github.com/readium/go-toolkit/pkg/util/url"
 
+	"github.com/wiloon/tomeshelf/internal/document"
 	"github.com/wiloon/tomeshelf/internal/store"
 )
 
@@ -56,7 +56,7 @@ func (l *Library) readingOrderDocument(ctx context.Context, id, href string) ([]
 	}
 	defer publication.Close()
 
-	submitted, err := url.RelativeURLFromString(href)
+	submitted, err := document.HrefPath(href)
 	if err != nil {
 		return nil, 0, ErrBadHref
 	}
@@ -69,7 +69,7 @@ func (l *Library) readingOrderDocument(ctx context.Context, id, href string) ([]
 		}
 		p := h.Path()
 		hrefs = append(hrefs, p)
-		if pathsEqual(p, submitted.Path()) {
+		if document.CleanPath(p) == submitted {
 			index = i
 		}
 	}
@@ -77,10 +77,6 @@ func (l *Library) readingOrderDocument(ctx context.Context, id, href string) ([]
 		return nil, 0, ErrBadHref
 	}
 	return hrefs, index, nil
-}
-
-func pathsEqual(a, b string) bool {
-	return path.Clean("/"+a) == path.Clean("/"+b)
 }
 
 func weightedProgression(sizes []int64, index int, progression float64) float64 {
@@ -119,11 +115,11 @@ func (l *Library) entrySizes(epubPath string, names []string) ([]int64, error) {
 	}
 	byName := make(map[string]int64, len(zr.File))
 	for _, f := range zr.File {
-		byName[path.Clean("/"+f.Name)] = int64(f.UncompressedSize64)
+		byName[document.CleanPath(f.Name)] = int64(f.UncompressedSize64)
 	}
 	sizes := make([]int64, len(names))
 	for i, name := range names {
-		sizes[i] = byName[path.Clean("/"+name)]
+		sizes[i] = byName[document.CleanPath(name)]
 	}
 	return sizes, nil
 }

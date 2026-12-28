@@ -235,8 +235,20 @@ func (q *Queries) GetLocationHistoryRetention(ctx context.Context, arg GetLocati
 }
 
 const getReadingExcerptByKey = `-- name: GetReadingExcerptByKey :one
-SELECT reading_excerpts.id, reading_excerpts.user_id, reading_excerpts.book_id, reading_excerpts.idempotency_key, reading_excerpts.href, reading_excerpts.text, reading_excerpts.text_range, reading_excerpts.created_at FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
-WHERE users.username = ?1 AND idempotency_key = ?2
+WITH account AS (
+    SELECT id FROM users WHERE username = ?1
+), bindings AS (
+    SELECT excerpt_id, href, text, text_range, 0 AS priority
+    FROM reading_excerpt_aliases WHERE reading_excerpt_aliases.user_id = (SELECT id FROM account) AND reading_excerpt_aliases.idempotency_key = ?2
+    UNION ALL
+    SELECT id, href, text, text_range, 1 AS priority
+    FROM reading_excerpts WHERE reading_excerpts.user_id = (SELECT id FROM account) AND reading_excerpts.idempotency_key = ?2
+)
+SELECT reading_excerpts.id, reading_excerpts.user_id, reading_excerpts.book_id, reading_excerpts.idempotency_key, reading_excerpts.href, reading_excerpts.text, reading_excerpts.text_range, reading_excerpts.created_at, bindings.href AS request_href,
+    bindings.text AS request_text, bindings.text_range AS request_range
+FROM bindings
+JOIN reading_excerpts ON reading_excerpts.id = bindings.excerpt_id
+ORDER BY bindings.priority LIMIT 1
 `
 
 type GetReadingExcerptByKeyParams struct {
@@ -244,8 +256,54 @@ type GetReadingExcerptByKeyParams struct {
 	IdempotencyKey string
 }
 
-func (q *Queries) GetReadingExcerptByKey(ctx context.Context, arg GetReadingExcerptByKeyParams) (ReadingExcerpt, error) {
+type GetReadingExcerptByKeyRow struct {
+	ReadingExcerpt ReadingExcerpt
+	RequestHref    string
+	RequestText    string
+	RequestRange   string
+}
+
+// An alias accepted before a rollback takes precedence if the older code reuses its key.
+func (q *Queries) GetReadingExcerptByKey(ctx context.Context, arg GetReadingExcerptByKeyParams) (GetReadingExcerptByKeyRow, error) {
 	row := q.db.QueryRowContext(ctx, getReadingExcerptByKey, arg.Username, arg.IdempotencyKey)
+	var i GetReadingExcerptByKeyRow
+	err := row.Scan(
+		&i.ReadingExcerpt.ID,
+		&i.ReadingExcerpt.UserID,
+		&i.ReadingExcerpt.BookID,
+		&i.ReadingExcerpt.IdempotencyKey,
+		&i.ReadingExcerpt.Href,
+		&i.ReadingExcerpt.Text,
+		&i.ReadingExcerpt.TextRange,
+		&i.ReadingExcerpt.CreatedAt,
+		&i.RequestHref,
+		&i.RequestText,
+		&i.RequestRange,
+	)
+	return i, err
+}
+
+const getReadingExcerptByRange = `-- name: GetReadingExcerptByRange :one
+SELECT reading_excerpts.id, reading_excerpts.user_id, reading_excerpts.book_id, reading_excerpts.idempotency_key, reading_excerpts.href, reading_excerpts.text, reading_excerpts.text_range, reading_excerpts.created_at FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
+WHERE users.username = ?1 AND book_id = ?2 AND text_range = ?3
+    AND excerpt_document_path(href) = excerpt_document_path(CAST(?4 AS TEXT))
+ORDER BY created_at, reading_excerpts.id LIMIT 1
+`
+
+type GetReadingExcerptByRangeParams struct {
+	Username  string
+	BookID    string
+	TextRange string
+	Href      string
+}
+
+func (q *Queries) GetReadingExcerptByRange(ctx context.Context, arg GetReadingExcerptByRangeParams) (ReadingExcerpt, error) {
+	row := q.db.QueryRowContext(ctx, getReadingExcerptByRange,
+		arg.Username,
+		arg.BookID,
+		arg.TextRange,
+		arg.Href,
+	)
 	var i ReadingExcerpt
 	err := row.Scan(
 		&i.ID,
@@ -571,6 +629,32 @@ func (q *Queries) InsertReadingExcerpt(ctx context.Context, arg InsertReadingExc
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const insertReadingExcerptAlias = `-- name: InsertReadingExcerptAlias :exec
+INSERT INTO reading_excerpt_aliases (user_id, idempotency_key, excerpt_id, href, text, text_range)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertReadingExcerptAliasParams struct {
+	UserID         int64
+	IdempotencyKey string
+	ExcerptID      int64
+	Href           string
+	Text           string
+	TextRange      string
+}
+
+func (q *Queries) InsertReadingExcerptAlias(ctx context.Context, arg InsertReadingExcerptAliasParams) error {
+	_, err := q.db.ExecContext(ctx, insertReadingExcerptAlias,
+		arg.UserID,
+		arg.IdempotencyKey,
+		arg.ExcerptID,
+		arg.Href,
+		arg.Text,
+		arg.TextRange,
+	)
+	return err
 }
 
 const insertSession = `-- name: InsertSession :exec
