@@ -91,6 +91,9 @@ A bounded chronological record of distinct user navigation points in a book.
 **Bookmark**:
 An explicitly retained reading position whose lifetime is independent of location history.
 
+**Reading excerpt**:
+An explicitly saved passage and its range in a book ([ADR-0021](docs/adr/0021-private-reading-excerpts.md)).
+
 **Reading mark**:
 The arrow in the margin beside the viewing position's marked line or the spread start. Its appearance indicates normal reading or temporary navigation.
 _Avoid_: Bookmark, cursor, caret
