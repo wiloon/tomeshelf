@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 type Identity = {
   username: string;
@@ -25,3 +25,8 @@ export const identityQuery = queryOptions({
     return res.json();
   },
 });
+
+export function currentExcerptAccount(client: QueryClient) {
+  const me = client.getQueryState(identityQuery.queryKey);
+  return me?.status === "success" ? excerptAccount(me.data) : undefined;
+}

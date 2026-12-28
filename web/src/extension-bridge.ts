@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { excerptsQuery } from "./excerpts-api";
 import { attachExcerptSave } from "./extension-excerpts";
 import { attachExtensionLocate, type BeginLocate } from "./extension-locate";
-import { excerptAccount, identityQuery } from "./identity-api";
+import { currentExcerptAccount, identityQuery } from "./identity-api";
 import type { DocumentPlace } from "./navigator";
 import type { PagesController } from "./pages-controller";
 
@@ -35,8 +35,7 @@ export function attachReaderExtensions(
   };
 
   const identify = () => {
-    const me = client.getQueryState(identityQuery.queryKey);
-    const next = me?.status === "success" ? excerptAccount(me.data) : undefined;
+    const next = currentExcerptAccount(client);
     if (locate && account === next) return;
     disposeRender();
     account = next;

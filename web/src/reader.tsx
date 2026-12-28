@@ -21,10 +21,10 @@ import {
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
-import { type ReadingExcerpt, resolveExcerpt } from "./excerpts-api";
+import type { ReadingExcerpt } from "./excerpts-api";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
-import { excerptAccount, identityQuery } from "./identity-api";
+import { currentExcerptAccount, excerptAccount } from "./identity-api";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
@@ -64,7 +64,12 @@ import {
   type PagesMove,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
-import type { Locator, LocatorPlacement, PagesRestore } from "./position";
+import {
+  type Locator,
+  type LocatorPlacement,
+  type PagesRestore,
+  resolveExactBlockRange,
+} from "./position";
 import { fetchPosition } from "./position-api";
 import { ReaderExcerpts } from "./reader-excerpts";
 import {
@@ -82,11 +87,6 @@ import {
 } from "./use-reading-position";
 
 const excerptHighlight = "tomeshelf-excerpt";
-
-function currentExcerptAccount(client: ReturnType<typeof useQueryClient>) {
-  const me = client.getQueryState(identityQuery.queryKey);
-  return me?.status === "success" ? excerptAccount(me.data) : undefined;
-}
 
 const route = getRouteApi("/books/$id/read/$n");
 
@@ -329,7 +329,11 @@ function BookDocument({
       highlightFrame = requestAnimationFrame(() => {
         if (!excerpt || currentExcerptAccount(queryClient) !== excerpt.account)
           return;
-        const range = resolveExcerpt(article, excerpt);
+        const range = resolveExactBlockRange(
+          article,
+          excerpt.range,
+          excerpt.text,
+        );
         if (range)
           globalThis.CSS?.highlights?.set(
             excerptHighlight,
@@ -346,7 +350,11 @@ function BookDocument({
     ): "locator" | "unresolved" => {
       if (!excerpt || currentExcerptAccount(queryClient) !== excerpt.account)
         return "unresolved";
-      const range = resolveExcerpt(article, excerpt);
+      const range = resolveExactBlockRange(
+        article,
+        excerpt.range,
+        excerpt.text,
+      );
       if (!range || !(range.startContainer instanceof Text))
         return "unresolved";
       if (controller) {
@@ -1320,7 +1328,7 @@ function BookReader() {
       address !== window.location.href ||
       currentExcerptAccount(client) !== account ||
       !canNavigate() ||
-      !resolveExcerpt(candidate, excerpt)
+      !resolveExactBlockRange(candidate, excerpt.range, excerpt.text)
     )
       return false;
 

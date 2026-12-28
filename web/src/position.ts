@@ -533,7 +533,7 @@ export function captureBlockRange(
   const end = endpoint(last);
   return start &&
     end &&
-    resolveBlockRange(content, start, end)?.toString() === selection.toString()
+    resolveExactBlockRange(content, { start, end }, selection.toString())
     ? { start, end }
     : null;
 }
@@ -564,6 +564,15 @@ export function resolveBlockRange(
     range.setEnd(previous.node, previous.offset + 1);
   }
   return range.collapsed ? null : range;
+}
+
+export function resolveExactBlockRange(
+  content: HTMLElement,
+  span: BlockRange,
+  text: string,
+): Range | null {
+  const range = resolveBlockRange(content, span.start, span.end);
+  return range?.toString() === text ? range : null;
 }
 
 function resolveBlock(
