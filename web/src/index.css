@@ -1080,6 +1080,11 @@
   background: var(--page-fg);
   color: var(--page-bg);
   font-size: 0.875rem;
+  pointer-events: none;
+}
+
+.reading-excerpt-status:empty {
+  padding: 0;
 }
 
 /* One sticky box keeps the controls together as their height changes, and

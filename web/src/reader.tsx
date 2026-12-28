@@ -1440,6 +1440,7 @@ function BookReader() {
       key={account}
       bookId={id}
       account={account}
+      address={routerHref}
       href={showDocument ? href : undefined}
       reopen={reopenExcerpt}
     />

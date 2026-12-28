@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   deleteExcerpt,
   excerptsQuery,
@@ -11,71 +17,103 @@ import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
 import { ReaderDialog } from "./reader-dialog";
 
+type Feedback = { text: string; created?: boolean; retry?: boolean };
+
 export function ReaderExcerpts({
   bookId,
   account,
+  address,
   href,
   reopen,
 }: {
   bookId: string;
   account: string;
+  address: string;
   href: string | undefined;
   reopen: (excerpt: ReadingExcerpt) => Promise<boolean>;
 }) {
   const client = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const opening = useRef(false);
+  const saveAttempt = useRef(0);
+  const lastAddress = useRef(address);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<Feedback | null>(null);
   const query = excerptsQuery(bookId, account);
   const excerpts = useQuery({ ...query, enabled: open });
 
-  useEffect(
-    () =>
-      subscribeNavigationReports((report) => {
-        if (report.source !== "excerpt") {
-          setStatus("");
-          return;
-        }
-        if (!opening.current) return;
-        opening.current = false;
-        setBusy(false);
-        setStatus(
-          report.outcome === "complete" ? "" : "Could not reopen the excerpt.",
-        );
-      }),
-    [],
-  );
+  const dismiss = useCallback((keepRetry = false) => {
+    ++saveAttempt.current;
+    setSaving(false);
+    setStatus((current) => (keepRetry && current?.retry ? current : null));
+  }, []);
+
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeNavigationReports((report) => {
+      if (report.source !== "excerpt") {
+        dismiss(true);
+        return;
+      }
+      if (!opening.current) return;
+      opening.current = false;
+      setBusy(false);
+      setStatus(
+        report.outcome === "complete"
+          ? null
+          : { text: "Could not reopen the excerpt." },
+      );
+    });
+    return () => {
+      ++saveAttempt.current;
+      unsubscribe();
+    };
+  }, [dismiss]);
+
+  // Address changes can precede a navigation report while a document loads.
+  useLayoutEffect(() => {
+    if (lastAddress.current === address) return;
+    lastAddress.current = address;
+    dismiss(true);
+  }, [address, dismiss]);
 
   useEffect(() => {
-    if (!status) return;
-    const dismiss = () => setStatus("");
-    const timer = window.setTimeout(dismiss, 4000);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
     };
+    const onWheel = () => dismiss(true);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("wheel", dismiss, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("wheel", dismiss);
+      window.removeEventListener("wheel", onWheel);
     };
+  }, [dismiss]);
+
+  useEffect(() => {
+    if (!status || status.retry) return;
+    const timer = window.setTimeout(
+      () => setStatus((current) => (current === status ? null : current)),
+      4000,
+    );
+    return () => window.clearTimeout(timer);
   }, [status]);
 
   async function choose(excerpt: ReadingExcerpt) {
     dialog.current?.close();
     opening.current = true;
     setBusy(true);
-    setStatus("Opening excerpt…");
+    setStatus({ text: "Opening excerpt…" });
     if (await reopen(excerpt).catch(() => false)) return;
     opening.current = false;
     setBusy(false);
-    setStatus("Could not reopen the excerpt.");
+    setStatus({ text: "Could not reopen the excerpt." });
   }
 
   async function save() {
+    const attempt = ++saveAttempt.current;
+    setStatus(null);
     const article = document.getElementById(contentId);
     const selection = window.getSelection();
     const selected =
@@ -83,26 +121,35 @@ export function ReaderExcerpts({
     const captured =
       article && selected && captureBlockRange(article, selected);
     if (!href || !captured) {
-      setStatus("Select text in a numbered block to save an excerpt.");
+      setStatus({
+        text: "Select text in a numbered block to save an excerpt.",
+      });
       return;
     }
-    setBusy(true);
+    setSaving(true);
     const result = await saveExcerpt(bookId, account, crypto.randomUUID(), {
       href,
       ...captured,
     });
-    setBusy(false);
-    setStatus(
-      result.status === "saved"
-        ? "Excerpt saved."
-        : "Could not save the excerpt.",
-    );
     if (result.status === "saved") void client.invalidateQueries(query);
+    if (attempt !== saveAttempt.current) return;
+    setSaving(false);
+    if (result.status === "saved") {
+      setStatus({
+        text: result.created === false ? "Already saved." : "Excerpt saved.",
+        created: result.created,
+      });
+    } else {
+      setStatus({
+        text: "Could not save the excerpt. Select the text and try again.",
+        retry: true,
+      });
+    }
   }
 
   async function remove(id: number) {
     setBusy(true);
-    setStatus("");
+    setStatus(null);
     try {
       await deleteExcerpt(bookId, account, id);
       client.setQueryData(query.queryKey, (rows) =>
@@ -110,7 +157,7 @@ export function ReaderExcerpts({
       );
       await client.invalidateQueries(query);
     } catch {
-      setStatus("Could not remove the excerpt.");
+      setStatus({ text: "Could not remove the excerpt." });
     } finally {
       setBusy(false);
     }
@@ -123,7 +170,7 @@ export function ReaderExcerpts({
         className="reading-toolbar-control"
         aria-label="Save excerpt"
         title="Save excerpt"
-        disabled={busy || !href}
+        disabled={busy || saving || !href}
         // Keep the article selection through the button press.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => void save()}
@@ -135,7 +182,11 @@ export function ReaderExcerpts({
           stroke="currentColor"
           strokeWidth="2"
         >
-          <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+          {status?.created ? (
+            <path d="m5 12 4 4L19 6" />
+          ) : (
+            <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+          )}
         </svg>
       </button>
       <button
@@ -145,7 +196,7 @@ export function ReaderExcerpts({
         title="Excerpts"
         disabled={busy}
         onClick={() => {
-          setStatus("");
+          dismiss();
           setOpen(true);
           dialog.current?.showModal();
         }}
@@ -160,17 +211,19 @@ export function ReaderExcerpts({
           <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
         </svg>
       </button>
-      {!open && status && (
-        <span role="status" className="reading-excerpt-status">
-          {status}
-        </span>
-      )}
+      <span
+        aria-live="polite"
+        aria-atomic="true"
+        className="reading-excerpt-status"
+      >
+        {!open && status?.text}
+      </span>
       <ReaderDialog
         dialog={dialog}
         title="Excerpts"
         onClose={() => setOpen(false)}
       >
-        {open && status && <p role="status">{status}</p>}
+        {open && status && <p role="status">{status.text}</p>}
         {excerpts.isPending && <p role="status">Loading excerpts…</p>}
         {excerpts.isError && <p role="status">Could not load excerpts.</p>}
         {excerpts.isSuccess && excerpts.data.length === 0 && (
