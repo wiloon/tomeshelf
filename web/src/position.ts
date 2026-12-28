@@ -45,6 +45,10 @@ const blockSelectorRe = /\[data-tomeshelf-block="(\d+)"\]/;
 const exactBlockSelectorRe = /^\[data-tomeshelf-block="\d+"\]$/;
 
 function* textNodes(root: Node): Generator<Text> {
+  if (root.nodeType === Node.TEXT_NODE) {
+    yield root as Text;
+    return;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     yield node as Text;
@@ -494,6 +498,68 @@ export function resolveBlockCharacter(
 
 type BlockOffset = { block: number; offset: number };
 
+export type BlockRange = { start: BlockOffset; end: BlockOffset };
+
+function* rangeTextSlices(range: Range) {
+  for (const node of textNodes(range.commonAncestorContainer)) {
+    if (!range.intersectsNode(node)) continue;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    if (start < end) yield { node, start, end };
+  }
+}
+
+export function firstVisibleRangeCharacter(range: Range) {
+  for (const { node, start, end } of rangeTextSlices(range)) {
+    for (const match of node.data.slice(start, end).matchAll(/\S/gu)) {
+      const offset = start + match.index;
+      const rect = charBox(node, offset);
+      if (rect.width > 0 && rect.height > 0) return { node, offset, rect };
+    }
+  }
+  return null;
+}
+
+export function captureBlockRange(
+  content: HTMLElement,
+  selection: Range,
+): { range: BlockRange; text: string } | null {
+  if (
+    !content.contains(selection.commonAncestorContainer) ||
+    !selection.toString().trim()
+  )
+    return null;
+
+  let first: CharacterPoint | undefined;
+  let last: CharacterPoint | undefined;
+  for (const { node, start, end } of rangeTextSlices(selection)) {
+    if (!node.data.slice(start, end).trim() && !innermostBlock(node, content))
+      continue;
+    first ??= { node, offset: start };
+    last = { node, offset: end };
+  }
+  if (!first || !last) return null;
+
+  const endpoint = (point: CharacterPoint) => {
+    const block = innermostBlock(point.node, content);
+    const number = blockNumber(block);
+    return block && number !== null
+      ? { block: number, offset: offsetWithin(block, point.node, point.offset) }
+      : null;
+  };
+  const start = endpoint(first);
+  const end = endpoint(last);
+  if (!start || !end) return null;
+  const range = { start, end };
+  const resolved = resolveBlockRange(content, start, end);
+  if (!resolved) return null;
+  const trimmed = selection.cloneRange();
+  trimmed.setStart(first.node, first.offset);
+  trimmed.setEnd(last.node, last.offset);
+  const text = resolved.toString();
+  return text === trimmed.toString() ? { range, text } : null;
+}
+
 export function resolveBlockRange(
   content: HTMLElement,
   start: BlockOffset,
@@ -520,6 +586,15 @@ export function resolveBlockRange(
     range.setEnd(previous.node, previous.offset + 1);
   }
   return range.collapsed ? null : range;
+}
+
+export function resolveExactBlockRange(
+  content: HTMLElement,
+  span: BlockRange,
+  text: string,
+): Range | null {
+  const range = resolveBlockRange(content, span.start, span.end);
+  return range?.toString() === text ? range : null;
 }
 
 function resolveBlock(

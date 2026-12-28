@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getRouteApi,
   Link,
@@ -20,8 +20,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
+import { useIdentity } from "./auth";
+import type { ReadingExcerpt } from "./excerpts-api";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
+import { currentExcerptAccount, excerptAccount } from "./identity-api";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
@@ -31,6 +34,7 @@ import {
   type NavigationPlacement,
   navigationDocumentPath,
   pendingNavigationAt,
+  pendingNavigationExcerpt,
   pendingNavigationLocator,
   pendingNavigationToken,
   reportResolvedTurn,
@@ -60,8 +64,15 @@ import {
   type PagesMove,
 } from "./pages-controller";
 import { takePendingRestore } from "./pending-restore";
-import type { Locator, LocatorPlacement, PagesRestore } from "./position";
+import {
+  firstVisibleRangeCharacter,
+  type Locator,
+  type LocatorPlacement,
+  type PagesRestore,
+  resolveExactBlockRange,
+} from "./position";
 import { fetchPosition } from "./position-api";
+import { ReaderExcerpts } from "./reader-excerpts";
 import {
   applyToPage,
   changesLayout,
@@ -75,6 +86,8 @@ import {
   type NavigationKind,
   useReadingPosition,
 } from "./use-reading-position";
+
+const excerptHighlight = "tomeshelf-excerpt";
 
 const route = getRouteApi("/books/$id/read/$n");
 
@@ -269,11 +282,16 @@ function BookDocument({
         : undefined;
     const pending =
       returning ?? (navigationToken === null ? restoreRef.current : null);
-    let kind = pending
-      ? "restore"
-      : atThisAddress
-        ? takeNavigationIntent()
-        : "address";
+    const excerpt =
+      navigationToken !== null
+        ? pendingNavigationExcerpt(navigationToken)
+        : undefined;
+    let kind =
+      pending || excerpt
+        ? "restore"
+        : atThisAddress
+          ? takeNavigationIntent()
+          : "address";
     const arrive = navigationToken !== null ? pendingNavigationAt(path) : null;
     const fragmentTarget = fragmentId
       ? fragmentInArticle(article, fragmentId)
@@ -305,6 +323,53 @@ function BookDocument({
       kind = "address";
       return "unresolved";
     };
+    let highlightFrame = 0;
+    let excerptPlaced = false;
+    const paintExcerpt = () => {
+      cancelAnimationFrame(highlightFrame);
+      highlightFrame = requestAnimationFrame(() => {
+        if (!excerpt || currentExcerptAccount(queryClient) !== excerpt.account)
+          return;
+        const range = resolveExactBlockRange(
+          article,
+          excerpt.range,
+          excerpt.text,
+        );
+        if (range)
+          globalThis.CSS?.highlights?.set(
+            excerptHighlight,
+            new Highlight(range),
+          );
+      });
+    };
+    const clearExcerpt = () => {
+      cancelAnimationFrame(highlightFrame);
+      if (excerptPlaced) globalThis.CSS?.highlights?.delete(excerptHighlight);
+    };
+    const placeExcerpt = (
+      controller: PagesController | null,
+    ): "locator" | "unresolved" => {
+      if (!excerpt || currentExcerptAccount(queryClient) !== excerpt.account)
+        return "unresolved";
+      const range = resolveExactBlockRange(
+        article,
+        excerpt.range,
+        excerpt.text,
+      );
+      const first = range && firstVisibleRangeCharacter(range);
+      if (!first) return "unresolved";
+      if (controller) {
+        if (!controller.showCharacter(first.node, first.offset))
+          return "unresolved";
+        controller.settle();
+      } else {
+        const top = window.scrollY + first.rect.top;
+        window.scrollTo({ top, behavior: "instant" });
+      }
+      excerptPlaced = true;
+      paintExcerpt();
+      return "locator";
+    };
     const exposeExtensions = (controller: PagesController | null) => {
       if (!atThisAddress) return;
       const extensions = attachReaderExtensions(
@@ -321,7 +386,13 @@ function BookDocument({
       };
     };
     if (layout !== "pages") {
-      if (pending) {
+      if (excerpt) {
+        let placed: NavigationPlacement["placed"] = "unresolved";
+        withoutCapture(() => {
+          placed = placeExcerpt(null);
+        });
+        settle(placed);
+      } else if (pending) {
         settle(restoreLocation());
       } else {
         withoutCapture(() => {
@@ -333,7 +404,11 @@ function BookDocument({
         });
         settle(fragmentTarget ? "fragment" : "start");
       }
-      return exposeExtensions(null);
+      const disposeExtensions = exposeExtensions(null);
+      return () => {
+        disposeExtensions?.();
+        clearExcerpt();
+      };
     }
 
     // Page numbers are read once a frame at most, after the spread settles.
@@ -381,6 +456,7 @@ function BookDocument({
         else queueMicrotask(report);
       },
       onRelayout: (bookWide) => {
+        if (excerptPlaced) paintExcerpt();
         onSpreadRef.current(null, bookWide);
         reportSpread(bookWide);
         updateEdges();
@@ -391,7 +467,9 @@ function BookDocument({
 
     let placed: NavigationPlacement["placed"] = "start";
     withoutCapture(() => {
-      if (pending) {
+      if (excerpt) {
+        placed = placeExcerpt(controller);
+      } else if (pending) {
         placed = restoreLocation();
       } else if (fragmentTarget) {
         controller.showElement(fragmentTarget);
@@ -428,6 +506,7 @@ function BookDocument({
 
     return () => {
       disposeExtensions?.();
+      clearExcerpt();
       article.removeEventListener("scroll", updateEdges);
       window.removeEventListener("resize", onResize);
       document.fonts.removeEventListener("loadingdone", onFontsLoaded);
@@ -811,7 +890,26 @@ export function ReaderPage() {
   return <BookReader key={id} />;
 }
 
+function documentQuery(bookId: string, href: string | undefined) {
+  return queryOptions({
+    queryKey: ["document", bookId, href],
+    queryFn: () => fetchDocument(bookId, href ?? ""),
+    enabled: href !== undefined,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
 function BookReader() {
+  const me = useIdentity();
+  const account = me.isSuccess ? excerptAccount(me.data) : undefined;
+  const client = useQueryClient();
+  useLayoutEffect(() => {
+    if (account)
+      return () => {
+        globalThis.CSS?.highlights?.delete(excerptHighlight);
+      };
+  }, [account]);
   const routerHref = useLocation({ select: (location) => location.href });
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
@@ -838,13 +936,7 @@ function BookReader() {
   const href = readingOrder[n - 1]?.href;
   const documentIndex = (target: string) =>
     readingOrder.findIndex((link) => sameHref(link.href, target));
-  const doc = useQuery({
-    queryKey: ["document", id, href],
-    queryFn: () => fetchDocument(id, href ?? ""),
-    enabled: href !== undefined,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const doc = useQuery(documentQuery(id, href));
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
@@ -1184,6 +1276,18 @@ function BookReader() {
     }
   };
 
+  const followJump = (target: string) => {
+    if (isCurrentNavigationAddress(target)) {
+      setPlacementKey((key) => key + 1);
+    } else {
+      void navigate({
+        href: target,
+        hashScrollIntoView: false,
+        resetScroll: false,
+      });
+    }
+  };
+
   const returnToResume = () => {
     const location = getLocation();
     if (location?.mode !== "temporary") return;
@@ -1196,15 +1300,42 @@ function BookReader() {
       force: true,
       locator: location.resume,
     });
-    if (isCurrentNavigationAddress(target)) {
-      setPlacementKey((key) => key + 1);
-    } else {
-      void navigate({
-        href: target,
-        hashScrollIntoView: false,
-        resetScroll: false,
-      });
+    followJump(target);
+  };
+
+  const reopenExcerpt = async (excerpt: ReadingExcerpt) => {
+    const targetIndex = documentIndex(excerpt.href);
+    const targetHref = readingOrder[targetIndex]?.href;
+    const departure = document.getElementById(contentId);
+    if (!departure || targetHref === undefined || !account || !canNavigate())
+      return false;
+    const address = window.location.href;
+    const targetN = targetIndex + 1;
+    let candidate = departure;
+    if (targetN !== n) {
+      const html = await client.fetchQuery(documentQuery(id, targetHref));
+      candidate = document.createElement("article");
+      renderDocument(candidate, html, { bookId: id, readingOrder, n: targetN });
     }
+    if (
+      !departure.isConnected ||
+      address !== window.location.href ||
+      currentExcerptAccount(client) !== account ||
+      !canNavigate() ||
+      !resolveExactBlockRange(candidate, excerpt.range, excerpt.text)
+    )
+      return false;
+
+    const target = `/books/${encodeURIComponent(id)}/read/${targetN}`;
+    flushNavigation();
+    setNavigationIntent("move", target, {
+      source: "excerpt",
+      force: true,
+      excerpt: { range: excerpt.range, text: excerpt.text, account },
+      recordJump: captureJump(),
+    });
+    followJump(target);
+    return true;
   };
 
   const turn = (direction: Turn) => {
@@ -1249,6 +1380,36 @@ function BookReader() {
       ? manifest.data.metadata.title
       : Object.values(manifest.data.metadata.title)[0];
 
+  const excerpts = account && (
+    <ReaderExcerpts
+      key={account}
+      bookId={id}
+      account={account}
+      href={showDocument ? href : undefined}
+      reopen={reopenExcerpt}
+    />
+  );
+
+  const positionActions = (
+    <div className="reading-position-actions">
+      <span role="status">Temporary navigation</span>
+      <button type="button" onClick={returnToResume}>
+        Return to reading position
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (showDocument && getDeparture().address === window.location.href) {
+            locateRef.current?.end("cancel");
+            navigateLocation({ kind: "promote" });
+          }
+        }}
+      >
+        Continue reading here
+      </button>
+    </div>
+  );
+
   return (
     <div
       data-reading-mode={temporary ? "temporary" : "normal"}
@@ -1256,27 +1417,30 @@ function BookReader() {
     >
       <div className="reading-chrome flex flex-col gap-1">
         <div className="reading-toolbar">
-          <Link
-            to="/"
-            className="reading-toolbar-control"
-            aria-label="My Bookshelf"
-            onClick={() => flushNavigation()}
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          <div className="reading-toolbar-start flex items-center">
+            <Link
+              to="/"
+              className="reading-toolbar-control"
+              aria-label="My Bookshelf"
+              onClick={() => flushNavigation()}
             >
-              <path d="m9 6-6 6 6 6M3 12h18" />
-            </svg>
-            <span>
-              <span className="reading-wide-label">My </span>Bookshelf
-            </span>
-          </Link>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m9 6-6 6 6 6M3 12h18" />
+              </svg>
+              <span>
+                <span className="reading-wide-label">My </span>Bookshelf
+              </span>
+            </Link>
+            {pages && excerpts}
+          </div>
           <h2
             className="reading-title truncate text-center text-base font-semibold"
             title={title}
@@ -1427,28 +1591,7 @@ function BookReader() {
           onExhausted={onExhausted}
         />
       )}
-      {(pages || temporary) && (
-        <div className="reading-position-actions">
-          <span role="status">Temporary navigation</span>
-          <button type="button" onClick={returnToResume}>
-            Return to reading position
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (
-                showDocument &&
-                getDeparture().address === window.location.href
-              ) {
-                locateRef.current?.end("cancel");
-                navigateLocation({ kind: "promote" });
-              }
-            }}
-          >
-            Continue reading here
-          </button>
-        </div>
-      )}
+      {pages && positionActions}
       {pages ? (
         <PagesOrderNav
           n={n}
@@ -1479,6 +1622,12 @@ function BookReader() {
             return true;
           }}
         />
+      )}
+      {!pages && (account || temporary) && (
+        <div className="reading-scroll-dock">
+          {excerpts}
+          {temporary && positionActions}
+        </div>
       )}
       <TableOfContents
         open={contentsOpen}

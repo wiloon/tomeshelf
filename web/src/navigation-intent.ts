@@ -1,3 +1,4 @@
+import type { ReadingExcerpt } from "./excerpts-api";
 import type { Turn } from "./pages";
 import type { Locator } from "./position";
 import type { NavigationKind } from "./use-reading-position";
@@ -12,7 +13,7 @@ let pending: Pending | null = null;
 let tokenSeq = 0;
 
 export type NavigationSource =
-  "turn" | "contents" | "link" | "traversal" | "return";
+  "turn" | "contents" | "link" | "traversal" | "return" | "excerpt";
 
 export type NavigationCancelReason =
   "missing-fragment" | "failed-load" | "unresolved-locator" | "superseded";
@@ -48,9 +49,14 @@ export type NavigationPlacement = {
   placed: "start" | "end" | "fragment" | "locator" | "unresolved";
 };
 
+export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
+  account: string;
+};
+
 type Pending = NavigationCompletion & {
   token: number;
   locator?: Locator;
+  excerpt?: ExcerptTarget;
   recordJump?: (arrival: Locator) => void;
 };
 
@@ -146,6 +152,7 @@ export function setNavigationIntent(
     direction?: Turn;
     at?: "start" | "end";
     locator?: Locator;
+    excerpt?: ExcerptTarget;
     recordJump?: (arrival: Locator) => void;
   },
 ): number | null {
@@ -166,9 +173,10 @@ export function setNavigationIntent(
       direction: opts.direction,
       destination: {
         ...destinationOf(href, opts.at ?? "start"),
-        ...(opts.locator ? { at: "locator" as const } : {}),
+        ...(opts.locator || opts.excerpt ? { at: "locator" as const } : {}),
       },
       locator: opts.locator,
+      excerpt: opts.excerpt,
       recordJump: opts.recordJump,
     };
     return token;
@@ -204,6 +212,12 @@ export function pendingNavigationToken(path: string): number | null {
 
 export function pendingNavigationLocator(token: number): Locator | undefined {
   return pending?.token === token ? pending.locator : undefined;
+}
+
+export function pendingNavigationExcerpt(
+  token: number,
+): ExcerptTarget | undefined {
+  return pending?.token === token ? pending.excerpt : undefined;
 }
 
 // Where the pending move opens this document. A fragment is placed on its

@@ -1,7 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { excerptsQuery } from "./excerpts-api";
 import { attachExcerptSave } from "./extension-excerpts";
 import { attachExtensionLocate, type BeginLocate } from "./extension-locate";
-import { identityQuery } from "./identity-api";
+import { currentExcerptAccount, identityQuery } from "./identity-api";
 import type { DocumentPlace } from "./navigator";
 import type { PagesController } from "./pages-controller";
 
@@ -34,11 +35,7 @@ export function attachReaderExtensions(
   };
 
   const identify = () => {
-    const me = client.getQueryState(identityQuery.queryKey);
-    const next =
-      me?.status === "success" && me.data?.privateExcerpts === true
-        ? me.data.username || undefined
-        : undefined;
+    const next = currentExcerptAccount(client);
     if (locate && account === next) return;
     disposeRender();
     account = next;
@@ -69,8 +66,10 @@ export function attachReaderExtensions(
     locate = attachExtensionLocate(ready, pages, begin);
     // A new account gets a new render number, so requests captured for the
     // previous account cannot be submitted under the new session.
-    disposeSave = account
-      ? attachExcerptSave(ready, account, readingOrder[n - 1].href)
+    disposeSave = next
+      ? attachExcerptSave(ready, next, readingOrder[n - 1].href, () => {
+          void client.invalidateQueries(excerptsQuery(bookId, next));
+        })
       : undefined;
   };
 

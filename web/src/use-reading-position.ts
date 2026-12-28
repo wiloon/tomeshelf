@@ -536,7 +536,11 @@ export function useReadingPosition({
         currentView.current = locator;
         initialize();
         if (temporary) return;
-      } else if (jump && sameLocation(previous.viewing, locator)) {
+      } else if (
+        jump &&
+        completion.source !== "excerpt" &&
+        sameLocation(previous.viewing, locator)
+      ) {
         return;
       }
       navigateLocation({ kind: "move", locator, temporary });
