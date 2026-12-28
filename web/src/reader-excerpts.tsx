@@ -211,7 +211,11 @@ export function ReaderExcerpts({
           <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
         </svg>
       </button>
-      <span role="status" className="reading-excerpt-status">
+      <span
+        aria-live="polite"
+        aria-atomic="true"
+        className="reading-excerpt-status"
+      >
         {!open && status?.text}
       </span>
       <ReaderDialog

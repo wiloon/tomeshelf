@@ -75,10 +75,12 @@ const excerptsButton = (page: Page) =>
 
 const saveButton = (page: Page) =>
   page.getByRole("button", { name: "Save excerpt" });
+const toolbarFeedback = (page: Page) =>
+  page.locator('.reading-excerpts [aria-live="polite"]');
 const saveFeedback = (page: Page) =>
-  page
-    .getByRole("status")
-    .filter({ hasText: /^(Excerpt saved|Already saved)\.$/ });
+  toolbarFeedback(page).filter({
+    hasText: /^(Excerpt saved|Already saved)\.$/,
+  });
 
 async function holdSave(page: Page) {
   let capture!: (route: Route) => void;
@@ -230,9 +232,9 @@ for (const layout of ["pages", "scroll"] as const) {
       layout,
     );
     const button = saveButton(page);
-    const failure = page
-      .getByRole("status")
-      .filter({ hasText: "Could not save the excerpt." });
+    const failure = toolbarFeedback(page).filter({
+      hasText: "Could not save the excerpt.",
+    });
     const rejectSave = (route: Route) => route.fulfill({ status: 500 });
     await page.route("**/excerpts", rejectSave, { times: 1 });
     await page.clock.install();
@@ -457,7 +459,7 @@ for (const width of [320, 390, 1280]) {
     );
     await page.getByRole("button", { name: "Save excerpt" }).click();
 
-    const status = page.getByRole("status").filter({
+    const status = toolbarFeedback(page).filter({
       hasText: "Select text in a numbered block to save an excerpt.",
     });
     const order = page.getByRole("navigation", { name: "Reading order" });
@@ -522,7 +524,13 @@ for (const dismissal of [
       await expect(saveFeedback(page)).toHaveText("Already saved.");
     } else {
       await release();
-      if (dismissal === "Excerpts") await page.keyboard.press("Escape");
+      if (dismissal === "Excerpts") {
+        const dialog = page.getByRole("dialog", { name: "Excerpts" });
+        expect(
+          await dialog.getByText("Excerpt saved.", { exact: true }).count(),
+        ).toBe(0);
+        await page.keyboard.press("Escape");
+      }
       expect(await saveFeedback(page).count()).toBe(0);
     }
   });
@@ -562,7 +570,7 @@ for (const scope of ["account", "book"] as const) {
 
     await openExcerpt(page, text);
     await expect.poll(() => visibleHighlight(page)).toBe(text);
-    const feedback = page.locator(".reading-excerpt-status");
+    const feedback = toolbarFeedback(page);
     await page.getByRole("button", { name: "Save excerpt" }).click();
     await expect(feedback).toContainText("Select text");
 
