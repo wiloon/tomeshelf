@@ -16,7 +16,7 @@ We use Readium's parts wherever they don't force an iframe: go-toolkit, RWPM, an
 
 ## Consequences
 
-- We pin go-toolkit at v0.18.0, which supports the `readium_nocloud` build tag to omit S3 and Google Cloud Storage support and their SDKs. [Issue #15](https://github.com/wiloon/tomeshelf/issues/15) evaluates the tag for Tomeshelf builds. go-toolkit is pre-1.0, so its API may change between releases.
+- We pin go-toolkit at v0.18.0. Tomeshelf's Task and ko builds use `readium_nocloud` to omit the toolkit's S3 and Google Cloud Storage support and their SDKs. The server Streamer opens local EPUBs. go-toolkit is pre-1.0, so its API may change between releases.
 - A reading-order document can hold several chapters (Gutenberg's file holds about seven), so the Navigator's unit is the document, not the chapter (ADR-0005).
 
 ## Revisions

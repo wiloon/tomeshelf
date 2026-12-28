@@ -2,6 +2,7 @@ version: "3"
 
 vars:
   BIN: bin/tomeshelf
+  GO_BUILD_TAGS: readium_nocloud
 
 tasks:
   web:install:
@@ -25,7 +26,7 @@ tasks:
     desc: Build the browser app, then the tomeshelf binary.
     cmds:
       - task: build:web
-      - go build -o {{.BIN}} ./cmd/tomeshelf
+      - go build -o {{.BIN}} -tags={{.GO_BUILD_TAGS}} ./cmd/tomeshelf
 
   generate:
     desc: Regenerate the sqlc query code in internal/store/dbq from queries.sql and the migrations.
@@ -36,8 +37,8 @@ tasks:
     desc: Check Go formatting, vet and run the Go tests.
     cmds:
       - test -z "$(gofmt -l cmd internal scripts web)"
-      - go vet ./...
-      - go test ./...
+      - go vet -tags={{.GO_BUILD_TAGS}} ./...
+      - go test -tags={{.GO_BUILD_TAGS}} ./...
 
   test:web:
     desc: Run Vitest.

@@ -1,0 +1,4 @@
+builds:
+  - main: ./cmd/tomeshelf
+    env:
+      - GOFLAGS=-tags=readium_nocloud
