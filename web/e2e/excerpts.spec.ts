@@ -1,6 +1,8 @@
+import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
   article,
+  books,
   failDocument,
   openBook,
   saveSettings,
@@ -298,6 +300,77 @@ for (const width of [390, 1280]) {
       ).toBeVisible();
       await page.keyboard.press("Escape");
     }
+  });
+}
+
+for (const scope of ["account", "book"] as const) {
+  test(`keeps cached excerpts, feedback and highlight scoped when switching ${scope}`, async ({
+    page,
+  }) => {
+    let username = "reader";
+    if (scope === "account") {
+      await page.route("**/api/me", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), username },
+        });
+      });
+    }
+
+    const id = await openBook(page);
+    const endpoint = `/api/books/${id}/excerpts`;
+    const text = "Document One";
+    await seedExcerpt(page, endpoint, "one", text, 12);
+    if (scope === "book") {
+      await page.getByRole("link", { name: "My Bookshelf" }).click();
+      await page
+        .getByLabel("Import an EPUB")
+        .setInputFiles(path.join(books, "epub3.epub"));
+      await expect(page.getByRole("status")).toHaveText(
+        "Imported A Hand-Made EPUB 3.",
+      );
+      await page
+        .getByRole("link", { name: /A Hand-Made Reading Book/ })
+        .click();
+    }
+
+    await openExcerpt(page, text);
+    await expect.poll(() => visibleHighlight(page)).toBe(text);
+    const feedback = page.locator(".reading-excerpt-status");
+    await page.getByRole("button", { name: "Save excerpt" }).click();
+    await expect(feedback).toContainText("Select text");
+
+    const dialog = page.getByRole("dialog", { name: "Excerpts" });
+    await page.route("**/excerpts", async (route) => {
+      await expect(dialog.getByText("Loading excerpts…")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: text })).toHaveCount(0);
+      if (scope === "account") await route.fulfill({ json: [] });
+      else await route.continue();
+    });
+    if (scope === "account") {
+      username = "another-reader";
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(
+        page.getByRole("button", { name: username, exact: true }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
+    } else {
+      await page.getByRole("link", { name: "My Bookshelf" }).click();
+      const otherBook = page.getByRole("link", { name: /A Hand-Made EPUB 3/ });
+      const address = await otherBook.getAttribute("href");
+      await otherBook.click();
+      await expect(page).toHaveURL(`${address}/1`);
+    }
+
+    await expect(feedback).toBeHidden();
+    await expect
+      .poll(() => page.evaluate(() => CSS.highlights.has("tomeshelf-excerpt")))
+      .toBe(false);
+    await excerptsButton(page).click();
+    await expect(dialog.getByText("No saved excerpts.")).toBeVisible();
   });
 }
 
