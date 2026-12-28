@@ -331,6 +331,39 @@ func TestHistoryRetentionAPI(t *testing.T) {
 	requireStatus(t, e.postHistory(t, id, c, historyBody("tab", 1, href, 0.25, "scroll")), http.StatusNoContent)
 	requireStatus(t, e.postHistory(t, id, c, historyBody("tab", 2, href, 0.5, "scroll")), http.StatusNoContent)
 	before := e.history(t, id, c)
+	path := historyPath(id) + "/retention"
+	head := jsonRequest(http.MethodHead, path, "")
+	head.AddCookie(c)
+	headResponse := e.do(t, head)
+	requireStatus(t, headResponse, http.StatusOK)
+	if got := headResponse.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("retention HEAD Cache-Control = %q", got)
+	}
+	mismatch := e.get(t, path+"?expectedAccount=other", c)
+	requireStatus(t, mismatch, http.StatusForbidden)
+	var rejected map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body(t, mismatch)), &rejected); err != nil ||
+		rejected["error"] == nil || rejected["limit"] != nil {
+		t.Fatalf("mismatched retention returned %v, want an error without a limit", rejected)
+	}
+	if got := mismatch.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("mismatched retention Cache-Control = %q", got)
+	}
+	account := me(t, e, c)
+	matching := e.get(t, path+"?expectedAccount="+account, c)
+	requireStatus(t, matching, http.StatusOK)
+	if got := matching.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("matching retention Cache-Control = %q", got)
+	}
+	want := fmt.Sprintf(`{"limit":1000,"account":%q}`, account)
+	if got := strings.TrimSpace(body(t, matching)); got != want {
+		t.Fatalf("guarded retention response = %s, want %s", got, want)
+	}
+	requireJSONError(t, e.putHistoryRetention(t, id, c, `{"limit":1,"expectedAccount":"other"}`), http.StatusForbidden)
+	e.requireHistoryRetention(t, id, c, 1000)
+	if got := e.history(t, id, c); !reflect.DeepEqual(got, before) {
+		t.Fatalf("mismatched account changed history to %+v", got)
+	}
 	for _, invalid := range []string{
 		`{}`, `null`, `[]`, `{"limit":null}`, `{"limit":1.5}`, `{"limit":"1"}`,
 		`{"limit":0}`, `{"limit":1001}`, `{"limit":1`, `{"limit":1} null`, `{"limit":1} {}`,
@@ -343,6 +376,6 @@ func TestHistoryRetentionAPI(t *testing.T) {
 			}
 		})
 	}
-	requireStatus(t, e.putHistoryRetention(t, id, c, `{"limit":1}`), http.StatusNoContent)
+	requireStatus(t, e.putHistoryRetention(t, id, c, fmt.Sprintf(`{"limit":1,"expectedAccount":%q}`, account)), http.StatusNoContent)
 	e.requireHistoryRetention(t, id, c, 1)
 }

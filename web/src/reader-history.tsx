@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -22,6 +27,15 @@ type Entry = Point & {
   source: HistorySource;
 };
 type Path = { points: Point[]; cursor: number; seeded: boolean };
+const retentionURL = (bookId: string) => `${historyURL(bookId)}/retention`;
+function isHistoryLimit(limit: unknown): limit is number {
+  return (
+    typeof limit === "number" &&
+    Number.isInteger(limit) &&
+    limit >= 1 &&
+    limit <= 1000
+  );
+}
 
 function join(points: Point[], locator: Locator): Point[] {
   const last = points.at(-1);
@@ -38,12 +52,26 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
     [account, bookId],
   );
   const active = useRef<typeof scope | undefined>(scope);
+  const revision = useRef(0);
+  const reconcileRetention = useRef<typeof scope | undefined>(undefined);
   useLayoutEffect(() => {
     active.current = scope;
     return () => {
       active.current = undefined;
     };
   }, [scope]);
+  const retentionKey = ["history-retention", account, bookId] as const;
+  const mutationKey = ["save-history-retention", account, bookId] as const;
+  const saving = useIsMutating({ mutationKey, exact: true }) > 0;
+  function isCurrent() {
+    const me = client.getQueryState(identityQuery.queryKey);
+    return (
+      account !== undefined &&
+      active.current === scope &&
+      me?.status === "success" &&
+      historyAccount(me.data) === account
+    );
+  }
   const query = useQuery({
     queryKey: scope,
     enabled: Boolean(account),
@@ -58,6 +86,28 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
       if (!res.ok) throw new Error("Could not load location history.");
       const entries: Entry[] = await res.json();
       return entries.sort((a, b) => b.writeOrder - a.writeOrder);
+    },
+  });
+  const save = useMutation({
+    mutationKey,
+    async mutationFn({ limit }: { limit: number; scope: typeof scope }) {
+      const res = await fetch(retentionURL(bookId), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ limit, expectedAccount: account }),
+        redirect: "manual",
+      });
+      if (res.status !== 204)
+        throw new Error("Could not save the history limit.");
+      if (isCurrent()) {
+        revision.current++;
+        reconcileRetention.current = scope;
+      }
+      // Reset cancels reads started before pruning and removes their cached rows.
+      void client.resetQueries({ queryKey: scope, exact: true });
+      await client.cancelQueries({ queryKey: retentionKey, exact: true });
+      if (isCurrent()) client.setQueryData(retentionKey, limit);
+      else void client.resetQueries({ queryKey: retentionKey, exact: true });
     },
   });
   useEffect(
@@ -75,6 +125,8 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
   const hasPath = path !== undefined;
   useLayoutEffect(() => {
     if (!hasPath || !rows) return;
+    const pruned = reconcileRetention.current === scope;
+    if (pruned) reconcileRetention.current = undefined;
     setSaved((previous) => {
       if (previous?.scope !== scope) return previous;
       const { points, cursor, seeded } = previous;
@@ -92,8 +144,10 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
       // Refresh removes evicted targets without incorporating new rows into
       // this path. An evicted current row becomes a tab-local viewing point.
       const retained = new Set(rows.map((row) => row.writeOrder));
-      const keep = ({ writeOrder }: Point) =>
-        writeOrder === undefined || retained.has(writeOrder);
+      const keep = ({ locator, writeOrder }: Point) =>
+        writeOrder === undefined
+          ? !pruned || rows.some((row) => sameLocation(row.locator, locator))
+          : retained.has(writeOrder);
       const before = points.slice(0, cursor).filter(keep);
       const current = points[cursor];
       const after = points.slice(cursor + 1).filter(keep);
@@ -133,16 +187,17 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
   );
 
   function placement(point: Point, selected: boolean) {
+    const started = revision.current;
     return {
       valid: () => {
-        const me = client.getQueryState(identityQuery.queryKey);
         const latest = client.getQueryData<Entry[] | null>(scope);
         return (
-          active.current === scope &&
-          me?.status === "success" &&
-          historyAccount(me.data) === account &&
+          isCurrent() &&
+          started === revision.current &&
+          !client.isMutating({ mutationKey, exact: true }) &&
+          !!latest &&
           (point.writeOrder === undefined ||
-            latest?.some((row) => row.writeOrder === point.writeOrder) === true)
+            latest.some((row) => row.writeOrder === point.writeOrder))
         );
       },
       commit(locator: Locator) {
@@ -172,9 +227,126 @@ export function useReaderHistory(bookId: string, account: string | undefined) {
     settled,
     placement,
     query,
+    retentionKey,
+    saving,
+    saveFailed: save.variables?.scope === scope && save.isError,
+    savedLimit: save.variables?.scope === scope && save.isSuccess,
+    saveLimit(limit: number) {
+      const loaded = client.getQueryState<number>(retentionKey);
+      if (
+        isCurrent() &&
+        loaded?.status === "success" &&
+        limit !== loaded.data &&
+        !client.isMutating({ mutationKey, exact: true })
+      ) {
+        save.mutate({ limit, scope });
+      }
+    },
     back: path?.points[path.cursor - 1],
     forward: path?.points[path.cursor + 1],
   };
+}
+
+function HistoryLimit({
+  history,
+}: {
+  history: ReturnType<typeof useReaderHistory>;
+}) {
+  const query = useQuery({
+    queryKey: history.retentionKey,
+    retry: false,
+    async queryFn({ queryKey: [, account, bookId], signal }) {
+      const params = new URLSearchParams({ expectedAccount: account ?? "" });
+      const res = await fetch(`${retentionURL(bookId)}?${params}`, {
+        signal,
+        redirect: "manual",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const { account: validated, limit } = await res.json();
+        if (account && validated === account && isHistoryLimit(limit))
+          return limit;
+      }
+      throw new Error("Could not load the history limit.");
+    },
+  });
+  const [draft, setDraft] = useState<{ base: number; text: string }>();
+  const [confirmation, setConfirmation] = useState<number>();
+  const confirming = confirmation !== undefined;
+  const limit = query.data;
+  const text = draft && draft.base === limit ? draft.text : String(limit ?? "");
+  const count = Number(text);
+  const valid = /^\d+$/.test(text) && isHistoryLimit(count);
+
+  if (query.isError)
+    return <p role="status">Could not load the history limit.</p>;
+  if (limit === undefined) return <p role="status">Loading history limit…</p>;
+  return (
+    <form
+      className="mt-3 border-b border-current/20 pb-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid && count !== limit && !history.saving) setConfirmation(count);
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1">
+          History limit
+          <input
+            className="w-28 rounded border px-2 py-1"
+            type="number"
+            min="1"
+            max="1000"
+            required
+            value={text}
+            disabled={confirming || history.saving}
+            onChange={(event) =>
+              setDraft({ base: limit, text: event.target.value })
+            }
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded border px-2 py-1 disabled:opacity-50"
+          disabled={!valid || count === limit || confirming || history.saving}
+        >
+          Save limit
+        </button>
+      </div>
+      <p className="mt-1 text-sm">Enter a whole number from 1 to 1000.</p>
+      {confirmation !== undefined && (
+        <div className="mt-2 rounded border p-2">
+          <p>
+            The oldest entries beyond {confirmation} are removed immediately.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-3">
+            <button
+              type="button"
+              className="rounded border px-2 py-1"
+              disabled={confirmation === limit || history.saving}
+              onClick={() => {
+                setConfirmation(undefined);
+                history.saveLimit(confirmation);
+              }}
+            >
+              Confirm save
+            </button>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setConfirmation(undefined)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {history.saving && <p role="status">Saving history limit…</p>}
+      {history.saveFailed && (
+        <p role="status">Could not save the history limit.</p>
+      )}
+    </form>
+  );
 }
 
 const sources: Record<HistorySource, string> = {
@@ -194,7 +366,9 @@ export function ReaderHistory({
   label: (href: string) => string;
   go: (point: Point, selected: boolean) => boolean;
 }) {
-  const { query, back, forward } = history;
+  const { query, back, forward, saving, savedLimit } = history;
+  const refreshing = savedLimit && query.data == null && query.isFetching;
+  const refreshFailed = savedLimit && query.data == null && !query.isFetching;
   const dialog = useRef<HTMLDialogElement>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -221,7 +395,7 @@ export function ReaderHistory({
     <button
       type="button"
       className="reading-toolbar-control"
-      disabled={!point || !query.data}
+      disabled={!point || !query.data || saving}
       aria-label={`Location ${direction}`}
       title={`Location ${direction}`}
       onClick={() => point && choose(point)}
@@ -285,11 +459,32 @@ export function ReaderHistory({
               Close
             </button>
           </div>
-          {query.isPending && <p role="status">Loading location history…</p>}
-          {query.isError && (
+          {open && <HistoryLimit history={history} />}
+          {savedLimit && (
+            <p role="status">
+              {refreshing
+                ? "History limit saved. Refreshing location history…"
+                : refreshFailed
+                  ? "History limit saved. Could not refresh location history."
+                  : "History limit saved."}
+            </p>
+          )}
+          {refreshFailed && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => void query.refetch()}
+            >
+              Retry history refresh
+            </button>
+          )}
+          {!savedLimit && query.isPending && (
+            <p role="status">Loading location history…</p>
+          )}
+          {!refreshFailed && query.isError && (
             <p role="status">Could not load location history.</p>
           )}
-          {query.data === null && (
+          {!refreshFailed && query.data === null && (
             <p role="status">Location history is unavailable.</p>
           )}
           {query.isSuccess && query.data?.length === 0 && (
@@ -304,6 +499,7 @@ export function ReaderHistory({
                   <li key={entry.writeOrder}>
                     <button
                       type="button"
+                      disabled={saving}
                       className="block w-full text-start wrap-anywhere underline"
                       onClick={() => choose(entry, true)}
                     >

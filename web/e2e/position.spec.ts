@@ -145,12 +145,12 @@ test("location history skips an older provider and still saves resume", async ({
   });
   await setUp(page, "scroll");
   await importChapters(page);
-  const id = await openFromLibrary(page);
   const requests: string[] = [];
   page.on("request", (req) => {
-    if (new URL(req.url()).pathname.endsWith("/history"))
+    if (/\/history(?:\/retention)?$/.test(new URL(req.url()).pathname))
       requests.push(req.url());
   });
+  const id = await openFromLibrary(page);
   await expect(
     page.getByRole("button", { name: "Location history" }),
   ).toHaveCount(0);
@@ -180,8 +180,12 @@ test("location history restores marked documents and the reloaded viewing endpoi
   const position = `/api/books/${id}/position`;
   const resume = await (await page.request.get(position)).json();
   const history = `/api/books/${id}/history`;
+  const retention = `${history}/retention`;
+  expect(
+    (await page.request.put(retention, { data: { limit: 2 } })).status(),
+  ).toBe(204);
   const block = '[data-tomeshelf-block="82"]';
-  for (const [i, href] of [first, second].entries()) {
+  async function appendFixture(i: number, href: string) {
     const response = await page.request.post(history, {
       data: {
         href,
@@ -203,6 +207,8 @@ test("location history restores marked documents and the reloaded viewing endpoi
     });
     expect(response.status()).toBe(204);
   }
+  await appendFixture(0, first);
+  await appendFixture(1, second);
   await link.click();
   await expect(article(page)).toContainText("Document One");
   const back = page.getByRole("button", { name: "Location Back" });
@@ -236,13 +242,26 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await expect(article(page)).toContainText("Document Two");
   await forward.click();
   await expect(article(page)).toContainText("Document One");
-  const before = await historyEntries(page, id);
-  const retention = await page.request.put(`${history}/retention`, {
-    data: { limit: 1 },
-  });
-  expect(retention.status()).toBe(204);
   await trigger.click();
-  await expect(rows).toHaveCount(1);
+  const limit = dialog.getByRole("spinbutton", { name: "History limit" });
+  await expect(limit).toHaveValue("2");
+  expect(
+    (await page.request.put(retention, { data: { limit: 4 } })).status(),
+  ).toBe(204);
+  await appendFixture(2, first);
+  await appendFixture(3, second);
+  const before = await historyEntries(page, id);
+  expect(before).toHaveLength(4);
+  await limit.fill("3");
+  await dialog.getByRole("button", { name: "Save limit" }).click();
+  await expect(
+    dialog.getByText("The oldest entries beyond 3 are removed immediately.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Confirm save" }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(dialog.getByText("History limit saved.")).toBeVisible();
   await page.keyboard.press("Escape");
   await back.click();
   await expect(article(page)).toContainText("Document Two");
@@ -250,11 +269,11 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await forward.click();
   await expect(article(page)).toContainText("Document One");
   await trigger.click();
-  await rows.first().getByRole("button").click();
+  await rows.last().getByRole("button").click();
   await expect(article(page)).toContainText("Document Two");
   await expect(back).toBeDisabled();
   await expect(forward).toBeDisabled();
-  expect(await historyEntries(page, id)).toEqual(before.slice(0, 1));
+  expect(await historyEntries(page, id)).toEqual(before.slice(0, 3));
   expect(await (await page.request.get(position)).json()).toEqual(resume);
 });
 
