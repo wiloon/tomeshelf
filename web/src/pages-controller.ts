@@ -585,10 +585,10 @@ export function attachPagesController(
   };
 
   const go = (direction: Turn): boolean => {
-    options.beforeTurn?.();
     // A scroll the reader did not make comes first: re-showing the old
     // spread start for a new width would undo it.
     settle();
+    options.beforeTurn?.();
     ensureMeasured();
     const clickedBefore = clickedKey;
     clickedKey = null;

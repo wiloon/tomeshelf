@@ -2665,17 +2665,20 @@ for (const outcome of ["cancel", "invalid", "timeout", "turn"] as const) {
       });
     }
     if (outcome === "turn") {
+      const revealed = await left();
       await page
         .getByRole("navigation", { name: "Reading order" })
         .getByRole("button", { name: "Next" })
         .click();
       await expect.poll(() => puts.length).toBe(1);
+      const afterTurn = await left();
+      expect(afterTurn).toBeGreaterThan(revealed);
       await finishLocate(page, "cancel", ack);
       await finishLocate(page, "complete", { ...ack, block: 16, offset: 0 });
       await expect
         .poll(() => historyEntries(page, id))
         .toMatchObject([{ source: "page-turn" }]);
-      expect(await left()).toBeGreaterThan(before);
+      expect(await left()).toBe(afterTurn);
     } else {
       await expect.poll(left, { timeout: 7000 }).toBe(before);
       expect(await historyEntries(page, id)).toEqual([]);
@@ -2699,11 +2702,14 @@ test("extension Locate yields to ordinary wheel scrolling", async ({
     .locator('[data-tomeshelf-block="16"]')
     .evaluate((el) => el.scrollIntoView());
   await settleFrames(page);
+  const revealed = await page.evaluate(() => window.scrollY);
   await page.mouse.move(400, 300);
   await page.mouse.wheel(0, 350);
   await expect.poll(() => puts.length).toBe(1);
   const afterWheel = await page.evaluate(() => window.scrollY);
+  expect(afterWheel).toBeGreaterThan(revealed);
   await finishLocate(page, "cancel", ack);
+  await finishLocate(page, "complete", { ...ack, block: 16, offset: 0 });
   await expect
     .poll(() => historyEntries(page, id))
     .toMatchObject([{ source: "scroll" }]);

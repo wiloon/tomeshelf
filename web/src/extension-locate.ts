@@ -113,7 +113,7 @@ export function attachExtensionLocate(
     // Interrupt before the browser scrolls. A scroll event alone cannot
     // distinguish native scrolling from an extension's reveal.
     const scrollInput = (event: Event) => {
-      if (event.isTrusted && !event.defaultPrevented) end("cancel");
+      if (event.isTrusted && !event.defaultPrevented) end("discard");
     };
     window.addEventListener("wheel", scrollInput, {
       ...options,

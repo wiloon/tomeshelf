@@ -364,7 +364,7 @@ function BookDocument({
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
-      beforeTurn: () => locateRef.current?.end("cancel"),
+      beforeTurn: () => locateRef.current?.end("discard"),
       onMove: (move) => {
         if (!active) return;
         if (move.source === "click") locateRef.current?.end("discard");
@@ -953,7 +953,7 @@ function BookReader() {
     null,
   );
   const flushNavigation = useCallback(() => {
-    locateRef.current?.end("cancel");
+    locateRef.current?.end("discard");
     flushDeparting();
   }, [flushDeparting]);
   const beginJump = useCallback(
