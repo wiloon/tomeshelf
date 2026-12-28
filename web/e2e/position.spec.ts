@@ -424,13 +424,18 @@ test("the same resume URL restores the latest book and Locator without saving", 
   await saveAndResume("Document Two");
 });
 
-async function saveResumeFixture(page: Page, id: string, href: string) {
+async function saveResumeFixture(
+  page: Page,
+  id: string,
+  href: string,
+  progression = 0.5,
+) {
   const saved = await page.request.put(`/api/books/${id}/position`, {
     data: {
       tabId: "resume-fixture",
       sequence: 1,
       href,
-      locations: { progression: 0.5 },
+      locations: { progression },
     },
   });
   expect(saved.status()).toBe(204);
@@ -2454,4 +2459,276 @@ test("a repeated quote resumes at the spread start Next showed", async ({
       })
       .toBe(moved);
   }
+});
+
+async function beginLocate(page: Page) {
+  await expect(article(page)).toHaveAttribute("data-tomeshelf-locate", "1");
+  const begin = () =>
+    article(page).evaluate((el) => {
+      let ack: object | null = null;
+      const receive = (event: Event) => {
+        ack = (event as CustomEvent).detail;
+      };
+      el.addEventListener("tomeshelf:locate-ack", receive);
+      el.dispatchEvent(
+        new CustomEvent("tomeshelf:locate-begin", {
+          detail: {
+            requestId: crypto.randomUUID(),
+            render: Number(el.getAttribute("data-tomeshelf-render")),
+          },
+        }),
+      );
+      el.removeEventListener("tomeshelf:locate-ack", receive);
+      return ack;
+    });
+  const result: { ack?: object } = {};
+  await expect
+    .poll(async () => (result.ack = (await begin()) ?? undefined))
+    .toBeDefined();
+  if (!result.ack) throw new Error("Locate begin was not acknowledged");
+  return result.ack;
+}
+
+function finishLocate(
+  page: Page,
+  action: "complete" | "cancel",
+  detail: object,
+) {
+  return article(page).evaluate(
+    (el, { action, detail }) =>
+      el.dispatchEvent(
+        new CustomEvent(`tomeshelf:locate-${action}`, { detail }),
+      ),
+    { action, detail },
+  );
+}
+
+async function firstCharacterBox(
+  block: import("@playwright/test").Locator,
+): Promise<{ top: number; bottom: number }> {
+  return block.evaluate((block) => {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode();
+    if (!text) throw new Error("Expected a text character");
+    const range = new Range();
+    range.setStart(text, 0);
+    range.setEnd(text, 1);
+    return range.getBoundingClientRect().toJSON();
+  });
+}
+
+for (const layout of ["pages", "scroll"] as const) {
+  test(`extension Locate commits a settled temporary position in ${layout}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 640 });
+    await setUp(page, layout);
+    await importChapters(page);
+    const link = page.getByRole("link", { name: new RegExp(chapters) });
+    const id = (await link.getAttribute("href"))?.split("/")[2] ?? "";
+    const position = `/api/books/${id}/position`;
+    await saveResumeFixture(page, id, "OEBPS/text/book.xhtml", 0);
+    const resume = await (await page.request.get(position)).json();
+    await openFromLibrary(page);
+    const puts = positionPuts(page);
+    const ack = await beginLocate(page);
+    const target = article(page).locator('[data-tomeshelf-block="16"]');
+    await expect(target).toHaveText("CHAPTER III.");
+    await target.evaluate((el) =>
+      el.scrollIntoView({ block: "start", inline: "start" }),
+    );
+    // Let ordinary scroll capture, delayed pages alignment and resume debounce elapse.
+    await page.waitForTimeout(750);
+    expect(await historyEntries(page, id)).toEqual([]);
+    expect(puts).toHaveLength(0);
+    const complete = (block: number, offset: number) =>
+      finishLocate(page, "complete", { ...ack, block, offset });
+    const checkMark = async (selector: string) => {
+      const mark = page.locator("[data-tomeshelf-reading-mark]");
+      await expect(mark.locator("polygon")).toHaveCSS("fill", "none");
+      await expect
+        .poll(async () => {
+          const line = await firstCharacterBox(article(page).locator(selector));
+          const arrow = await mark.boundingBox();
+          const middle = arrow ? arrow.y + arrow.height / 2 : -1;
+          return middle >= line.top && middle <= line.bottom;
+        })
+        .toBe(true);
+    };
+    await complete(16, 0);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    const anchor = {
+      cssSelector: '[data-tomeshelf-block="16"]',
+      characterOffset: 0,
+    };
+    const selected =
+      layout === "pages" ? { clicked: anchor } : { locations: anchor };
+    await expect
+      .poll(() => historyEntries(page, id))
+      .toMatchObject([
+        {
+          source: "jump-arrival",
+          locator: { href: "OEBPS/text/book.xhtml", ...selected },
+        },
+        {
+          source: "jump-departure",
+          locator: {
+            locations: {
+              cssSelector: '[data-tomeshelf-block="1"]',
+              characterOffset: 0,
+            },
+          },
+        },
+      ]);
+    if (layout === "pages") {
+      await checkMark(anchor.cssSelector);
+      const sameSpread = await beginLocate(page);
+      const shown = await article(page).evaluate((el) => el.scrollLeft);
+      await finishLocate(page, "complete", {
+        ...sameSpread,
+        block: 17,
+        offset: 0,
+      });
+      await checkMark('[data-tomeshelf-block="17"]');
+      expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(shown);
+      await expect
+        .poll(() => historyEntries(page, id))
+        .toMatchObject([
+          {
+            source: "jump-arrival",
+            locator: {
+              clicked: {
+                cssSelector: '[data-tomeshelf-block="17"]',
+                characterOffset: 0,
+              },
+            },
+          },
+          { source: "jump-arrival", locator: { clicked: anchor } },
+          { source: "jump-departure" },
+        ]);
+    }
+
+    const history = await historyEntries(page, id);
+    const noOp = await beginLocate(page);
+    await finishLocate(page, "complete", {
+      ...noOp,
+      block: layout === "pages" ? 17 : 16,
+      offset: 0,
+    });
+    await page.reload();
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    if (layout === "pages") await checkMark('[data-tomeshelf-block="17"]');
+    else
+      await expect
+        .poll(async () => Math.abs((await firstCharacterBox(target)).top))
+        .toBeLessThan(1);
+    await page.getByRole("link", { name: "My Bookshelf" }).click();
+    await openFromLibrary(page);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeHidden();
+    expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(0);
+    expect(
+      (await firstCharacterBox(article(page).locator("h1"))).top,
+    ).toBeGreaterThanOrEqual(0);
+    expect(await (await page.request.get(position)).json()).toEqual(resume);
+    expect(puts).toHaveLength(0);
+    expect(await historyEntries(page, id)).toEqual(history);
+  });
+}
+
+for (const [layout, outcome] of [
+  ["pages", "cancel"],
+  ["pages", "invalid"],
+  ["pages", "timeout"],
+  ["pages", "turn"],
+  ["scroll", "cancel"],
+  ["scroll", "invalid"],
+  ["scroll", "timeout"],
+] as const) {
+  test(`extension Locate leaves ${layout} in the expected place after ${outcome}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 640 });
+    await setUp(page, layout);
+    await importChapters(page);
+    const id = await openFromLibrary(page);
+    const puts = positionPuts(page);
+    const ack = await beginLocate(page);
+    const scroll = () =>
+      layout === "pages"
+        ? article(page).evaluate((el) => el.scrollLeft)
+        : page.evaluate(() => window.scrollY);
+    const before = await scroll();
+    await article(page)
+      .locator('[data-tomeshelf-block="16"]')
+      .evaluate((el) => el.scrollIntoView());
+    await expect.poll(scroll).toBeGreaterThan(before);
+    if (outcome === "cancel" || outcome === "invalid") {
+      await finishLocate(page, outcome === "cancel" ? "cancel" : "complete", {
+        ...ack,
+        block: 16,
+        offset: 99,
+      });
+    }
+    if (outcome === "turn") {
+      const revealed = await scroll();
+      await page
+        .getByRole("navigation", { name: "Reading order" })
+        .getByRole("button", { name: "Next" })
+        .click();
+      await expect.poll(() => puts.length).toBe(1);
+      const afterTurn = await scroll();
+      expect(afterTurn).toBeGreaterThan(revealed);
+      await finishLocate(page, "cancel", ack);
+      await finishLocate(page, "complete", { ...ack, block: 16, offset: 0 });
+      await expect
+        .poll(() => historyEntries(page, id))
+        .toMatchObject([{ source: "page-turn" }]);
+      expect(await scroll()).toBe(afterTurn);
+    } else {
+      await expect.poll(scroll, { timeout: 7000 }).toBe(before);
+      // Leave time for scroll history and any debounced position save.
+      await page.waitForTimeout(750);
+      expect(await scroll()).toBe(before);
+      expect(await historyEntries(page, id)).toEqual([]);
+      expect(puts).toHaveLength(0);
+    }
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeHidden();
+  });
+}
+
+test("extension Locate yields to ordinary wheel scrolling", async ({
+  page,
+}) => {
+  await setUp(page, "scroll");
+  await importChapters(page);
+  const id = await openFromLibrary(page);
+  const puts = positionPuts(page);
+  const ack = await beginLocate(page);
+  await article(page)
+    .locator('[data-tomeshelf-block="16"]')
+    .evaluate((el) => el.scrollIntoView());
+  await settleFrames(page);
+  const revealed = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(400, 300);
+  await page.mouse.wheel(0, 350);
+  await expect.poll(() => puts.length).toBe(1);
+  const afterWheel = await page.evaluate(() => window.scrollY);
+  expect(afterWheel).toBeGreaterThan(revealed);
+  await finishLocate(page, "cancel", ack);
+  await finishLocate(page, "complete", { ...ack, block: 16, offset: 0 });
+  await expect
+    .poll(() => historyEntries(page, id))
+    .toMatchObject([{ source: "scroll" }]);
+  expect(await page.evaluate(() => window.scrollY)).toBe(afterWheel);
+  await expect(
+    page.getByText("Temporary navigation", { exact: true }),
+  ).toBeHidden();
 });

@@ -188,6 +188,64 @@ test("reading pages carry the generator and book meta tags, updated on every mov
   await expect(meta(page, "tomeshelf:restores-position")).toHaveCount(1);
 });
 
+test("extension Locate advertises the live render without changing the reading contract", async ({
+  page,
+}) => {
+  await setUp(page);
+  await importBook(page, "chapters.epub", chapters);
+  const bookId = await chooseBook(page, chapters, "CHAPTER I.");
+  const content = article(page);
+  await expect(content).toHaveAttribute("data-tomeshelf-locate", "1");
+  const readRender = async () =>
+    Number(await content.getAttribute("data-tomeshelf-render"));
+  const begin = (render: number, requestId: string) =>
+    content.evaluate(
+      (el, detail) => {
+        let ack: object | null = null;
+        const record = (event: Event) => {
+          ack = (event as CustomEvent).detail;
+        };
+        el.addEventListener("tomeshelf:locate-ack", record);
+        el.dispatchEvent(new CustomEvent("tomeshelf:locate-begin", { detail }));
+        el.removeEventListener("tomeshelf:locate-ack", record);
+        return ack;
+      },
+      { requestId, render },
+    );
+  const first = await readRender();
+  const previous: { ack?: object } = {};
+  await expect
+    .poll(
+      async () => (previous.ack = (await begin(first, "first")) ?? undefined),
+    )
+    .toMatchObject({ bookId, document: 1 });
+  await nextDocument(page);
+  await expect(content).toContainText("A short note.");
+  const render = await readRender();
+  expect(render).not.toBe(first);
+  expect(await begin(first, "stale")).toBeNull();
+  await expect
+    .poll(() => begin(render, "current"))
+    .toMatchObject({
+      requestId: "current",
+      bookId,
+      document: 2,
+      render,
+      token: expect.any(Number),
+    });
+  await content.evaluate(
+    (el, ack) =>
+      el.dispatchEvent(
+        new CustomEvent("tomeshelf:locate-complete", {
+          detail: { ...ack, block: 1, offset: 0 },
+        }),
+      ),
+    previous.ack,
+  );
+  expect(await begin(render, "busy")).toBeNull();
+  expect(await containers(page)).toEqual(inMainDom);
+});
+
 test("one article holds the text in the main DOM, with blocks numbered per document", async ({
   page,
 }) => {

@@ -597,3 +597,70 @@ test("pages turns complete at the next document's start and the previous documen
     complete("turn", read(1), { direction: "previous", at: "end" }),
   );
 });
+
+test.each(["cancel", "invalid offset", "stale identity", "navigation"])(
+  "extension Locate releases its acknowledgement after %s",
+  async (outcome) => {
+    open("scroll");
+    await screen.findByText("Document One");
+    const liveArticle = () => {
+      const live = document.getElementById("tomeshelf-content");
+      if (!live) throw new Error("Expected a reading article");
+      return live;
+    };
+    let article = liveArticle();
+    const send = (action: string, detail: object) =>
+      fireEvent(
+        article,
+        new CustomEvent(`tomeshelf:locate-${action}`, { detail }),
+      );
+    const ack = vi.fn();
+    const receive = (event: Event) => ack((event as CustomEvent).detail);
+    article.addEventListener("tomeshelf:locate-ack", receive);
+    const begin = (requestId: string) =>
+      send("begin", {
+        requestId,
+        render: Number(article.dataset.tomeshelfRender),
+      });
+
+    await waitFor(() => {
+      expect(article.dataset.tomeshelfLocate).toBe("1");
+      begin("first");
+      expect(ack).toHaveBeenCalledTimes(1);
+    });
+    const first = ack.mock.calls[0][0];
+    expect(first).toMatchObject({
+      requestId: "first",
+      bookId: book,
+      document: 1,
+    });
+    begin("busy");
+    expect(ack).toHaveBeenCalledTimes(1);
+
+    if (outcome === "cancel") send("cancel", first);
+    if (outcome === "invalid offset")
+      send("complete", { ...first, block: 1, offset: 12 });
+    if (outcome === "stale identity") {
+      send("cancel", { ...first, document: 2 });
+      send("complete", { ...first, render: -1, block: 1, offset: 0 });
+      begin("still busy");
+      expect(ack).toHaveBeenCalledTimes(1);
+      send("cancel", first);
+    }
+    if (outcome === "navigation") {
+      fireEvent.click(order("Next"));
+      await screen.findByText("Document Two");
+      article = liveArticle();
+      article.addEventListener("tomeshelf:locate-ack", receive);
+      expect(Number(article.dataset.tomeshelfRender)).not.toBe(first.render);
+      send("complete", { ...first, block: 1, offset: 0 });
+    }
+
+    await waitFor(() => {
+      begin("second");
+      expect(ack).toHaveBeenCalledTimes(2);
+    });
+    expect(ack.mock.calls[1][0].token).not.toBe(first.token);
+    expect(screen.queryByText("Temporary navigation")).not.toBeInTheDocument();
+  },
+);

@@ -20,6 +20,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
+import { attachExtensionLocate, type BeginLocate } from "./extension-locate";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
@@ -177,6 +178,8 @@ function BookDocument({
   canNavigate,
   recoverDeparture,
   beginJump,
+  beginLocate,
+  locateRef,
   onMove,
   rememberView,
   onEdges,
@@ -199,6 +202,8 @@ function BookDocument({
   canNavigate: () => boolean;
   recoverDeparture: (token: number) => void;
   beginJump: (href: string, source: "link" | "contents") => void;
+  beginLocate: BeginLocate;
+  locateRef: RefObject<ReturnType<typeof attachExtensionLocate> | null>;
   onMove: (move: PagesMove) => () => void;
   rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
@@ -298,10 +303,24 @@ function BookDocument({
       kind = "address";
       return "unresolved";
     };
+    const exposeLocate = (controller: PagesController | null) => {
+      if (!atThisAddress) return;
+      const locate = attachExtensionLocate(
+        article,
+        bookId,
+        n,
+        controller,
+        beginLocate,
+      );
+      locateRef.current = locate;
+      return () => {
+        locate.dispose();
+        locateRef.current = null;
+      };
+    };
     if (layout !== "pages") {
       if (pending) {
         settle(restoreLocation());
-        return;
       } else {
         withoutCapture(() => {
           if (fragmentTarget) {
@@ -310,9 +329,9 @@ function BookDocument({
             window.scrollTo(0, 0);
           }
         });
+        settle(fragmentTarget ? "fragment" : "start");
       }
-      settle(fragmentTarget ? "fragment" : "start");
-      return;
+      return exposeLocate(null);
     }
 
     // Page numbers are read once a frame at most, after the spread settles.
@@ -345,8 +364,10 @@ function BookDocument({
       wheelTurnsPages: () => wheelTurnsPages.current,
       repeatedLines: () => repeatedLines.current,
       onExhausted: (direction) => onExhaustedRef.current(direction),
+      beforeTurn: () => locateRef.current?.end("discard"),
       onMove: (move) => {
         if (!active) return;
+        if (move.source === "click") locateRef.current?.end("discard");
         const finish = onMoveRef.current(move);
         const report = () => {
           if (!active) return;
@@ -381,6 +402,7 @@ function BookDocument({
       updateEdges();
     });
     settle(placed);
+    const disposeLocate = exposeLocate(controller);
 
     article.addEventListener("scroll", updateEdges, { passive: true });
     const onResize = () => controller.relayout();
@@ -403,6 +425,7 @@ function BookDocument({
     document.fonts.addEventListener("loadingdone", onFontsLoaded);
 
     return () => {
+      disposeLocate?.();
       article.removeEventListener("scroll", updateEdges);
       window.removeEventListener("resize", onResize);
       document.fonts.removeEventListener("loadingdone", onFontsLoaded);
@@ -423,6 +446,8 @@ function BookDocument({
     history,
     layout,
     pagesRef,
+    locateRef,
+    beginLocate,
     applyRestore,
     withoutCapture,
     markProgrammatic,
@@ -900,6 +925,7 @@ function BookReader() {
     reapplyLocator,
     recordMove,
     captureJump,
+    beginLocate,
     noteArrival,
     markProgrammatic,
     flushDeparting,
@@ -923,16 +949,23 @@ function BookReader() {
       return target >= 0 ? n - 1 - target : undefined;
     },
   });
+  const locateRef = useRef<ReturnType<typeof attachExtensionLocate> | null>(
+    null,
+  );
+  const flushNavigation = useCallback(() => {
+    locateRef.current?.end("discard");
+    flushDeparting();
+  }, [flushDeparting]);
   const beginJump = useCallback(
     (href: string, source: "link" | "contents") => {
-      flushDeparting();
+      flushNavigation();
       setNavigationIntent("move", href, {
         source,
         force: true,
         recordJump: captureJump(),
       });
     },
-    [captureJump, flushDeparting],
+    [captureJump, flushNavigation],
   );
   const rollback = useRef<{
     address: string;
@@ -1124,7 +1157,7 @@ function BookReader() {
   const onExhausted = (direction: Turn) => {
     if (!canNavigate()) return;
     if (direction === "next" && n < readingOrder.length) {
-      flushDeparting();
+      flushNavigation();
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n + 1}`,
@@ -1135,7 +1168,7 @@ function BookReader() {
         params: { id, n: String(n + 1) },
       });
     } else if (direction === "previous" && n > 1) {
-      flushDeparting();
+      flushNavigation();
       setNavigationIntent(
         "move",
         `/books/${encodeURIComponent(id)}/read/${n - 1}`,
@@ -1154,7 +1187,7 @@ function BookReader() {
     const index = documentIndex(location.resume.href);
     if (index < 0) return;
     const target = `/books/${encodeURIComponent(id)}/read/${index + 1}`;
-    flushDeparting();
+    flushNavigation();
     setNavigationIntent("move", target, {
       source: "return",
       force: true,
@@ -1224,7 +1257,7 @@ function BookReader() {
             to="/"
             className="reading-toolbar-control"
             aria-label="My Bookshelf"
-            onClick={() => flushDeparting()}
+            onClick={() => flushNavigation()}
           >
             <svg
               aria-hidden="true"
@@ -1360,6 +1393,8 @@ function BookReader() {
           canNavigate={canNavigate}
           recoverDeparture={recoverDeparture}
           beginJump={beginJump}
+          beginLocate={beginLocate}
+          locateRef={locateRef}
           onMove={(move) => {
             const direction =
               move.source === "page-turn" ? move.direction : undefined;
@@ -1402,6 +1437,7 @@ function BookReader() {
                 showDocument &&
                 getDeparture().address === window.location.href
               ) {
+                locateRef.current?.end("cancel");
                 navigateLocation({ kind: "promote" });
               }
             }}
@@ -1425,7 +1461,7 @@ function BookReader() {
           length={readingOrder.length}
           onNavigate={(href) => {
             if (!canNavigate()) return false;
-            flushDeparting();
+            flushNavigation();
             const target = readingNFromLocation(href);
             const direction =
               target !== null && target > n
