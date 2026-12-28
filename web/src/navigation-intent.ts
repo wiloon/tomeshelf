@@ -13,10 +13,14 @@ let pending: Pending | null = null;
 let tokenSeq = 0;
 
 export type NavigationSource =
-  "turn" | "contents" | "link" | "traversal" | "return" | "excerpt";
+  "turn" | "contents" | "link" | "traversal" | "return" | "excerpt" | "history";
 
 export type NavigationCancelReason =
-  "missing-fragment" | "failed-load" | "unresolved-locator" | "superseded";
+  | "missing-fragment"
+  | "failed-load"
+  | "unresolved-locator"
+  | "superseded"
+  | "account-changed";
 
 // The document a navigation addresses, plus the fragment or the start/end
 // the arrival has to reach. A turn that stays in the document names the
@@ -53,10 +57,16 @@ export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
   account: string;
 };
 
+type HistoryPlacement = {
+  valid: () => boolean;
+  commit: (locator: Locator) => void;
+};
+
 type Pending = NavigationCompletion & {
   token: number;
   locator?: Locator;
   excerpt?: ExcerptTarget;
+  history?: HistoryPlacement;
   recordJump?: (arrival: Locator) => void;
 };
 
@@ -153,6 +163,7 @@ export function setNavigationIntent(
     at?: "start" | "end";
     locator?: Locator;
     excerpt?: ExcerptTarget;
+    history?: HistoryPlacement;
     recordJump?: (arrival: Locator) => void;
   },
 ): number | null {
@@ -177,6 +188,7 @@ export function setNavigationIntent(
       },
       locator: opts.locator,
       excerpt: opts.excerpt,
+      history: opts.history,
       recordJump: opts.recordJump,
     };
     return token;
@@ -248,11 +260,14 @@ export function finishNavigationArrival(
   if (placement.fragment !== wanted) return;
   const expected = wanted ? "fragment" : current.destination.at;
   const failure =
-    expected === "locator" && placement.placed === "unresolved"
-      ? "unresolved-locator"
-      : wanted && (!placement.fragmentFound || placement.placed !== "fragment")
-        ? "missing-fragment"
-        : null;
+    current.history && !current.history.valid()
+      ? "account-changed"
+      : expected === "locator" && placement.placed === "unresolved"
+        ? "unresolved-locator"
+        : wanted &&
+            (!placement.fragmentFound || placement.placed !== "fragment")
+          ? "missing-fragment"
+          : null;
   if (!failure && placement.placed !== expected) return;
   pending = null;
   const completion = described(current);
@@ -260,7 +275,7 @@ export function finishNavigationArrival(
     emit({ outcome: "cancel", reason: failure, ...completion });
     return "cancel";
   }
-  onComplete?.(completion, current.recordJump);
+  onComplete?.(completion, current.history?.commit ?? current.recordJump);
   emit({ outcome: "complete", ...completion });
   return "complete";
 }

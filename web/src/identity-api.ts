@@ -15,6 +15,14 @@ export function excerptAccount(
     : undefined;
 }
 
+export function historyAccount(
+  identity: { username?: string; privateHistory?: boolean } | undefined,
+): string | undefined {
+  return identity?.privateHistory === true
+    ? identity.username || undefined
+    : undefined;
+}
+
 export const identityQuery = queryOptions({
   queryKey: ["me"],
   async queryFn(): Promise<Identity> {

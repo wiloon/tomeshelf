@@ -92,6 +92,17 @@ func TestHistoryCapabilityAndExpectedAccount(t *testing.T) {
 	}
 	requireStatus(t, e.postHistory(t, id, admin, bound), http.StatusNoContent)
 	requireStatus(t, e.postHistory(t, id, other, legacy), http.StatusNoContent)
+
+	getBound := historyPath(id) + "?expectedAccount=admin"
+	requireJSONError(t, e.get(t, getBound, other), http.StatusForbidden)
+	res = e.get(t, getBound, admin)
+	requireStatus(t, res, http.StatusOK)
+	if got := res.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("history cache control = %q, want no-store", got)
+	}
+	if got := e.history(t, id, other); len(got) != 1 {
+		t.Fatalf("legacy GET after switching accounts: %+v", got)
+	}
 }
 
 func TestHistoryListsDistinctMovesInWriteOrder(t *testing.T) {

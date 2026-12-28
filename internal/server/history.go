@@ -31,12 +31,17 @@ func (s *site) postHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	user, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	id, ok := bookID(w, r)
 	if !ok {
+		return
+	}
+	if values, present := r.URL.Query()["expectedAccount"]; present &&
+		!matchesHistoryAccount(w, user, &values[0]) {
 		return
 	}
 	entries, err := s.books.ListLocationHistory(r.Context(), user, id)
@@ -57,6 +62,14 @@ func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+func matchesHistoryAccount(w http.ResponseWriter, user string, expected *string) bool {
+	if expected != nil && *expected != user {
+		writeError(w, http.StatusForbidden, "history account does not match the session")
+		return false
+	}
+	return true
 }
 
 func (s *site) historyRetention(w http.ResponseWriter, r *http.Request) {

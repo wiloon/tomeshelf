@@ -146,11 +146,14 @@ test("location history skips an older provider and still saves resume", async ({
   await setUp(page, "scroll");
   await importChapters(page);
   const id = await openFromLibrary(page);
-  const posts: string[] = [];
+  const requests: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && req.url().endsWith("/history"))
-      posts.push(req.url());
+    if (new URL(req.url()).pathname.endsWith("/history"))
+      requests.push(req.url());
   });
+  await expect(
+    page.getByRole("button", { name: "Location history" }),
+  ).toHaveCount(0);
   const saved = page.waitForResponse(
     (res) =>
       res.url().endsWith("/position") &&
@@ -159,8 +162,100 @@ test("location history skips an older provider and still saves resume", async ({
   );
   await page.evaluate(() => window.scrollTo(0, 800));
   await saved;
-  expect(posts).toEqual([]);
+  expect(requests).toEqual([]);
   expect(await historyEntries(page, id)).toEqual([]);
+});
+
+test("location history restores marked documents and the reloaded viewing endpoint after eviction", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 680 });
+  await setUp(page);
+  await importReader(page);
+  const link = page.getByRole("link", { name: /A Hand-Made Reading Book/ });
+  const id = (await link.getAttribute("href"))?.split("/")[2] ?? "";
+  const first = "OEBPS/text/one.xhtml";
+  const second = "OEBPS/text/two.xhtml";
+  await saveResumeFixture(page, id, first, 0);
+  const position = `/api/books/${id}/position`;
+  const resume = await (await page.request.get(position)).json();
+  const history = `/api/books/${id}/history`;
+  const block = '[data-tomeshelf-block="82"]';
+  for (const [i, href] of [first, second].entries()) {
+    const response = await page.request.post(history, {
+      data: {
+        href,
+        locations: { progression: 0.5 },
+        source: i === 0 ? "scroll" : "click",
+        sequence: i + 1,
+        tabId: "fixture",
+        ...(i === 1
+          ? {
+              clicked: { cssSelector: block, characterOffset: 0 },
+              locations: {
+                progression: 0.5,
+                cssSelector: block,
+                characterOffset: 0,
+              },
+            }
+          : {}),
+      },
+    });
+    expect(response.status()).toBe(204);
+  }
+  await link.click();
+  await expect(article(page)).toContainText("Document One");
+  const back = page.getByRole("button", { name: "Location Back" });
+  const forward = page.getByRole("button", { name: "Location Forward" });
+  const trigger = page.getByRole("button", { name: "Location history" });
+  const dialog = page.getByRole("dialog", { name: "Location history" });
+  await trigger.press("Enter");
+  const rows = dialog.getByRole("listitem");
+  await expect(rows.first()).toContainText("Click");
+  await expect(rows.last()).toContainText("Scroll");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await back.press("Enter");
+  await expect(article(page)).toContainText("Document Two");
+  const mark = page.locator("[data-tomeshelf-reading-mark]");
+  await expect
+    .poll(async () => {
+      const line = await firstCharacterBox(article(page).locator(block));
+      const arrow = await mark.boundingBox();
+      const middle = arrow ? arrow.y + arrow.height / 2 : -1;
+      return middle >= line.top && middle <= line.bottom;
+    })
+    .toBe(true);
+  await forward.click();
+  await expect(article(page)).toContainText("Document One");
+  await page.reload();
+  await back.click();
+  await expect(article(page)).toContainText("Document Two");
+  await forward.click();
+  await expect(article(page)).toContainText("Document One");
+  const before = await historyEntries(page, id);
+  const retention = await page.request.put(`${history}/retention`, {
+    data: { limit: 1 },
+  });
+  expect(retention.status()).toBe(204);
+  await trigger.click();
+  await expect(rows).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await back.click();
+  await expect(article(page)).toContainText("Document Two");
+  await expect(back).toBeDisabled();
+  await forward.click();
+  await expect(article(page)).toContainText("Document One");
+  await trigger.click();
+  await rows.first().getByRole("button").click();
+  await expect(article(page)).toContainText("Document Two");
+  await expect(back).toBeDisabled();
+  await expect(forward).toBeDisabled();
+  expect(await historyEntries(page, id)).toEqual(before.slice(0, 1));
+  expect(await (await page.request.get(position)).json()).toEqual(resume);
 });
 
 for (const layout of ["pages", "scroll"] as const) {
