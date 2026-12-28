@@ -11,6 +11,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -195,8 +196,38 @@ function CardMenu({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const item = useRef<HTMLButtonElement>(null);
   const id = useId();
+
+  useLayoutEffect(() => {
+    const anchor = root.current;
+    const popup = menu.current;
+    if (!open || !anchor || !popup) return;
+    const position = () => {
+      const gutter = 8;
+      const viewportWidth = document.documentElement.clientWidth;
+      popup.style.maxWidth = `${viewportWidth - 2 * gutter}px`;
+      const box = anchor.getBoundingClientRect();
+      const left = Math.max(
+        gutter,
+        Math.min(box.right, viewportWidth - gutter) - popup.offsetWidth,
+      );
+      popup.style.left = `${left - box.left}px`;
+      const height = popup.offsetHeight;
+      const fitsAbove = box.top >= height + gutter;
+      const clipsBelow = box.bottom + height + gutter > window.innerHeight;
+      popup.style.top = `${clipsBelow && fitsAbove ? -height : box.height}px`;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(popup);
+    window.addEventListener("resize", position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -246,10 +277,11 @@ function CardMenu({
       </button>
       {open && (
         <div
+          ref={menu}
           id={id}
           role="menu"
           aria-label={`Actions for ${book.title}`}
-          className="absolute right-0 z-10 min-w-32 rounded border border-stone-300 bg-(--panel-bg) p-1 shadow-lg"
+          className="absolute z-10 w-max rounded-md border border-(--text-rule) bg-(--panel-bg) p-1 shadow-lg"
         >
           <button
             ref={item}
