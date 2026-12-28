@@ -80,6 +80,8 @@ func New(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings,
 	mux.HandleFunc("PUT /api/books/{id}/position", s.putPosition)
 	mux.HandleFunc("GET /api/books/{id}/history", s.getHistory)
 	mux.HandleFunc("POST /api/books/{id}/history", s.postHistory)
+	mux.HandleFunc("GET /api/books/{id}/history/retention", s.historyRetention)
+	mux.HandleFunc("PUT /api/books/{id}/history/retention", s.historyRetention)
 	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("GET /setup", s.setupPage)
 	mux.HandleFunc("GET /signin", s.signInPage)
