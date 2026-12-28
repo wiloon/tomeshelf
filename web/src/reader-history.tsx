@@ -292,7 +292,9 @@ export function ReaderHistory({
           {query.data === null && (
             <p role="status">Location history is unavailable.</p>
           )}
-          {query.data?.length === 0 && <p>No locations yet.</p>}
+          {query.isSuccess && query.data?.length === 0 && (
+            <p>No locations yet.</p>
+          )}
           {failed && <p role="status">Could not open that location.</p>}
           <ol className="mt-3 flex flex-col gap-3">
             {open &&

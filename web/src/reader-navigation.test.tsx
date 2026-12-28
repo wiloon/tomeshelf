@@ -145,6 +145,7 @@ type TestHistory = { href: string; progression: number }[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let waitForHistory: Promise<void> | undefined;
+let failHistory = false;
 
 const failedDocuments = new Set<string>();
 let holdPath: string | null = null;
@@ -158,6 +159,7 @@ afterEach(() => {
   failManifest = false;
   historyOwner = "reader";
   waitForHistory = undefined;
+  failHistory = false;
   failedDocuments.clear();
   releaseHeld?.();
   releaseHeld = null;
@@ -197,6 +199,7 @@ function installFetch(layout: Layout, history?: TestHistory) {
       if (url.startsWith(`/api/books/${book}/history?`)) {
         if (otherBook || url.endsWith("=other")) return Response.json([]);
         await waitForHistory;
+        if (failHistory) return new Response(null, { status: 500 });
         return Response.json(
           history?.map(({ href, progression }, i) => ({
             locator: { href: `text/${href}.xhtml`, locations: { progression } },
@@ -809,6 +812,24 @@ test("an accepted append refreshes an open list and a coalesced move still cuts 
       (report) => report.source === "history" && report.outcome === "complete",
     ),
   ).toHaveLength(1);
+});
+
+test("the location history dialog hides the empty state after a failed refresh", async () => {
+  open("scroll", 1, []);
+  const trigger = await screen.findByRole("button", {
+    name: "Location history",
+  });
+  fireEvent.click(trigger);
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Location history" }),
+  );
+  await dialog.findByText("No locations yet.");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+
+  failHistory = true;
+  fireEvent.click(trigger);
+  await dialog.findByText("Could not load location history.");
+  expect(dialog.queryByText("No locations yet.")).not.toBeInTheDocument();
 });
 
 test.each(["account", "book"])(
