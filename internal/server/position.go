@@ -1,9 +1,7 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/wiloon/tomeshelf/internal/library"
@@ -147,15 +145,7 @@ func (s *site) writeLocator(w http.ResponseWriter, r *http.Request, history bool
 	if history {
 		target = &body
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(target)
-	if err == nil {
-		var extra any
-		if end := dec.Decode(&extra); end != io.EOF {
-			err = io.ErrUnexpectedEOF
-		}
-	}
+	err := decodeJSONBody(w, r, target)
 	if err != nil || body.TabID == "" || body.Sequence == nil || *body.Sequence < 1 ||
 		body.Href == "" || body.Locations == nil || body.Locations.Progression == nil ||
 		*body.Locations.Progression < 0 || *body.Locations.Progression > 1 {

@@ -2,7 +2,9 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -20,6 +22,19 @@ import (
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types tomeshelf"
 
 const indexHTML = "index.html"
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(target); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
 
 // New returns the handler for the health endpoints, the sign-in API and the
 // browser app, whose static build is read from build. Everything outside the
