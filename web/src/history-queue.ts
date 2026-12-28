@@ -1,3 +1,4 @@
+import { historyAccount } from "./identity-api";
 import { sameLocation } from "./location-state";
 import type { Locator } from "./position";
 
@@ -11,11 +12,16 @@ type BookQueue = { pending: Write[]; accepted?: Locator };
 const backoff = [125, 250];
 const unavailable = new Set([0, 401, 403, 405, 410, 501]);
 
+export function historyURL(bookId: string) {
+  return `/api/books/${encodeURIComponent(bookId)}/history`;
+}
+
 export function createHistoryQueue(tabId: string) {
   let account: string | undefined;
   let session = new AbortController();
   let sequence = 0;
   const books = new Map<string, BookQueue>();
+  const listeners = new Set<(account: string, bookId: string) => void>();
 
   function discard() {
     session.abort();
@@ -52,28 +58,39 @@ export function createHistoryQueue(tabId: string) {
     return false;
   }
 
-  async function drain(url: string, book: BookQueue, signal: AbortSignal) {
+  async function drain(
+    bookId: string,
+    owner: string,
+    book: BookQueue,
+    signal: AbortSignal,
+  ) {
+    const url = historyURL(bookId);
     for (
       let head = book.pending[0];
       head && !signal.aborted;
       head = book.pending[0]
     ) {
-      if (await send(url, head.body, signal)) book.accepted = head.locator;
+      if ((await send(url, head.body, signal)) && !signal.aborted) {
+        book.accepted = head.locator;
+        for (const listener of listeners) listener(owner, bookId);
+      }
       book.pending.shift();
     }
   }
 
   return {
     identify(identity?: HistoryIdentity) {
-      const next =
-        identity?.privateHistory === true &&
-        typeof identity.username === "string"
-          ? identity.username || undefined
-          : undefined;
+      const next = historyAccount(identity);
       if (account === next) return;
       discard();
       account = next;
       session = new AbortController();
+    },
+    subscribe(listener: (account: string, bookId: string) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     writer(bookId: string): Writer | undefined {
       const expectedAccount = account;
@@ -97,11 +114,7 @@ export function createHistoryQueue(tabId: string) {
         });
         book.pending.push({ locator, body });
         if (book.pending.length === 1)
-          void drain(
-            `/api/books/${encodeURIComponent(bookId)}/history`,
-            book,
-            signal,
-          );
+          void drain(bookId, expectedAccount, book, signal);
       };
     },
   };

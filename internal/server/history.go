@@ -31,6 +31,7 @@ func (s *site) postHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	user, ok := s.requireUser(w, r)
 	if !ok {
 		return

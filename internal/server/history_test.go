@@ -95,7 +95,11 @@ func TestHistoryCapabilityAndExpectedAccount(t *testing.T) {
 
 	getBound := historyPath(id) + "?expectedAccount=admin"
 	requireJSONError(t, e.get(t, getBound, other), http.StatusForbidden)
-	requireStatus(t, e.get(t, getBound, admin), http.StatusOK)
+	res = e.get(t, getBound, admin)
+	requireStatus(t, res, http.StatusOK)
+	if got := res.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("history cache control = %q, want no-store", got)
+	}
 	if got := e.history(t, id, other); len(got) != 1 {
 		t.Fatalf("legacy GET after switching accounts: %+v", got)
 	}
