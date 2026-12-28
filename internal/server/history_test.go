@@ -332,6 +332,13 @@ func TestHistoryRetentionAPI(t *testing.T) {
 	requireStatus(t, e.postHistory(t, id, c, historyBody("tab", 2, href, 0.5, "scroll")), http.StatusNoContent)
 	before := e.history(t, id, c)
 	path := historyPath(id) + "/retention"
+	head := jsonRequest(http.MethodHead, path, "")
+	head.AddCookie(c)
+	headResponse := e.do(t, head)
+	requireStatus(t, headResponse, http.StatusOK)
+	if got := headResponse.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("retention HEAD Cache-Control = %q", got)
+	}
 	mismatch := e.get(t, path+"?expectedAccount=other", c)
 	requireStatus(t, mismatch, http.StatusForbidden)
 	var rejected map[string]json.RawMessage

@@ -80,9 +80,7 @@ func matchesHistoryAccount(w http.ResponseWriter, user string, expected *string)
 }
 
 func (s *site) historyRetention(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
-		w.Header().Set("Cache-Control", "no-store")
-	}
+	w.Header().Set("Cache-Control", "no-store")
 	user, ok := s.requireUser(w, r)
 	if !ok {
 		return
