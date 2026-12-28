@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { type HistorySource, historyURL } from "./history-queue";
 import { historyAccount, identityQuery } from "./identity-api";
 import { sameLocation } from "./location-state";
@@ -20,6 +19,7 @@ import { subscribeNavigationReports } from "./navigation-intent";
 import type { Locator } from "./position";
 import { usePositionQueue } from "./position-queue";
 import type { BookmarkSave } from "./reader-bookmarks";
+import { ReaderDialog } from "./reader-dialog";
 
 type Point = { locator: Locator; writeOrder?: number };
 type Entry = Point & {
@@ -445,102 +445,85 @@ export function ReaderHistory({
           Could not open that location.
         </p>
       )}
-      {createPortal(
-        <dialog
-          ref={dialog}
-          aria-label="Location history"
-          onClose={() => setOpen(false)}
-          className="m-auto max-h-[80vh] w-full max-w-md overflow-y-auto bg-(--page-bg) p-4 text-(--page-fg) shadow-xl backdrop:bg-black/40"
-        >
-          <div className="flex justify-between gap-4">
-            <h2 className="text-lg font-semibold">Location history</h2>
-            <button
-              type="button"
-              className="underline"
-              onClick={() => dialog.current?.close()}
-            >
-              Close
-            </button>
-          </div>
-          {open && <HistoryLimit history={history} />}
-          {savedLimit && (
-            <p role="status">
-              {refreshing
-                ? "History limit saved. Refreshing location history…"
-                : refreshFailed
-                  ? "History limit saved. Could not refresh location history."
-                  : "History limit saved."}
-            </p>
-          )}
-          {refreshFailed && (
-            <button
-              type="button"
-              className="underline"
-              onClick={() => void query.refetch()}
-            >
-              Retry history refresh
-            </button>
-          )}
-          {!savedLimit && query.isPending && (
-            <p role="status">Loading location history…</p>
-          )}
-          {!refreshFailed && query.isError && (
-            <p role="status">Could not load location history.</p>
-          )}
-          {!refreshFailed && query.data === null && (
-            <p role="status">Location history is unavailable.</p>
-          )}
-          {query.isSuccess && query.data?.length === 0 && (
-            <p>No locations yet.</p>
-          )}
-          {failed && <p role="status">Could not open that location.</p>}
-          {bookmark?.feedback}
-          <ol className="mt-3 flex flex-col gap-3">
-            {open &&
-              query.data?.map((entry) => {
-                const text = entry.locator.clicked?.text ?? entry.locator.text;
-                return (
-                  <li key={entry.writeOrder}>
+      <ReaderDialog
+        dialog={dialog}
+        title="Location history"
+        onClose={() => setOpen(false)}
+      >
+        {open && <HistoryLimit history={history} />}
+        {savedLimit && (
+          <p role="status">
+            {refreshing
+              ? "History limit saved. Refreshing location history…"
+              : refreshFailed
+                ? "History limit saved. Could not refresh location history."
+                : "History limit saved."}
+          </p>
+        )}
+        {refreshFailed && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => void query.refetch()}
+          >
+            Retry history refresh
+          </button>
+        )}
+        {!savedLimit && query.isPending && (
+          <p role="status">Loading location history…</p>
+        )}
+        {!refreshFailed && query.isError && (
+          <p role="status">Could not load location history.</p>
+        )}
+        {!refreshFailed && query.data === null && (
+          <p role="status">Location history is unavailable.</p>
+        )}
+        {query.isSuccess && query.data?.length === 0 && (
+          <p>No locations yet.</p>
+        )}
+        {failed && <p role="status">Could not open that location.</p>}
+        {bookmark?.feedback}
+        <ol className="mt-3 flex flex-col gap-3">
+          {open &&
+            query.data?.map((entry) => {
+              const text = entry.locator.clicked?.text ?? entry.locator.text;
+              return (
+                <li key={entry.writeOrder}>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className="block w-full text-start wrap-anywhere underline"
+                    onClick={() => choose(entry, true)}
+                  >
+                    {label(entry.locator.href)} ·{" "}
+                    {Math.round(entry.locator.locations.progression * 100)}% ·{" "}
+                    {sources[entry.source]}
+                    <time className="block text-sm" dateTime={entry.acceptedAt}>
+                      {new Date(entry.acceptedAt).toLocaleString()}
+                    </time>
+                    {text?.highlight && (
+                      <span className="block text-sm">
+                        {text.before}
+                        {text.highlight}
+                        {text.after}
+                      </span>
+                    )}
+                  </button>
+                  {bookmark && (
                     <button
                       type="button"
-                      disabled={saving}
-                      className="block w-full text-start wrap-anywhere underline"
-                      onClick={() => choose(entry, true)}
+                      className="reading-toolbar-control underline"
+                      disabled={saving || bookmark.disabled}
+                      onClick={() => bookmark.save(entry.locator)}
                     >
-                      {label(entry.locator.href)} ·{" "}
-                      {Math.round(entry.locator.locations.progression * 100)}% ·{" "}
-                      {sources[entry.source]}
-                      <time
-                        className="block text-sm"
-                        dateTime={entry.acceptedAt}
-                      >
-                        {new Date(entry.acceptedAt).toLocaleString()}
-                      </time>
-                      {text?.highlight && (
-                        <span className="block text-sm">
-                          {text.before}
-                          {text.highlight}
-                          {text.after}
-                        </span>
-                      )}
+                      Save bookmark
                     </button>
-                    {bookmark && (
-                      <button
-                        type="button"
-                        className="reading-toolbar-control underline"
-                        disabled={saving || bookmark.disabled}
-                        onClick={() => bookmark.save(entry.locator)}
-                      >
-                        Save bookmark
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-          </ol>
-        </dialog>,
-        document.body,
-      )}
+                  )}
+                </li>
+              );
+            })}
+        </ol>
+      </ReaderDialog>
     </fieldset>
   );
 }

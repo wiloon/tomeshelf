@@ -6,10 +6,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { bookmarkAccount, identityQuery } from "./identity-api";
 import { subscribeNavigationReports } from "./navigation-intent";
 import type { Locator } from "./position";
+import { ReaderDialog } from "./reader-dialog";
 
 type Bookmark = { id: number; locator: Locator };
 type Change =
@@ -189,78 +189,64 @@ export function ReaderBookmarks({
         </svg>
         <span className="hidden lg:inline">Bookmarks</span>
       </button>
-      {createPortal(
-        <dialog
-          ref={dialog}
-          aria-label="Bookmarks"
-          onClose={() => setOpen(false)}
-          className="m-auto max-h-[80vh] w-full max-w-md overflow-y-auto bg-(--page-bg) p-4 text-(--page-fg) shadow-xl backdrop:bg-black/40"
+      <ReaderDialog
+        dialog={dialog}
+        title="Bookmarks"
+        onClose={() => setOpen(false)}
+      >
+        <BookmarkAction
+          disabled={disabled}
+          onClick={() => save(capture(), false)}
         >
-          <div className="flex justify-between gap-4">
-            <h2 className="text-lg font-semibold">Bookmarks</h2>
-            <button
-              type="button"
-              className="underline"
-              onClick={() => dialog.current?.close()}
-            >
-              Close
-            </button>
-          </div>
-          <BookmarkAction
-            disabled={disabled}
-            onClick={() => save(capture(), false)}
-          >
-            Save this location
-          </BookmarkAction>
-          {feedback}
-          {opening && <p role="status">Opening bookmark…</p>}
-          {locationError && <p role="status">{locationError}</p>}
-          {list.isPending && <p role="status">Loading bookmarks…</p>}
-          {list.isError && (
-            <>
-              <p role="status">Could not load bookmarks.</p>
-              <BookmarkAction onClick={() => void list.refetch()}>
-                Retry list
-              </BookmarkAction>
-            </>
-          )}
-          {list.isSuccess && list.data.length === 0 && <p>No bookmarks yet.</p>}
-          <ol className="mt-3 flex flex-col gap-3">
-            {open &&
-              list.data?.map(({ id, locator }) => (
-                <li key={id} className="flex items-start gap-2">
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-start wrap-anywhere underline"
-                    disabled={change.isPending || opening}
-                    onClick={() => {
-                      const started = go(locator, isCurrent);
-                      openingRef.current = started;
-                      setOpening(started);
-                      setLocationError(
-                        started ? undefined : "Could not open that location.",
-                      );
-                    }}
-                  >
-                    {label(locator.href)} ·{" "}
-                    {Math.round(locator.locations.progression * 100)}%
-                    <span className="block text-sm">
-                      {(locator.clicked?.text ?? locator.text)?.highlight}
-                    </span>
-                  </button>
-                  <BookmarkAction
-                    aria-label="Delete bookmark"
-                    disabled={disabled}
-                    onClick={() => change.mutate({ kind: "delete", id })}
-                  >
-                    Delete
-                  </BookmarkAction>
-                </li>
-              ))}
-          </ol>
-        </dialog>,
-        document.body,
-      )}
+          Save this location
+        </BookmarkAction>
+        {feedback}
+        {opening && <p role="status">Opening bookmark…</p>}
+        {locationError && <p role="status">{locationError}</p>}
+        {list.isPending && <p role="status">Loading bookmarks…</p>}
+        {list.isError && (
+          <>
+            <p role="status">Could not load bookmarks.</p>
+            <BookmarkAction onClick={() => void list.refetch()}>
+              Retry list
+            </BookmarkAction>
+          </>
+        )}
+        {list.isSuccess && list.data.length === 0 && <p>No bookmarks yet.</p>}
+        <ol className="mt-3 flex flex-col gap-3">
+          {open &&
+            list.data?.map(({ id, locator }) => (
+              <li key={id} className="flex items-start gap-2">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-start wrap-anywhere underline"
+                  disabled={change.isPending || opening}
+                  onClick={() => {
+                    const started = go(locator, isCurrent);
+                    openingRef.current = started;
+                    setOpening(started);
+                    setLocationError(
+                      started ? undefined : "Could not open that location.",
+                    );
+                  }}
+                >
+                  {label(locator.href)} ·{" "}
+                  {Math.round(locator.locations.progression * 100)}%
+                  <span className="block text-sm">
+                    {(locator.clicked?.text ?? locator.text)?.highlight}
+                  </span>
+                </button>
+                <BookmarkAction
+                  aria-label="Delete bookmark"
+                  disabled={disabled}
+                  onClick={() => change.mutate({ kind: "delete", id })}
+                >
+                  Delete
+                </BookmarkAction>
+              </li>
+            ))}
+        </ol>
+      </ReaderDialog>
     </>
   );
 }
