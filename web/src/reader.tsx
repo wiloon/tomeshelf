@@ -1390,6 +1390,26 @@ function BookReader() {
     />
   );
 
+  const positionActions = (
+    <div className="reading-position-actions">
+      <span role="status">Temporary navigation</span>
+      <button type="button" onClick={returnToResume}>
+        Return to reading position
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (showDocument && getDeparture().address === window.location.href) {
+            locateRef.current?.end("cancel");
+            navigateLocation({ kind: "promote" });
+          }
+        }}
+      >
+        Continue reading here
+      </button>
+    </div>
+  );
+
   return (
     <div
       data-reading-mode={temporary ? "temporary" : "normal"}
@@ -1516,7 +1536,6 @@ function BookReader() {
           />
         )}
       </div>
-      {!pages && excerpts}
       {positionError && (
         <p role="alert" className="text-red-700">
           The reading position could not be loaded.
@@ -1572,28 +1591,7 @@ function BookReader() {
           onExhausted={onExhausted}
         />
       )}
-      {(pages || temporary) && (
-        <div className="reading-position-actions">
-          <span role="status">Temporary navigation</span>
-          <button type="button" onClick={returnToResume}>
-            Return to reading position
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (
-                showDocument &&
-                getDeparture().address === window.location.href
-              ) {
-                locateRef.current?.end("cancel");
-                navigateLocation({ kind: "promote" });
-              }
-            }}
-          >
-            Continue reading here
-          </button>
-        </div>
-      )}
+      {pages && positionActions}
       {pages ? (
         <PagesOrderNav
           n={n}
@@ -1624,6 +1622,12 @@ function BookReader() {
             return true;
           }}
         />
+      )}
+      {!pages && (account || temporary) && (
+        <div className="reading-scroll-dock">
+          {excerpts}
+          {temporary && positionActions}
+        </div>
       )}
       <TableOfContents
         open={contentsOpen}

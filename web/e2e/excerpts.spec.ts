@@ -252,6 +252,55 @@ for (const layout of ["pages", "scroll"] as const) {
   });
 }
 
+for (const width of [390, 1280]) {
+  test(`Scroll temporary controls remain clickable at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const id = await openBook(page);
+    await saveSettings(page, { layout: "scroll" });
+    await page.reload();
+    await seedExcerpt(
+      page,
+      `/api/books/${id}/excerpts`,
+      "one",
+      "Document One",
+      12,
+    );
+    await openExcerpt(page, "Document One");
+    const actions = page.locator(".reading-position-actions");
+    await expect(actions).toBeVisible();
+    for (const atEnd of [false, true]) {
+      await page.evaluate((end) => {
+        const bottom = document.documentElement.scrollHeight;
+        window.scrollTo(0, end ? bottom : (bottom - innerHeight) / 2);
+      }, atEnd);
+      const excerpts = page.locator(".reading-excerpts");
+      const excerptBox = await excerpts.boundingBox();
+      const actionBox = await actions.boundingBox();
+      const articleBox = await article(page).boundingBox();
+      if (!excerptBox || !actionBox || !articleBox)
+        throw new Error("Expected the document and both sets of controls");
+      expect(excerptBox.y + excerptBox.height).toBeLessThanOrEqual(actionBox.y);
+      if (atEnd)
+        expect(articleBox.y + articleBox.height).toBeLessThanOrEqual(
+          excerptBox.y,
+        );
+      await page
+        .getByRole("button", { name: "Save excerpt" })
+        .click({ trial: true });
+      await page
+        .getByRole("button", { name: "Return to reading position" })
+        .click({ trial: true });
+      await excerptsButton(page).click();
+      await expect(
+        page.getByRole("dialog", { name: "Excerpts" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+  });
+}
+
 test("removes an excerpt with the initiating account", async ({ page }) => {
   const id = await openBook(page);
   const endpoint = `/api/books/${id}/excerpts`;
