@@ -463,11 +463,11 @@ function numberedBlock(content: HTMLElement, block: number) {
   return content.querySelector(`[data-tomeshelf-block="${block}"]`);
 }
 
-export function resolveBlockCharacter(
+function numberedBlockOffset(
   content: HTMLElement,
   block: unknown,
   offset: unknown,
-): CharacterPoint | null {
+) {
   if (
     typeof block !== "number" ||
     !Number.isSafeInteger(block) ||
@@ -478,9 +478,48 @@ export function resolveBlockCharacter(
   )
     return null;
   const el = numberedBlock(content, block);
-  return el && offset < (el.textContent?.length ?? 0)
-    ? atOffset(el, offset)
+  return el ? { el, offset, length: el.textContent?.length ?? 0 } : null;
+}
+
+export function resolveBlockCharacter(
+  content: HTMLElement,
+  block: unknown,
+  offset: unknown,
+): CharacterPoint | null {
+  const point = numberedBlockOffset(content, block, offset);
+  return point && point.offset < point.length
+    ? atOffset(point.el, point.offset)
     : null;
+}
+
+type BlockOffset = { block: number; offset: number };
+
+export function resolveBlockRange(
+  content: HTMLElement,
+  start: BlockOffset,
+  end: BlockOffset,
+): Range | null {
+  // The stored order is by block number and then offset. Nested blocks can
+  // also put an otherwise ordered pair of offsets in reverse DOM order.
+  if (
+    start.block > end.block ||
+    (start.block === end.block && start.offset >= end.offset)
+  )
+    return null;
+  const first = resolveBlockCharacter(content, start.block, start.offset);
+  const last = numberedBlockOffset(content, end.block, end.offset);
+  if (!first || !last || last.offset > last.length) return null;
+
+  const range = content.ownerDocument.createRange();
+  range.setStart(first.node, first.offset);
+  if (last.offset === 0) {
+    range.setEnd(last.el, 0);
+  } else {
+    const previous = atOffset(last.el, last.offset - 1);
+    if (!previous) return null;
+    range.setEnd(previous.node, previous.offset + 1);
+  }
+  return range.collapsed ? null : range;
 }
 
 function resolveBlock(

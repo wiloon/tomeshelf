@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getRouteApi,
   Link,
@@ -20,7 +20,8 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
-import { attachExtensionLocate, type BeginLocate } from "./extension-locate";
+import { attachReaderExtensions } from "./extension-bridge";
+import type { BeginLocate } from "./extension-locate";
 import {
   cancelNavigationLoad,
   finishNavigationArrival,
@@ -203,7 +204,7 @@ function BookDocument({
   recoverDeparture: (token: number) => void;
   beginJump: (href: string, source: "link" | "contents") => void;
   beginLocate: BeginLocate;
-  locateRef: RefObject<ReturnType<typeof attachExtensionLocate> | null>;
+  locateRef: RefObject<ReturnType<typeof attachReaderExtensions> | null>;
   onMove: (move: PagesMove) => () => void;
   rememberView: () => void;
   onEdges: (edges: { start: boolean; end: boolean }) => void;
@@ -216,6 +217,7 @@ function BookDocument({
   const navigate = useNavigate();
   const { hash, state } = useLocation();
   const { history } = useRouter();
+  const queryClient = useQueryClient();
   const { bookId, readingOrder, n } = place;
   const { settings } = useReadingSettings();
   const textWidthRem = useRef(settings.width);
@@ -303,18 +305,18 @@ function BookDocument({
       kind = "address";
       return "unresolved";
     };
-    const exposeLocate = (controller: PagesController | null) => {
+    const exposeExtensions = (controller: PagesController | null) => {
       if (!atThisAddress) return;
-      const locate = attachExtensionLocate(
+      const extensions = attachReaderExtensions(
         article,
-        bookId,
-        n,
+        { bookId, readingOrder, n },
         controller,
         beginLocate,
+        queryClient,
       );
-      locateRef.current = locate;
+      locateRef.current = extensions;
       return () => {
-        locate.dispose();
+        extensions.dispose();
         locateRef.current = null;
       };
     };
@@ -331,7 +333,7 @@ function BookDocument({
         });
         settle(fragmentTarget ? "fragment" : "start");
       }
-      return exposeLocate(null);
+      return exposeExtensions(null);
     }
 
     // Page numbers are read once a frame at most, after the spread settles.
@@ -402,7 +404,7 @@ function BookDocument({
       updateEdges();
     });
     settle(placed);
-    const disposeLocate = exposeLocate(controller);
+    const disposeExtensions = exposeExtensions(controller);
 
     article.addEventListener("scroll", updateEdges, { passive: true });
     const onResize = () => controller.relayout();
@@ -425,7 +427,7 @@ function BookDocument({
     document.fonts.addEventListener("loadingdone", onFontsLoaded);
 
     return () => {
-      disposeLocate?.();
+      disposeExtensions?.();
       article.removeEventListener("scroll", updateEdges);
       window.removeEventListener("resize", onResize);
       document.fonts.removeEventListener("loadingdone", onFontsLoaded);
@@ -445,6 +447,7 @@ function BookDocument({
     state.__TSR_key,
     history,
     layout,
+    queryClient,
     pagesRef,
     locateRef,
     beginLocate,
@@ -949,7 +952,7 @@ function BookReader() {
       return target >= 0 ? n - 1 - target : undefined;
     },
   });
-  const locateRef = useRef<ReturnType<typeof attachExtensionLocate> | null>(
+  const locateRef = useRef<ReturnType<typeof attachReaderExtensions> | null>(
     null,
   );
   const flushNavigation = useCallback(() => {

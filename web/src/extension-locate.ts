@@ -1,9 +1,9 @@
+import type { ReadyArticle } from "./extension-bridge";
 import { eventTargetIsEditable } from "./pages";
 import type { PagesController } from "./pages-controller";
 import { resolveBlockCharacter } from "./position";
 
 const timeoutMs = 5000;
-let nextRender = 0;
 let nextToken = 0;
 
 type Outcome = "success" | "cancel" | "discard";
@@ -13,26 +13,16 @@ export type BeginLocate = (
 ) => ((outcome: Outcome) => void) | undefined;
 
 export function attachExtensionLocate(
-  article: HTMLElement,
-  bookId: string,
-  documentNumber: number,
+  { article, identity, live, detailOf }: ReadyArticle,
   pages: PagesController | null,
   begin: BeginLocate,
 ) {
-  const render = ++nextRender;
-  const identity = { bookId, document: documentNumber, render };
-  const address = window.location.href;
   let pending: {
     ack: typeof identity & { requestId: string; token: number };
     finish: (outcome: Outcome) => void;
     timer: number;
     input: AbortController;
   } | null = null;
-  const live = () =>
-    article.isConnected &&
-    article.ownerDocument.getElementById(article.id) === article &&
-    article.dataset.tomeshelfRender === String(render) &&
-    window.location.href === address;
 
   function end(outcome: Outcome) {
     const transaction = pending;
@@ -45,22 +35,11 @@ export function attachExtensionLocate(
     transaction.finish(outcome);
   }
 
-  function detailOf(event: Event): Record<string, unknown> | undefined {
-    const detail: unknown = (event as CustomEvent).detail;
-    if (
-      event.target === article &&
-      live() &&
-      detail &&
-      typeof detail === "object"
-    )
-      return detail as Record<string, unknown>;
-  }
-
   function onBegin(event: Event) {
     const detail = detailOf(event);
     if (
       pending ||
-      detail?.render !== render ||
+      detail?.render !== identity.render ||
       typeof detail.requestId !== "string" ||
       !detail.requestId
     )
@@ -140,14 +119,12 @@ export function attachExtensionLocate(
   article.addEventListener("tomeshelf:locate-begin", onBegin);
   article.addEventListener("tomeshelf:locate-complete", onFinish);
   article.addEventListener("tomeshelf:locate-cancel", onFinish);
-  article.dataset.tomeshelfRender = String(render);
   article.dataset.tomeshelfLocate = "1";
   return {
     end,
     dispose() {
       end("discard");
       delete article.dataset.tomeshelfLocate;
-      delete article.dataset.tomeshelfRender;
       article.removeEventListener("tomeshelf:locate-begin", onBegin);
       article.removeEventListener("tomeshelf:locate-complete", onFinish);
       article.removeEventListener("tomeshelf:locate-cancel", onFinish);
