@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   deleteExcerpt,
   excerptsQuery,
@@ -10,6 +9,7 @@ import {
 import { subscribeNavigationReports } from "./navigation-intent";
 import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
+import { ReaderDialog } from "./reader-dialog";
 
 export function ReaderExcerpts({
   bookId,
@@ -165,53 +165,39 @@ export function ReaderExcerpts({
           {status}
         </span>
       )}
-      {createPortal(
-        <dialog
-          ref={dialog}
-          aria-label="Excerpts"
-          onClose={() => setOpen(false)}
-          className="m-auto max-h-[80vh] w-full max-w-md overflow-y-auto bg-(--page-bg) p-4 text-(--page-fg) shadow-xl backdrop:bg-black/40"
-        >
-          <div className="flex justify-between gap-4">
-            <h2 className="text-lg font-semibold">Excerpts</h2>
-            <button
-              type="button"
-              className="underline"
-              onClick={() => dialog.current?.close()}
-            >
-              Close
-            </button>
-          </div>
-          {open && status && <p role="status">{status}</p>}
-          {excerpts.isPending && <p role="status">Loading excerpts…</p>}
-          {excerpts.isError && <p role="status">Could not load excerpts.</p>}
-          {excerpts.isSuccess && excerpts.data.length === 0 && (
-            <p>No saved excerpts.</p>
-          )}
-          <ul className="flex flex-col gap-3">
-            {excerpts.data?.map((excerpt) => (
-              <li key={excerpt.id}>
-                <button
-                  type="button"
-                  className="whitespace-pre-wrap break-words text-start underline"
-                  onClick={() => void choose(excerpt)}
-                >
-                  {excerpt.text}
-                </button>
-                <button
-                  type="button"
-                  className="ml-3 underline"
-                  disabled={busy}
-                  onClick={() => void remove(excerpt.id)}
-                >
-                  Remove excerpt
-                </button>
-              </li>
-            ))}
-          </ul>
-        </dialog>,
-        document.body,
-      )}
+      <ReaderDialog
+        dialog={dialog}
+        title="Excerpts"
+        onClose={() => setOpen(false)}
+      >
+        {open && status && <p role="status">{status}</p>}
+        {excerpts.isPending && <p role="status">Loading excerpts…</p>}
+        {excerpts.isError && <p role="status">Could not load excerpts.</p>}
+        {excerpts.isSuccess && excerpts.data.length === 0 && (
+          <p>No saved excerpts.</p>
+        )}
+        <ul className="flex flex-col gap-3">
+          {excerpts.data?.map((excerpt) => (
+            <li key={excerpt.id}>
+              <button
+                type="button"
+                className="whitespace-pre-wrap break-words text-start underline"
+                onClick={() => void choose(excerpt)}
+              >
+                {excerpt.text}
+              </button>
+              <button
+                type="button"
+                className="ml-3 underline"
+                disabled={busy}
+                onClick={() => void remove(excerpt.id)}
+              >
+                Remove excerpt
+              </button>
+            </li>
+          ))}
+        </ul>
+      </ReaderDialog>
     </div>
   );
 }

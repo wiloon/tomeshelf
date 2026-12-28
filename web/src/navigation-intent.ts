@@ -13,7 +13,14 @@ let pending: Pending | null = null;
 let tokenSeq = 0;
 
 export type NavigationSource =
-  "turn" | "contents" | "link" | "traversal" | "return" | "excerpt" | "history";
+  | "turn"
+  | "contents"
+  | "link"
+  | "traversal"
+  | "return"
+  | "excerpt"
+  | "history"
+  | "bookmark";
 
 export type NavigationCancelReason =
   | "missing-fragment"
@@ -57,16 +64,16 @@ export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
   account: string;
 };
 
-type HistoryPlacement = {
+export type LocatorMove = {
   valid: () => boolean;
-  commit: (locator: Locator) => void;
+  commit?: (locator: Locator) => void;
 };
 
 type Pending = NavigationCompletion & {
   token: number;
   locator?: Locator;
   excerpt?: ExcerptTarget;
-  history?: HistoryPlacement;
+  locatorPlacement?: LocatorMove;
   recordJump?: (arrival: Locator) => void;
 };
 
@@ -163,7 +170,7 @@ export function setNavigationIntent(
     at?: "start" | "end";
     locator?: Locator;
     excerpt?: ExcerptTarget;
-    history?: HistoryPlacement;
+    locatorPlacement?: LocatorMove;
     recordJump?: (arrival: Locator) => void;
   },
 ): number | null {
@@ -188,7 +195,7 @@ export function setNavigationIntent(
       },
       locator: opts.locator,
       excerpt: opts.excerpt,
-      history: opts.history,
+      locatorPlacement: opts.locatorPlacement,
       recordJump: opts.recordJump,
     };
     return token;
@@ -260,7 +267,7 @@ export function finishNavigationArrival(
   if (placement.fragment !== wanted) return;
   const expected = wanted ? "fragment" : current.destination.at;
   const failure =
-    current.history && !current.history.valid()
+    current.locatorPlacement && !current.locatorPlacement.valid()
       ? "account-changed"
       : expected === "locator" && placement.placed === "unresolved"
         ? "unresolved-locator"
@@ -275,7 +282,10 @@ export function finishNavigationArrival(
     emit({ outcome: "cancel", reason: failure, ...completion });
     return "cancel";
   }
-  onComplete?.(completion, current.history?.commit ?? current.recordJump);
+  onComplete?.(
+    completion,
+    current.locatorPlacement?.commit ?? current.recordJump,
+  );
   emit({ outcome: "complete", ...completion });
   return "complete";
 }

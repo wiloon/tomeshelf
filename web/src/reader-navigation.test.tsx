@@ -144,6 +144,9 @@ let failManifest = false;
 type TestHistory = { href: string; progression: number }[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
+let bookmarkAPI:
+  | ((url: string, init?: RequestInit) => Response | Promise<Response>)
+  | undefined;
 let waitForHistory: Promise<void> | undefined;
 let failHistory = false;
 let retentionEvidence = true;
@@ -160,6 +163,7 @@ afterEach(() => {
   stops.length = 0;
   failManifest = false;
   historyOwner = "reader";
+  bookmarkAPI = undefined;
   waitForHistory = undefined;
   failHistory = false;
   retentionEvidence = true;
@@ -190,6 +194,8 @@ function installFetch(layout: Layout, history?: TestHistory) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/bookmarks"))
+        return bookmarkAPI?.(url, init) ?? new Response(null, { status: 500 });
       const otherBook = url.startsWith("/api/books/other-book/");
       if (otherBook) url = url.replace("/other-book/", `/${book}/`);
       const method = init?.method ?? "GET";
@@ -198,6 +204,7 @@ function installFetch(layout: Layout, history?: TestHistory) {
           username: historyOwner,
           role: "reader",
           privateHistory: history !== undefined,
+          ...(bookmarkAPI ? { privateBookmarks: true } : {}),
         });
       }
       if (url.startsWith(`/api/books/${book}/history/retention`)) {
@@ -728,26 +735,146 @@ async function chooseHistory(name: RegExp) {
   fireEvent.click(await dialog.findByRole("button", { name }));
 }
 
-test("selecting the current history location enters temporary navigation without a save", async () => {
+async function openBookmarks() {
+  fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+  return within(screen.getByRole("dialog", { name: "Bookmarks" }));
+}
+
+test("an older server leaves reading and history usable without bookmark controls or requests", async () => {
   open("scroll", 1, [{ href: "one", progression: 0 }]);
   await screen.findByText("Document One");
-  await chooseHistory(/One/);
-  await screen.findByText("Temporary navigation");
-  expect(window.location.pathname).toBe(read(1));
+  await chooseHistoryDialog();
+  await screen.findByRole("button", { name: /One ·/ });
+  expect(screen.queryByRole("button", { name: "Save bookmark" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Bookmarks" })).toBeNull();
   expect(
-    vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
-  ).toEqual([]);
+    screen.queryByRole("button", { name: "Save this location" }),
+  ).toBeNull();
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.some(([url]) => String(url).includes("/bookmarks")),
+  ).toBe(false);
 });
 
-test.each(["failed", "superseded", "account-changed"])(
-  "a %s history placement keeps the departure until another move succeeds",
-  async (outcome) => {
+test("saving captures the live view and retries the same bookmark after a failure", async () => {
+  const post = vi
+    .fn<(payload: object) => Response>()
+    .mockReturnValueOnce(new Response(null, { status: 500 }))
+    .mockReturnValueOnce(Response.json({ id: 1, locator: {} }));
+  bookmarkAPI = (_url, init) =>
+    init?.method === "POST"
+      ? post(JSON.parse(String(init.body)))
+      : Response.json([]);
+  open("scroll");
+  await screen.findByText("Document One");
+  const dialog = await openBookmarks();
+  await dialog.findByText("No bookmarks yet.");
+  screen.getByRole("article").getBoundingClientRect = () =>
+    new DOMRect(0, -200, 400, window.innerHeight + 400);
+  fireEvent.click(dialog.getByRole("button", { name: "Save this location" }));
+  await dialog.findByText("Could not save bookmark.");
+  fireEvent.click(dialog.getByRole("button", { name: "Retry save" }));
+  await dialog.findByText("Bookmark saved.");
+  expect(post.mock.calls[0][0]).toMatchObject({
+    expectedAccount: "reader",
+    requestId: expect.any(String),
+    locator: { href: "text/one.xhtml", locations: { progression: 0.5 } },
+  });
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+  expect(screen.queryByText("Temporary navigation")).toBeNull();
+});
+
+test.each(["account", "book"])(
+  "a late bookmark list stays in its original %s scope",
+  async (changed) => {
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const list = vi.fn((url: string) =>
+      url === "/api/books/book/bookmarks?expectedAccount=reader"
+        ? held
+        : Response.json([]),
+    );
+    bookmarkAPI = list;
+    open("scroll", 1, []);
+    await screen.findByText("Document One");
+    await openBookmarks();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await changeHistoryScope(changed);
+    const dialog = await openBookmarks();
+    await dialog.findByText("No bookmarks yet.");
+    await act(() =>
+      release(
+        Response.json([
+          {
+            id: 1,
+            locator: { href: "text/two.xhtml", locations: { progression: 0 } },
+          },
+        ]),
+      ),
+    );
+    expect(dialog.queryByRole("button", { name: /Two/ })).toBeNull();
+    expect(dialog.getByText("No bookmarks yet.")).toBeVisible();
+  },
+);
+
+async function openSavedLocation(
+  source: "history" | "bookmark",
+  href: "one" | "two",
+) {
+  const name = href === "one" ? /One/ : /Two/;
+  if (source === "bookmark") {
+    bookmarkAPI = () =>
+      Response.json([
+        {
+          id: 1,
+          locator: {
+            href: `text/${href}.xhtml`,
+            locations: { progression: 0 },
+          },
+        },
+      ]);
+  }
+  open(
+    "scroll",
+    1,
+    source === "history" ? [{ href, progression: 0 }] : undefined,
+  );
+  await screen.findByText("Document One");
+  if (source === "history") await chooseHistory(name);
+  else {
+    const dialog = await openBookmarks();
+    fireEvent.click(await dialog.findByRole("button", { name }));
+  }
+}
+
+test.each(["history", "bookmark"] as const)(
+  "selecting the current %s location enters temporary navigation without a save",
+  async (source) => {
+    await openSavedLocation(source, "one");
+    await screen.findByText("Temporary navigation");
+    expect(window.location.pathname).toBe(read(1));
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
+    ).toEqual([]);
+  },
+);
+
+test.each([
+  ["history", "failed"],
+  ["history", "superseded"],
+  ["history", "account-changed"],
+  ["bookmark", "failed"],
+  ["bookmark", "account-changed"],
+] as const)(
+  "a %s placement that is %s keeps the departure until another move succeeds",
+  async (source, outcome) => {
     if (outcome === "failed") failedDocuments.add("/text/two.xhtml");
     else holdPath = "/text/two.xhtml";
-    open("scroll", 1, [{ href: "two", progression: 0 }]);
-    await screen.findByText("Document One");
     const log = reports();
-    await chooseHistory(/Two/);
+    await openSavedLocation(source, "two");
     if (outcome === "superseded") {
       await waitFor(() => expect(releaseHeld).not.toBeNull());
       fireEvent.click(screen.getByRole("button", { name: "Contents" }));
@@ -756,29 +883,31 @@ test.each(["failed", "superseded", "account-changed"])(
       await screen.findByText("Document Three");
     } else {
       if (outcome === "account-changed") {
+        await waitFor(() => expect(releaseHeld).not.toBeNull());
         historyOwner = "other";
         fireEvent(window, new Event("visibilitychange"));
         await waitFor(() =>
-          expect(fetch).toHaveBeenCalledWith(
-            `/api/books/${book}/history?expectedAccount=other`,
-            expect.anything(),
-          ),
+          expect(screen.getByRole("button", { name: "other" })).toBeVisible(),
         );
         releaseHeld?.();
+      } else if (source === "bookmark") {
+        await screen.findByText("Could not open that location.");
       }
       await waitFor(() => expect(window.location.pathname).toBe(read(1)));
       await screen.findByText("Document One");
       expect(screen.queryByText("Temporary navigation")).toBeNull();
-      expect(
-        screen.getByRole("button", { name: "Location Forward" }),
-      ).toBeDisabled();
+      if (source === "history") {
+        expect(
+          screen.getByRole("button", { name: "Location Forward" }),
+        ).toBeDisabled();
+      }
       expect(
         vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
       ).toEqual([]);
     }
     expect(log).toContainEqual(
       expect.objectContaining({
-        source: "history",
+        source,
         outcome: "cancel",
         reason: outcome === "failed" ? "failed-load" : outcome,
       }),

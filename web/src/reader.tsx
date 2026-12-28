@@ -25,6 +25,7 @@ import type { ReadingExcerpt } from "./excerpts-api";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
+  bookmarkAccount,
   currentExcerptAccount,
   excerptAccount,
   historyAccount,
@@ -34,6 +35,7 @@ import {
   finishNavigationArrival,
   isCurrentNavigationAddress,
   isLatestNavigation,
+  type LocatorMove,
   type NavigationCompletion,
   type NavigationPlacement,
   navigationDocumentPath,
@@ -76,6 +78,7 @@ import {
   resolveExactBlockRange,
 } from "./position";
 import { fetchPosition } from "./position-api";
+import { type BookmarkSave, ReaderBookmarks } from "./reader-bookmarks";
 import { ReaderExcerpts } from "./reader-excerpts";
 import { ReaderHistory, useReaderHistory } from "./reader-history";
 import {
@@ -915,6 +918,7 @@ function BookReader() {
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
+  const bookmarkOwner = me.isSuccess ? bookmarkAccount(me.data) : undefined;
   const historyOwner = me.isSuccess ? historyAccount(me.data) : undefined;
   const locationHistory = useReaderHistory(id, historyOwner);
   const [pending] = useState(() => takePendingRestore(id));
@@ -1023,6 +1027,7 @@ function BookReader() {
     reapplyLocator,
     recordMove,
     captureJump,
+    captureViewing,
     beginLocate,
     noteArrival,
     markProgrammatic,
@@ -1297,38 +1302,43 @@ function BookReader() {
     }
   };
 
-  const historyMove = useRef<{ target: string; token: number } | null>(null);
+  const locatorMove = useRef<{ target: string; token: number } | null>(null);
   useLayoutEffect(
     () => () => {
-      const move = historyMove.current;
+      const move = locatorMove.current;
       if (move) cancelNavigationLoad(move.target, move.token);
     },
     [],
   );
-  const goToHistory: Parameters<typeof ReaderHistory>[0]["go"] = (
-    point,
-    selected,
+  const goToLocator = (
+    locator: Locator,
+    source: "history" | "bookmark",
+    placement: LocatorMove,
   ) => {
-    const index = documentIndex(point.locator.href);
-    const departure = document.getElementById(contentId);
-    const placement = locationHistory.placement(point, selected);
+    const index = documentIndex(locator.href);
     if (
       index < 0 ||
-      !departure ||
+      !document.getElementById(contentId) ||
+      getDeparture().address !== window.location.href ||
       !getLocation() ||
       !canNavigate() ||
       !placement.valid()
     )
       return false;
     locateRef.current?.end("discard");
+    if (source === "bookmark") syncLocator();
     const target = `/books/${encodeURIComponent(id)}/read/${index + 1}`;
     const token = setNavigationIntent("move", target, {
-      source: "history",
+      source,
       force: true,
-      locator: point.locator,
-      history: placement,
+      locator,
+      locatorPlacement: placement,
+      recordJump:
+        source === "bookmark"
+          ? captureJump((arrival) => locationHistory.settled(arrival, true))
+          : undefined,
     });
-    if (token !== null) historyMove.current = { target, token };
+    if (token !== null) locatorMove.current = { target, token };
     followJump(target);
     return true;
   };
@@ -1435,8 +1445,29 @@ function BookReader() {
     />
   );
 
-  const historyControls =
-    historyOwner && document.getElementById("reader-location-controls");
+  const locationControls = document.getElementById("reader-location-controls");
+  const documentLabel = (target: string) => {
+    const index = documentIndex(target);
+    return index < 0
+      ? "Unavailable document"
+      : readingOrder[index]?.title || `Document ${index + 1}`;
+  };
+  const historyControls = (bookmark?: BookmarkSave) =>
+    historyOwner && (
+      <ReaderHistory
+        key={historyOwner}
+        history={locationHistory}
+        label={documentLabel}
+        go={(point, selected) =>
+          goToLocator(
+            point.locator,
+            "history",
+            locationHistory.placement(point, selected),
+          )
+        }
+        bookmark={bookmark}
+      />
+    );
 
   const positionActions = (
     <div className="reading-position-actions">
@@ -1463,20 +1494,24 @@ function BookReader() {
       data-reading-mode={temporary ? "temporary" : "normal"}
       className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
     >
-      {historyControls &&
+      {locationControls &&
         createPortal(
-          <ReaderHistory
-            key={historyOwner}
-            history={locationHistory}
-            label={(target) => {
-              const index = documentIndex(target);
-              return index < 0
-                ? "Unavailable document"
-                : readingOrder[index]?.title || `Document ${index + 1}`;
-            }}
-            go={goToHistory}
-          />,
-          historyControls,
+          bookmarkOwner ? (
+            <ReaderBookmarks
+              key={bookmarkOwner}
+              bookId={id}
+              account={bookmarkOwner}
+              label={documentLabel}
+              capture={() => (showDocument ? captureViewing() : null)}
+              go={(locator, valid) =>
+                goToLocator(locator, "bookmark", { valid })
+              }
+              history={historyControls}
+            />
+          ) : (
+            historyControls()
+          ),
+          locationControls,
         )}
       <div className="reading-chrome flex flex-col gap-1">
         <div className="reading-toolbar">
