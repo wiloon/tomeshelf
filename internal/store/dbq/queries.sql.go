@@ -113,6 +113,26 @@ func (q *Queries) DeleteCatalogBook(ctx context.Context, id string) (int64, erro
 	return result.RowsAffected()
 }
 
+const deleteReadingExcerpt = `-- name: DeleteReadingExcerpt :execrows
+DELETE FROM reading_excerpts
+WHERE user_id = (SELECT users.id FROM users WHERE username = ?1)
+  AND book_id = ?2 AND reading_excerpts.id = ?3
+`
+
+type DeleteReadingExcerptParams struct {
+	Username string
+	BookID   string
+	ID       int64
+}
+
+func (q *Queries) DeleteReadingExcerpt(ctx context.Context, arg DeleteReadingExcerptParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReadingExcerpt, arg.Username, arg.BookID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = ?
 `

@@ -248,3 +248,8 @@ WHERE users.username = sqlc.arg(username) AND idempotency_key = sqlc.arg(idempot
 SELECT reading_excerpts.* FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
 WHERE users.username = sqlc.arg(username) AND book_id = sqlc.arg(book_id)
 ORDER BY reading_excerpts.id DESC;
+
+-- name: DeleteReadingExcerpt :execrows
+DELETE FROM reading_excerpts
+WHERE user_id = (SELECT users.id FROM users WHERE username = sqlc.arg(username))
+  AND book_id = sqlc.arg(book_id) AND reading_excerpts.id = sqlc.arg(id);

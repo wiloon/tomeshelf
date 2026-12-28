@@ -70,6 +70,7 @@ type Store interface {
 	SetLocationHistoryRetention(ctx context.Context, username, bookID string, limit int64) error
 	CreateReadingExcerpt(ctx context.Context, username, bookID, key string, content store.ExcerptContent) (store.ReadingExcerpt, error)
 	ListReadingExcerpts(ctx context.Context, username, bookID string) ([]store.ReadingExcerpt, error)
+	DeleteReadingExcerpt(ctx context.Context, username, bookID string, excerptID int64) error
 }
 
 // Library is the books in a data directory. Its methods are safe for

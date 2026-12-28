@@ -18,3 +18,7 @@ func (l *Library) CreateReadingExcerpt(ctx context.Context, username, bookID, ke
 func (l *Library) ListReadingExcerpts(ctx context.Context, username, bookID string) ([]store.ReadingExcerpt, error) {
 	return l.store.ListReadingExcerpts(ctx, username, bookID)
 }
+
+func (l *Library) DeleteReadingExcerpt(ctx context.Context, username, bookID string, excerptID int64) error {
+	return l.store.DeleteReadingExcerpt(ctx, username, bookID, excerptID)
+}

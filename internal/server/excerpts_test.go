@@ -119,7 +119,13 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 		return e.excerptRequest(t, http.MethodPost, excerptsPath(id), user, payload)
 	}
 	payload := excerptBody(href, adminName, "key", excerptText, excerptRange)
+	now := time.Now().Truncate(time.Millisecond)
+	e.store.Now = func() time.Time { return now }
 	created := decodeExcerptResponse[excerptResponse](t, post(id, admin, payload), http.StatusCreated)
+	if !created.CreatedAt.Equal(now) {
+		t.Fatalf("createdAt = %s, want %s", created.CreatedAt, now)
+	}
+	now = now.Add(time.Second)
 	conflicts := []struct{ book, payload string }{
 		{id, excerptBody(href, adminName, "key", "Changed", excerptRange)},
 		{second, excerptBody(secondHref, adminName, "key", excerptText, excerptRange)},
@@ -138,4 +144,61 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 	if theirs.ID == created.ID || theirs.Text != "Their text" {
 		t.Fatalf("other account's save returned %+v", theirs)
 	}
+}
+
+func TestExcerptDeletionAndCatalogLifecycle(t *testing.T) {
+	e := newEnv(t, buildFS())
+	admin := e.setup(t)
+	other := e.otherUser(t, "other")
+	epub := fixture(t, "chapters.epub")
+	id := e.importedID(t, admin, epub)
+	second := e.importedID(t, admin, fixture(t, "epub3.epub"))
+	path := excerptsPath(id)
+	href := readingOrderHref(t, e, id, admin, 0)
+	create := func(c *http.Cookie, account string) int64 {
+		t.Helper()
+		res := e.excerptRequest(t, http.MethodPost, path, c, excerptBody(href, account, "key", excerptText, excerptRange))
+		return decodeExcerptResponse[excerptResponse](t, res, http.StatusCreated).ID
+	}
+	list := func(book string, c *http.Cookie, want ...int64) {
+		t.Helper()
+		got := decodeExcerptResponse[[]excerptResponse](t, e.get(t, excerptsPath(book), c), http.StatusOK)
+		if got == nil || len(got) != len(want) || len(want) == 1 && got[0].ID != want[0] {
+			t.Fatalf("listed excerpts = %+v, want IDs %v", got, want)
+		}
+	}
+	remove := func(book string, c *http.Cookie, account string, excerpt int64) *http.Response {
+		t.Helper()
+		return e.excerptRequest(t, http.MethodDelete, fmt.Sprintf("%s/%d", excerptsPath(book), excerpt), c,
+			fmt.Sprintf(`{"expectedAccount":%q}`, account))
+	}
+
+	mine := create(admin, adminName)
+	list(id, other)
+	list(second, admin)
+	theirs := create(other, "other")
+	requireJSONError(t, remove(id, nil, adminName, mine), http.StatusUnauthorized)
+	requireJSONError(t, remove(id, admin, "other", mine), http.StatusForbidden)
+	requireJSONError(t, remove(id, other, "other", mine), http.StatusNotFound)
+	requireJSONError(t, remove(second, admin, adminName, mine), http.StatusNotFound)
+
+	requireStatus(t, e.membership(t, http.MethodDelete, id, admin), http.StatusNoContent)
+	list(id, admin, mine)
+	requireStatus(t, e.deleteBook(t, id, admin), http.StatusNoContent)
+	requireJSONError(t, e.get(t, path, admin), http.StatusNotFound)
+	requireJSONError(t, e.get(t, path, other), http.StatusNotFound)
+	requireJSONError(t, remove(id, admin, adminName, mine), http.StatusNotFound)
+	requireJSONError(t, e.excerptRequest(t, http.MethodPost, path, admin,
+		excerptBody(href, adminName, "new", excerptText, excerptRange)), http.StatusNotFound)
+	if got := e.importedID(t, admin, epub); got != id {
+		t.Fatalf("reimported book = %s, want %s", got, id)
+	}
+	list(id, admin, mine)
+	list(id, other, theirs)
+
+	requireStatus(t, remove(id, admin, adminName, mine), http.StatusNoContent)
+	requireStatus(t, e.deleteBook(t, id, admin), http.StatusNoContent)
+	e.importedID(t, admin, epub)
+	list(id, admin)
+	list(id, other, theirs)
 }

@@ -11,6 +11,7 @@ import (
 )
 
 var ErrExcerptConflict = errors.New("idempotency key already used")
+var ErrUnknownExcerpt = errors.New("reading excerpt not found")
 
 // ExcerptEndpoint locates a UTF-16 offset in a one-based document block.
 type ExcerptEndpoint struct {
@@ -99,4 +100,19 @@ func readingExcerpt(row dbq.ReadingExcerpt) (ReadingExcerpt, error) {
 	}
 	err := json.Unmarshal([]byte(row.TextRange), &result.Range)
 	return result, err
+}
+
+func (s *Store) DeleteReadingExcerpt(ctx context.Context, username, bookID string, excerptID int64) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
+			return err
+		}
+		count, err := q.DeleteReadingExcerpt(ctx, dbq.DeleteReadingExcerptParams{
+			Username: username, BookID: bookID, ID: excerptID,
+		})
+		if err == nil && count == 0 {
+			return ErrUnknownExcerpt
+		}
+		return err
+	})
 }
