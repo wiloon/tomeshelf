@@ -600,6 +600,15 @@ func nullInt64(n *int64) sql.NullInt64 {
 	return sql.NullInt64{Int64: *n, Valid: true}
 }
 
+func (s *Store) inAvailableBookTx(ctx context.Context, username, bookID string, fn func(*dbq.Queries) error) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
+			return err
+		}
+		return fn(q)
+	})
+}
+
 func (s *Store) inTx(ctx context.Context, fn func(*dbq.Queries) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

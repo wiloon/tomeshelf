@@ -47,6 +47,22 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
+type expectedAccountJSON struct {
+	ExpectedAccount string `json:"expectedAccount"`
+}
+
+func (a expectedAccountJSON) matches(w http.ResponseWriter, user string) bool {
+	switch {
+	case a.ExpectedAccount == "":
+		writeError(w, http.StatusBadRequest, "expectedAccount is required")
+	case a.ExpectedAccount != user:
+		writeError(w, http.StatusForbidden, "expectedAccount does not match the session")
+	default:
+		return true
+	}
+	return false
+}
+
 type userJSON struct {
 	Username        string `json:"username"`
 	Role            string `json:"role,omitempty"`
