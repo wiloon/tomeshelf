@@ -472,7 +472,7 @@
   gap: 0.5rem;
 }
 
-.reading-toolbar > a {
+.reading-toolbar-start {
   justify-self: start;
 }
 
@@ -750,7 +750,7 @@
   > .reading-immersive
   > .reading-chrome
   > .reading-toolbar
-  > a,
+  > .reading-toolbar-start,
 .reader-shell
   > main
   > .reading-immersive
@@ -1076,6 +1076,47 @@
 
   .reading-wheel input::before {
     display: none;
+  }
+}
+
+.reading-excerpt-status {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 100%;
+  z-index: 3;
+  width: max-content;
+  max-width: min(16rem, 65vw);
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+  background: var(--page-fg);
+  color: var(--page-bg);
+  font-size: 0.875rem;
+}
+
+:root[data-reading-layout="scroll"] .reading-excerpts {
+  position: fixed;
+  inset-inline-end: 1rem;
+  inset-block-end: calc(0.5rem + env(safe-area-inset-bottom));
+  z-index: 2;
+  border: 1px solid var(--page-rule);
+  border-radius: 0.5rem;
+  background: var(--page-bg);
+}
+
+:root[data-reading-layout="scroll"]
+  [data-reading-mode="temporary"]
+  .reading-excerpts {
+  inset-block-end: calc(4rem + env(safe-area-inset-bottom));
+}
+
+:root[data-reading-layout="scroll"] .reading-excerpt-status {
+  inset-inline: auto 0;
+  inset-block: auto 100%;
+}
+
+@media (min-width: 600px) and (max-width: 1023px) {
+  .reading-toolbar:has(.reading-excerpts) {
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
   }
 }
 

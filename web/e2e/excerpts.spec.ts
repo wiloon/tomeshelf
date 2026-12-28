@@ -38,7 +38,7 @@ async function addSelectionFixture(page: Page) {
   });
 }
 
-test("saves the full selection and lists it after returning from the bookshelf", async ({
+test("saves and reopens the full selection after returning from the bookshelf", async ({
   page,
 }) => {
   await addSelectionFixture(page);
@@ -61,12 +61,9 @@ test("saves the full selection and lists it after returning from the bookshelf",
   await page.getByRole("link", { name: "My Bookshelf" }).click();
   await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
-  await page.getByRole("button", { name: "Excerpts", exact: true }).click();
-  await expect(
-    page
-      .getByRole("dialog", { name: "Excerpts" })
-      .getByText(sample, { exact: true }),
-  ).toBeVisible();
+  await openExcerpt(page, sample);
+  await expect.poll(() => visibleHighlight(page)).toBe(sample);
+  await expect(article(page).locator("#sample em")).toHaveText("book");
 });
 
 const excerptsButton = (page: Page) =>

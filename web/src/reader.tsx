@@ -364,12 +364,7 @@ function BookDocument({
       } else {
         const first = range.getClientRects()[0];
         if (!first) return "unresolved";
-        const controls =
-          article.parentElement?.querySelector(".reading-excerpts");
-        const top =
-          window.scrollY +
-          first.top -
-          (controls?.getBoundingClientRect().height ?? 0);
+        const top = window.scrollY + first.top;
         window.scrollTo({ top, behavior: "instant" });
       }
       excerptPlaced = true;
@@ -1386,6 +1381,16 @@ function BookReader() {
       ? manifest.data.metadata.title
       : Object.values(manifest.data.metadata.title)[0];
 
+  const excerpts = account && (
+    <ReaderExcerpts
+      key={account}
+      bookId={id}
+      account={account}
+      href={showDocument ? href : undefined}
+      reopen={reopenExcerpt}
+    />
+  );
+
   return (
     <div
       data-reading-mode={temporary ? "temporary" : "normal"}
@@ -1393,27 +1398,30 @@ function BookReader() {
     >
       <div className="reading-chrome flex flex-col gap-1">
         <div className="reading-toolbar">
-          <Link
-            to="/"
-            className="reading-toolbar-control"
-            aria-label="My Bookshelf"
-            onClick={() => flushNavigation()}
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          <div className="reading-toolbar-start flex items-center">
+            <Link
+              to="/"
+              className="reading-toolbar-control"
+              aria-label="My Bookshelf"
+              onClick={() => flushNavigation()}
             >
-              <path d="m9 6-6 6 6 6M3 12h18" />
-            </svg>
-            <span>
-              <span className="reading-wide-label">My </span>Bookshelf
-            </span>
-          </Link>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m9 6-6 6 6 6M3 12h18" />
+              </svg>
+              <span>
+                <span className="reading-wide-label">My </span>Bookshelf
+              </span>
+            </Link>
+            {pages && excerpts}
+          </div>
           <h2
             className="reading-title truncate text-center text-base font-semibold"
             title={title}
@@ -1509,15 +1517,7 @@ function BookReader() {
           />
         )}
       </div>
-      {account && (
-        <ReaderExcerpts
-          key={account}
-          bookId={id}
-          account={account}
-          href={showDocument ? href : undefined}
-          reopen={reopenExcerpt}
-        />
-      )}
+      {!pages && excerpts}
       {positionError && (
         <p role="alert" className="text-red-700">
           The reading position could not be loaded.

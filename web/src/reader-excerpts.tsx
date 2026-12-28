@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   deleteExcerpt,
   excerptsQuery,
@@ -35,9 +36,7 @@ export function ReaderExcerpts({
         if (report.source !== "excerpt") return;
         setBusy(false);
         setStatus(
-          report.outcome === "complete"
-            ? "Excerpt opened."
-            : "Could not reopen the excerpt.",
+          report.outcome === "complete" ? "" : "Could not reopen the excerpt.",
         );
       }),
     [],
@@ -94,73 +93,100 @@ export function ReaderExcerpts({
   }
 
   return (
-    <div className="reading-excerpts sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-4 bg-(--page-bg) px-2 text-sm">
+    <div className="reading-excerpts relative flex items-center">
       <button
         type="button"
-        className="underline"
+        className="reading-toolbar-control"
+        aria-label="Save excerpt"
+        title="Save excerpt"
         disabled={busy || !href}
         // Keep the article selection through the button press.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => void save()}
       >
-        Save excerpt
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+        </svg>
       </button>
       <button
         type="button"
-        className="underline"
+        className="reading-toolbar-control"
+        aria-label="Excerpts"
+        title="Excerpts"
         disabled={busy}
         onClick={() => {
           setOpen(true);
           dialog.current?.showModal();
         }}
       >
-        Excerpts
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
+        </svg>
       </button>
-      {!open && status && <span role="status">{status}</span>}
-      <dialog
-        ref={dialog}
-        aria-label="Excerpts"
-        onClose={() => setOpen(false)}
-        className="m-auto max-h-[80vh] w-full max-w-md overflow-y-auto bg-(--page-bg) p-4 text-(--page-fg) shadow-xl backdrop:bg-black/40"
-      >
-        <div className="flex justify-between gap-4">
-          <h2 className="text-lg font-semibold">Excerpts</h2>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => dialog.current?.close()}
-          >
-            Close
-          </button>
-        </div>
-        {open && status && <p role="status">{status}</p>}
-        {excerpts.isPending && <p role="status">Loading excerpts…</p>}
-        {excerpts.isError && <p role="status">Could not load excerpts.</p>}
-        {excerpts.isSuccess && excerpts.data.length === 0 && (
-          <p>No saved excerpts.</p>
-        )}
-        <ul className="flex flex-col gap-3">
-          {excerpts.data?.map((excerpt) => (
-            <li key={excerpt.id}>
-              <button
-                type="button"
-                className="whitespace-pre-wrap break-words text-start underline"
-                onClick={() => void choose(excerpt)}
-              >
-                {excerpt.text}
-              </button>
-              <button
-                type="button"
-                className="ml-3 underline"
-                disabled={busy}
-                onClick={() => void remove(excerpt.id)}
-              >
-                Remove excerpt
-              </button>
-            </li>
-          ))}
-        </ul>
-      </dialog>
+      {!open && status && (
+        <span role="status" className="reading-excerpt-status">
+          {status}
+        </span>
+      )}
+      {createPortal(
+        <dialog
+          ref={dialog}
+          aria-label="Excerpts"
+          onClose={() => setOpen(false)}
+          className="m-auto max-h-[80vh] w-full max-w-md overflow-y-auto bg-(--page-bg) p-4 text-(--page-fg) shadow-xl backdrop:bg-black/40"
+        >
+          <div className="flex justify-between gap-4">
+            <h2 className="text-lg font-semibold">Excerpts</h2>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => dialog.current?.close()}
+            >
+              Close
+            </button>
+          </div>
+          {open && status && <p role="status">{status}</p>}
+          {excerpts.isPending && <p role="status">Loading excerpts…</p>}
+          {excerpts.isError && <p role="status">Could not load excerpts.</p>}
+          {excerpts.isSuccess && excerpts.data.length === 0 && (
+            <p>No saved excerpts.</p>
+          )}
+          <ul className="flex flex-col gap-3">
+            {excerpts.data?.map((excerpt) => (
+              <li key={excerpt.id}>
+                <button
+                  type="button"
+                  className="whitespace-pre-wrap break-words text-start underline"
+                  onClick={() => void choose(excerpt)}
+                >
+                  {excerpt.text}
+                </button>
+                <button
+                  type="button"
+                  className="ml-3 underline"
+                  disabled={busy}
+                  onClick={() => void remove(excerpt.id)}
+                >
+                  Remove excerpt
+                </button>
+              </li>
+            ))}
+          </ul>
+        </dialog>,
+        document.body,
+      )}
     </div>
   );
 }
