@@ -195,6 +195,10 @@ for (const layout of ["pages", "scroll"] as const) {
       page.getByText("Temporary navigation", { exact: true }),
     ).not.toBeVisible();
     expect(await readResume()).toEqual(resume);
+    if (layout === "scroll") {
+      await page.getByRole("link", { name: "Next", exact: true }).click();
+      await expect(page).toHaveURL(/\/read\/2$/);
+    }
   });
 }
 

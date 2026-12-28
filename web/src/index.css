@@ -758,7 +758,8 @@
   > .reading-toolbar
   > div
   > button:not(.immersive-toggle),
-.reading-immersive > .reading-chrome > .reading-toolbar > .reading-title {
+.reading-immersive > .reading-chrome > .reading-toolbar > .reading-title,
+.reading-immersive > .reading-excerpts {
   display: none;
 }
 
@@ -1095,8 +1096,10 @@
 
 :root[data-reading-layout="scroll"] .reading-excerpts {
   position: fixed;
-  inset-inline-end: 1rem;
+  inset-inline: 0;
   inset-block-end: calc(0.5rem + env(safe-area-inset-bottom));
+  width: max-content;
+  margin-inline: auto;
   z-index: 2;
   border: 1px solid var(--page-rule);
   border-radius: 0.5rem;
@@ -1110,8 +1113,9 @@
 }
 
 :root[data-reading-layout="scroll"] .reading-excerpt-status {
-  inset-inline: auto 0;
+  inset-inline-start: 50%;
   inset-block: auto 100%;
+  transform: translateX(-50%);
 }
 
 @media (min-width: 600px) and (max-width: 1023px) {
