@@ -25,6 +25,26 @@ func setRetention(t *testing.T, st *store.Store, limit int64) {
 	}
 }
 
+func TestLocationHistoryRetentionMigrationKeepsExistingHistory(t *testing.T) {
+	path, db := openAtVersion(t, 17)
+	mustExec(t, db, "INSERT INTO users (id, username, password_hash) VALUES (1, 'ada', 'hash')")
+	mustExec(t, db, "INSERT INTO catalog_books (id, title, authors) VALUES (?, 'Shared', '[]')", shaShared)
+	mustExec(t, db, "INSERT INTO location_history (user_id, book_id, locator, source, accepted_at) VALUES (1, ?, ?, 'click', 1000)",
+		shaShared, `{"Href":"one.xhtml"}`)
+	mustExec(t, db, "INSERT INTO location_history_tabs (user_id, book_id, tab_id, highest_sequence) VALUES (1, ?, 'tab', 3)", shaShared)
+	st, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	requireRetention(t, st, "ada", shaShared, 100)
+	appendHistory(t, st, "tab", 3, store.ReadingPosition{Href: "stale.xhtml"})
+	if got := listHistory(t, st); len(got) != 1 || got[0].Locator.Href != "one.xhtml" || got[0].Source != "click" {
+		t.Fatalf("history after migration and replay = %+v, want the original click", got)
+	}
+}
+
 func TestLocationHistoryRetentionPrunesByWriteOrder(t *testing.T) {
 	st, _ := historyStore(t)
 	requireRetention(t, st, "ada", shaShared, 100)
