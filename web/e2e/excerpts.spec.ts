@@ -303,6 +303,39 @@ for (const width of [390, 1280]) {
   });
 }
 
+for (const width of [320, 390, 1280]) {
+  test(`Scroll selection feedback leaves reading-order controls clear at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await addSelectionFixture(page);
+    await openBook(page);
+    await saveSettings(page, { layout: "scroll" });
+    await page.reload();
+    await selectExcerpt(page, "pre");
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await page.getByRole("button", { name: "Save excerpt" }).click();
+
+    const status = page.getByRole("status").filter({
+      hasText: "Select text in a numbered block to save an excerpt.",
+    });
+    const order = page.getByRole("navigation", { name: "Reading order" });
+    const feedback = await status.boundingBox();
+    const previous = await order
+      .getByText("Previous", { exact: true })
+      .boundingBox();
+    const next = await order.getByText("Next", { exact: true }).boundingBox();
+    if (!feedback || !previous || !next)
+      throw new Error(
+        "Expected selection feedback and both reading-order controls",
+      );
+    expect(previous.x + previous.width).toBeLessThanOrEqual(feedback.x);
+    expect(feedback.x + feedback.width).toBeLessThanOrEqual(next.x);
+  });
+}
+
 for (const scope of ["account", "book"] as const) {
   test(`keeps cached excerpts, feedback and highlight scoped when switching ${scope}`, async ({
     page,

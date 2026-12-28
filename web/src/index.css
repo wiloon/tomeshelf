@@ -1118,6 +1118,13 @@
   transform: translateX(-50%);
 }
 
+@media (width < 600px) {
+  :root[data-reading-layout="scroll"] .reading-excerpt-status {
+    /* Leave room for the reading-order controls beside the status. */
+    max-width: clamp(7rem, calc(100vw - 16rem), 16rem);
+  }
+}
+
 @media (min-width: 600px) and (max-width: 1023px) {
   .reading-toolbar:has(.reading-excerpts) {
     grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
