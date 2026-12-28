@@ -97,6 +97,19 @@ function documentURL(
   return index < 0 ? null : `${readingURL(bookId, index + 1)}${url.hash}`;
 }
 
+export function sameHref(a: string, b: string): boolean {
+  try {
+    return decodeURIComponent(a) === decodeURIComponent(b);
+  } catch {
+    return a === b;
+  }
+}
+
+export function bookTitle(manifest: Manifest): string {
+  const { title } = manifest.metadata;
+  return typeof title === "string" ? title : Object.values(title)[0];
+}
+
 export async function fetchManifest(bookId: string): Promise<Manifest> {
   const res = await fetch(`/api/books/${bookId}/manifest`);
   if (res.status === 404) {

@@ -6,9 +6,10 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { manifestQuery } from "./book-queries";
 import { continueReadingBook } from "./continue-reading";
 import { catalogQuery } from "./library";
-import { fetchManifest, NotFoundError } from "./navigator";
+import { NotFoundError, sameHref } from "./navigator";
 import { stashPendingRestore } from "./pending-restore";
 import { fetchPosition } from "./position-api";
 
@@ -49,25 +50,12 @@ export function LatestBookResumePage() {
   );
 }
 
-function sameHref(a: string, b: string): boolean {
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b);
-  } catch {
-    return a === b;
-  }
-}
-
 // The resume address: load the stored position and replace this URL with the
 // stored document's address (ADR-0005).
 export function ResumePage() {
   const { id } = route.useParams();
   const navigate = useNavigate();
-  const manifest = useQuery({
-    queryKey: ["manifest", id],
-    queryFn: () => fetchManifest(id),
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const manifest = useQuery(manifestQuery(id));
   const position = useQuery({
     queryKey: ["position", id],
     queryFn: () => fetchPosition(id),

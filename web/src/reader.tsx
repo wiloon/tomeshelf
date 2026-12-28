@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,7 +22,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
-import type { ReadingExcerpt } from "./excerpts-api";
+import { manifestQuery } from "./book-queries";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./identity-api";
 import {
   cancelNavigationLoad,
+  type ExcerptTarget,
   finishNavigationArrival,
   isCurrentNavigationAddress,
   isLatestNavigation,
@@ -48,14 +50,15 @@ import {
   takeNavigationIntent,
 } from "./navigation-intent";
 import {
+  bookTitle,
   contentId,
   type DocumentPlace,
   fetchDocument,
-  fetchManifest,
   type Link as ManifestLink,
   markReadingPage,
   NotFoundError,
   renderDocument,
+  sameHref,
   tocEntryURL,
 } from "./navigator";
 import {
@@ -160,14 +163,6 @@ function availableArticleWidth(article: HTMLElement): number {
   return host?.clientWidth ?? window.innerWidth;
 }
 
-function sameHref(a: string, b: string): boolean {
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b);
-  } catch {
-    return a === b;
-  }
-}
-
 // The document's text, rendered into the page's own DOM (ADR-0001). It
 // starts at its top, at the URL's fragment, or at a restored Locator.
 type SpreadPages = { page: number; pages: number; perSpread: number };
@@ -193,6 +188,7 @@ function BookDocument({
   layout,
   pagesRef,
   restore,
+  excerptArrival,
   applyRestore,
   withoutCapture,
   markProgrammatic,
@@ -213,6 +209,7 @@ function BookDocument({
   layout: Layout;
   pagesRef: RefObject<PagesController | null>;
   restore: Locator | null;
+  excerptArrival?: { token: number; target: ExcerptTarget };
   applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
@@ -259,6 +256,17 @@ function BookDocument({
   onMoveRef.current = onMove;
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
+  // The committed render still owns placement when Strict Mode replays the
+  // effect after the intent has been settled. Clearing the intent on a later
+  // render must not itself trigger a new layout.
+  const excerptForPlacement = useEffectEvent((token: number | null) => {
+    if (
+      excerptArrival &&
+      (token === excerptArrival.token ||
+        (token === null && isLatestNavigation(excerptArrival.token)))
+    )
+      return excerptArrival.target;
+  });
 
   useLayoutEffect(() => markReadingPage(bookId), [bookId]);
 
@@ -290,10 +298,9 @@ function BookDocument({
         : undefined;
     const pending =
       returning ?? (navigationToken === null ? restoreRef.current : null);
-    const excerpt =
-      navigationToken !== null
-        ? pendingNavigationExcerpt(navigationToken)
-        : undefined;
+    const excerpt = atThisAddress
+      ? excerptForPlacement(navigationToken)
+      : undefined;
     const intent = atThisAddress ? takeNavigationIntent() : "address";
     let kind = pending || excerpt ? "restore" : intent;
     const arrive = navigationToken !== null ? pendingNavigationAt(path) : null;
@@ -316,7 +323,7 @@ function BookDocument({
           (completion, onPlaced) => noteArrival(kind, completion, onPlaced),
         );
         if (outcome === "cancel") recoverDeparture(navigationToken);
-      } else {
+      } else if (!excerpt) {
         noteArrival(kind);
       }
     };
@@ -906,8 +913,8 @@ function documentQuery(bookId: string, href: string | undefined) {
 
 function BookReader() {
   const me = useIdentity();
+  const { history } = useRouter();
   const account = me.isSuccess ? excerptAccount(me.data) : undefined;
-  const client = useQueryClient();
   useLayoutEffect(() => {
     if (account)
       return () => {
@@ -918,10 +925,21 @@ function BookReader() {
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
+  const requestedPath = navigationDocumentPath(
+    `/books/${encodeURIComponent(id)}/read/${n}`,
+  );
+  const requestedToken = pendingNavigationToken(requestedPath);
+  const excerptTarget =
+    requestedToken === null
+      ? undefined
+      : pendingNavigationExcerpt(requestedToken);
   const bookmarkOwner = me.isSuccess ? bookmarkAccount(me.data) : undefined;
   const historyOwner = me.isSuccess ? historyAccount(me.data) : undefined;
   const locationHistory = useReaderHistory(id, historyOwner);
-  const [pending] = useState(() => takePendingRestore(id));
+  const [pending] = useState(() => {
+    const resume = takePendingRestore(id);
+    return excerptTarget ? null : resume;
+  });
   const [restore, setRestore] = useState<Locator | null>(
     () => pending?.locator ?? null,
   );
@@ -932,18 +950,31 @@ function BookReader() {
     retry: false,
   });
   const positionError = pending?.error ?? durablePosition.isError;
-  const manifest = useQuery({
-    queryKey: ["manifest", id],
-    queryFn: () => fetchManifest(id),
-    enabled: n > 0,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const manifest = useQuery({ ...manifestQuery(id), enabled: n > 0 });
   const readingOrder = manifest.data?.readingOrder ?? [];
   const href = readingOrder[n - 1]?.href;
   const documentIndex = (target: string) =>
     readingOrder.findIndex((link) => sameHref(link.href, target));
-  const doc = useQuery(documentQuery(id, href));
+  const doc = useQuery({
+    ...documentQuery(id, href),
+    ...(excerptTarget && { staleTime: 0, refetchOnMount: "always" as const }),
+  });
+  const excerptArrival =
+    excerptTarget && requestedToken !== null
+      ? { token: requestedToken, target: excerptTarget }
+      : undefined;
+  const excerptToken = excerptArrival?.token ?? null;
+  useLayoutEffect(
+    () => () => {
+      // Strict Mode replays this cleanup while the destination is still current.
+      if (
+        excerptToken !== null &&
+        navigationDocumentPath(history.location.href) !== requestedPath
+      )
+        cancelNavigationLoad(requestedPath, excerptToken);
+    },
+    [excerptToken, history, requestedPath],
+  );
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
@@ -1128,12 +1159,18 @@ function BookReader() {
   // The failure belongs to this document and the intent that requested it.
   // isError can stay true across two cached failures, and the live URL can
   // already name a newer move. A failed manifest never mounts a document.
-  const requestedPath = navigationDocumentPath(
-    `/books/${encodeURIComponent(id)}/read/${n}`,
-  );
+  const deniedExcerpt =
+    excerptTarget &&
+    (me.isError ||
+      (me.isSuccess && account !== excerptTarget.account) ||
+      positionError);
   const failedToken =
-    n > 0 && (manifest.isError || doc.isError || (manifest.isSuccess && !href))
-      ? pendingNavigationToken(requestedPath)
+    n > 0 &&
+    (manifest.isError ||
+      (doc.isError && !doc.isFetching) ||
+      (manifest.isSuccess && !href) ||
+      deniedExcerpt)
+      ? requestedToken
       : null;
   useEffect(() => {
     if (
@@ -1358,41 +1395,6 @@ function BookReader() {
     followJump(target);
   };
 
-  const reopenExcerpt = async (excerpt: ReadingExcerpt) => {
-    const targetIndex = documentIndex(excerpt.href);
-    const targetHref = readingOrder[targetIndex]?.href;
-    const departure = document.getElementById(contentId);
-    if (!departure || targetHref === undefined || !account || !canNavigate())
-      return false;
-    const address = window.location.href;
-    const targetN = targetIndex + 1;
-    let candidate = departure;
-    if (targetN !== n) {
-      const html = await client.fetchQuery(documentQuery(id, targetHref));
-      candidate = document.createElement("article");
-      renderDocument(candidate, html, { bookId: id, readingOrder, n: targetN });
-    }
-    if (
-      !departure.isConnected ||
-      address !== window.location.href ||
-      currentExcerptAccount(client) !== account ||
-      !canNavigate() ||
-      !resolveExactBlockRange(candidate, excerpt.range, excerpt.text)
-    )
-      return false;
-
-    const target = `/books/${encodeURIComponent(id)}/read/${targetN}`;
-    flushNavigation();
-    setNavigationIntent("move", target, {
-      source: "excerpt",
-      force: true,
-      excerpt: { range: excerpt.range, text: excerpt.text, account },
-      recordJump: captureJump(),
-    });
-    followJump(target);
-    return true;
-  };
-
   const turn = (direction: Turn) => {
     pagesRef.current?.turn(direction);
   };
@@ -1427,13 +1429,23 @@ function BookReader() {
   // A resume restore waits for settings to settle so a saved scroll layout is
   // not painted as pages first (ADR-0005). Ordinary opens do not wait.
   const waitingForRestore = Boolean(restoreToApply) && !loadSettled;
+  // The source jump initializes temporary navigation from the durable resume.
+  // Mounting the article sooner would consume the intent in the wrong layout.
+  const waitingForExcerpt =
+    excerptTarget &&
+    (!loadSettled ||
+      !durablePosition.isSuccess ||
+      durablePosition.fetchStatus !== "idle" ||
+      !doc.isSuccess ||
+      doc.fetchStatus !== "idle" ||
+      account !== excerptTarget.account);
   const showDocument =
-    settingsReady && doc.data !== undefined && !waitingForRestore;
+    settingsReady &&
+    doc.data !== undefined &&
+    !waitingForRestore &&
+    !waitingForExcerpt;
 
-  const title =
-    typeof manifest.data.metadata.title === "string"
-      ? manifest.data.metadata.title
-      : Object.values(manifest.data.metadata.title)[0];
+  const title = bookTitle(manifest.data);
 
   const excerpts = account && (
     <ReaderExcerpts
@@ -1442,7 +1454,9 @@ function BookReader() {
       account={account}
       address={routerHref}
       href={showDocument ? href : undefined}
-      reopen={reopenExcerpt}
+      onLeave={(event) => {
+        if (isPlainClick(event)) flushNavigation();
+      }}
     />
   );
 
@@ -1643,7 +1657,7 @@ function BookReader() {
       {doc.isError && (
         <Problem text="This document could not be loaded. Please try again." />
       )}
-      {doc.isPending && <p role="status">Loading…</p>}
+      {(doc.isPending || waitingForExcerpt) && <p role="status">Loading…</p>}
       {showDocument && (
         <BookDocument
           key={placementKey}
@@ -1652,6 +1666,7 @@ function BookReader() {
           layout={settings.layout}
           pagesRef={pagesRef}
           restore={restoreToApply}
+          excerptArrival={excerptArrival}
           applyRestore={applyRestoreOnce}
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}

@@ -18,6 +18,7 @@ import {
 
 import { isAdministrator, unreachableMessage, useIdentity } from "./auth";
 import { continueReadingBook } from "./continue-reading";
+import { excerptAccount } from "./identity-api";
 import { formatProgressLine } from "./progress-line";
 
 type Book = {
@@ -187,11 +188,13 @@ const cardMenuItemClasses =
 // Keep the trigger mounted while the menu and confirmation come and go.
 function CardMenu({
   book,
+  showExcerpts,
   onAction,
   onGlobalRemove,
   add,
 }: {
   book: Book;
+  showExcerpts: boolean;
   add: boolean;
   onAction: (button: HTMLButtonElement) => void;
   onGlobalRemove?: (button: HTMLButtonElement) => void;
@@ -307,6 +310,16 @@ function CardMenu({
           >
             {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>
+          {showExcerpts && (
+            <Link
+              role="menuitem"
+              to="/books/$id/excerpts"
+              params={{ id: book.id }}
+              className={cardMenuItemClasses}
+            >
+              Excerpts
+            </Link>
+          )}
           {onGlobalRemove && (
             <button
               role="menuitem"
@@ -381,6 +394,8 @@ function LibraryPage({ shared }: { shared: boolean }) {
   const queryClient = useQueryClient();
   const me = useIdentity();
   const administrator = shared && isAdministrator(me);
+  const showExcerpts =
+    !shared && me.isSuccess && Boolean(excerptAccount(me.data));
   const shelf = useQuery({
     queryKey: ["books"],
     queryFn: () => fetchBooks("/api/books"),
@@ -667,6 +682,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
                   </Link>
                   <CardMenu
                     book={book}
+                    showExcerpts={showExcerpts}
                     add={shared && !book.inBookshelf}
                     onGlobalRemove={
                       administrator

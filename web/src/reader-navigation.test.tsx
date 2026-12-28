@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
 // One column exhausts a turn out of the document, which the cross-document
@@ -57,6 +58,7 @@ vi.mock("./spread-layout", () => {
 });
 
 import { App } from "./app";
+import type { ReadingExcerpt } from "./excerpts-api";
 import {
   type NavigationReport,
   setNavigationIntent,
@@ -177,6 +179,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   setNavigationIntent("move", window.location.href);
   takeNavigationIntent();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -186,7 +189,11 @@ function reports(): NavigationReport[] {
   return list;
 }
 
-function installFetch(layout: Layout, history?: TestHistory) {
+function installFetch(
+  layout: Layout,
+  history?: TestHistory,
+  source?: { excerpts: ReadingExcerpt[]; position: Promise<Response> },
+) {
   let releaseSettings!: () => void;
   const settingsGate = new Promise<void>((resolve) => {
     releaseSettings = resolve;
@@ -205,8 +212,11 @@ function installFetch(layout: Layout, history?: TestHistory) {
           role: "reader",
           privateHistory: history !== undefined,
           ...(bookmarkAPI ? { privateBookmarks: true } : {}),
+          ...(source ? { privateExcerpts: true } : {}),
         });
       }
+      if (url.startsWith(`/api/books/${book}/excerpts?`))
+        return Response.json(source?.excerpts ?? []);
       if (url.startsWith(`/api/books/${book}/history/retention`)) {
         if (method === "PUT")
           return retentionSave?.() ?? new Response(null, { status: 204 });
@@ -248,7 +258,7 @@ function installFetch(layout: Layout, history?: TestHistory) {
       }
       if (url === `/api/books/${book}/position`) {
         if (method === "PUT") return new Response(null, { status: 204 });
-        return new Response(null, { status: 404 });
+        return source?.position ?? new Response(null, { status: 404 });
       }
       if (url === `/api/books/${book}/manifest`) {
         if (failManifest) return new Response(null, { status: 500 });
@@ -285,14 +295,77 @@ function installFetch(layout: Layout, history?: TestHistory) {
 function open(layout: Layout, n = 1, entries?: TestHistory) {
   window.history.replaceState(null, "", read(n));
   installFetch(layout, entries);
+  mountApp();
+}
+
+function mountApp(strict = false) {
   const history = createBrowserHistory();
   appRouter = createAppRouter(history);
-  const view = render(<App router={appRouter} />);
+  const app = <App router={appRouter} />;
+  const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
   closeMounted = () => {
     view.unmount();
     history.destroy();
   };
 }
+
+test("opens an exact excerpt source in Strict Mode after the resume lookup", async () => {
+  let releasePosition!: (response: Response) => void;
+  const position = new Promise<Response>((resolve) => {
+    releasePosition = resolve;
+  });
+  installFetch("scroll", undefined, {
+    position,
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  vi.stubGlobal(
+    "Highlight",
+    class extends Set<Range> {
+      constructor(...ranges: Range[]) {
+        super(ranges);
+      }
+    },
+  );
+  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(function (
+    this: Range,
+  ) {
+    return new DOMRect(0, this.startOffset === 9 ? 120 : 0, 10, 16);
+  });
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+
+  window.history.replaceState(null, "", `/books/${book}/excerpts`);
+  mountApp(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  await screen.findByText("Loading…");
+  expect(screen.queryByText("Document Two")).toBeNull();
+  expect(window.location.pathname).toBe(read(2));
+
+  await act(() =>
+    releasePosition(
+      Response.json({ href: "text/one.xhtml", locations: { progression: 0 } }),
+    ),
+  );
+  await screen.findByText("Temporary navigation");
+  await waitFor(() => {
+    const [range] = highlights.get("tomeshelf-excerpt") ?? [];
+    expect(range?.toString()).toBe("Two");
+    expect(range?.startContainer.isConnected).toBe(true);
+  });
+  expect(scroll).toHaveBeenLastCalledWith({ top: 120, behavior: "instant" });
+  expect(window.location.pathname).toBe(read(2));
+});
 
 function order(name: "Previous" | "Next", role: "link" | "button" = "link") {
   return within(
