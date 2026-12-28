@@ -42,6 +42,17 @@ type LocationHistoryTab struct {
 	HighestSequence int64
 }
 
+type ReadingExcerpt struct {
+	ID             int64
+	UserID         int64
+	BookID         string
+	IdempotencyKey string
+	Href           string
+	Text           string
+	TextRange      string
+	CreatedAt      int64
+}
+
 type ReadingPosition struct {
 	UserID                 int64
 	BookID                 string

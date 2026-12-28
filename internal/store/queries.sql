@@ -232,3 +232,19 @@ WHERE users.id = sqlc.arg(id) AND (
     OR EXISTS (SELECT 1 FROM users AS other WHERE other.id != users.id AND other.role = 'administrator' AND other.enabled = TRUE)
 )
 RETURNING id;
+
+-- name: InsertReadingExcerpt :one
+INSERT INTO reading_excerpts (user_id, book_id, idempotency_key, href, text, text_range, created_at)
+SELECT id, sqlc.arg(book_id), sqlc.arg(idempotency_key), sqlc.arg(href), sqlc.arg(text), sqlc.arg(text_range), sqlc.arg(created_at)
+FROM users WHERE username = sqlc.arg(username)
+ON CONFLICT (user_id, idempotency_key) DO NOTHING
+RETURNING *;
+
+-- name: GetReadingExcerptByKey :one
+SELECT reading_excerpts.* FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
+WHERE users.username = sqlc.arg(username) AND idempotency_key = sqlc.arg(idempotency_key);
+
+-- name: ListReadingExcerpts :many
+SELECT reading_excerpts.* FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
+WHERE users.username = sqlc.arg(username) AND book_id = sqlc.arg(book_id)
+ORDER BY reading_excerpts.id DESC;

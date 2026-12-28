@@ -82,6 +82,8 @@ func New(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings,
 	mux.HandleFunc("POST /api/books/{id}/history", s.postHistory)
 	mux.HandleFunc("GET /api/books/{id}/history/retention", s.historyRetention)
 	mux.HandleFunc("PUT /api/books/{id}/history/retention", s.historyRetention)
+	mux.HandleFunc("GET /api/books/{id}/excerpts", s.readingExcerpts)
+	mux.HandleFunc("POST /api/books/{id}/excerpts", s.readingExcerpts)
 	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("GET /setup", s.setupPage)
 	mux.HandleFunc("GET /signin", s.signInPage)

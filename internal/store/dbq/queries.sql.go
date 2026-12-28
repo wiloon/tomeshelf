@@ -197,6 +197,32 @@ func (q *Queries) GetLocationHistoryRetention(ctx context.Context, arg GetLocati
 	return retain_count, err
 }
 
+const getReadingExcerptByKey = `-- name: GetReadingExcerptByKey :one
+SELECT reading_excerpts.id, reading_excerpts.user_id, reading_excerpts.book_id, reading_excerpts.idempotency_key, reading_excerpts.href, reading_excerpts.text, reading_excerpts.text_range, reading_excerpts.created_at FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
+WHERE users.username = ?1 AND idempotency_key = ?2
+`
+
+type GetReadingExcerptByKeyParams struct {
+	Username       string
+	IdempotencyKey string
+}
+
+func (q *Queries) GetReadingExcerptByKey(ctx context.Context, arg GetReadingExcerptByKeyParams) (ReadingExcerpt, error) {
+	row := q.db.QueryRowContext(ctx, getReadingExcerptByKey, arg.Username, arg.IdempotencyKey)
+	var i ReadingExcerpt
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.BookID,
+		&i.IdempotencyKey,
+		&i.Href,
+		&i.Text,
+		&i.TextRange,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getReadingPosition = `-- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,
@@ -439,6 +465,48 @@ func (q *Queries) InsertMember(ctx context.Context, arg InsertMemberParams) (int
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertReadingExcerpt = `-- name: InsertReadingExcerpt :one
+INSERT INTO reading_excerpts (user_id, book_id, idempotency_key, href, text, text_range, created_at)
+SELECT id, ?1, ?2, ?3, ?4, ?5, ?6
+FROM users WHERE username = ?7
+ON CONFLICT (user_id, idempotency_key) DO NOTHING
+RETURNING id, user_id, book_id, idempotency_key, href, text, text_range, created_at
+`
+
+type InsertReadingExcerptParams struct {
+	BookID         string
+	IdempotencyKey string
+	Href           string
+	Text           string
+	TextRange      string
+	CreatedAt      int64
+	Username       string
+}
+
+func (q *Queries) InsertReadingExcerpt(ctx context.Context, arg InsertReadingExcerptParams) (ReadingExcerpt, error) {
+	row := q.db.QueryRowContext(ctx, insertReadingExcerpt,
+		arg.BookID,
+		arg.IdempotencyKey,
+		arg.Href,
+		arg.Text,
+		arg.TextRange,
+		arg.CreatedAt,
+		arg.Username,
+	)
+	var i ReadingExcerpt
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.BookID,
+		&i.IdempotencyKey,
+		&i.Href,
+		&i.Text,
+		&i.TextRange,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertSession = `-- name: InsertSession :exec
@@ -692,6 +760,49 @@ func (q *Queries) ListLocationHistory(ctx context.Context, arg ListLocationHisto
 			&i.Locator,
 			&i.Source,
 			&i.AcceptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReadingExcerpts = `-- name: ListReadingExcerpts :many
+SELECT reading_excerpts.id, reading_excerpts.user_id, reading_excerpts.book_id, reading_excerpts.idempotency_key, reading_excerpts.href, reading_excerpts.text, reading_excerpts.text_range, reading_excerpts.created_at FROM reading_excerpts JOIN users ON users.id = reading_excerpts.user_id
+WHERE users.username = ?1 AND book_id = ?2
+ORDER BY reading_excerpts.id DESC
+`
+
+type ListReadingExcerptsParams struct {
+	Username string
+	BookID   string
+}
+
+func (q *Queries) ListReadingExcerpts(ctx context.Context, arg ListReadingExcerptsParams) ([]ReadingExcerpt, error) {
+	rows, err := q.db.QueryContext(ctx, listReadingExcerpts, arg.Username, arg.BookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadingExcerpt
+	for rows.Next() {
+		var i ReadingExcerpt
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.BookID,
+			&i.IdempotencyKey,
+			&i.Href,
+			&i.Text,
+			&i.TextRange,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
