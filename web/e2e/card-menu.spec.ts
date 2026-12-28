@@ -50,25 +50,34 @@ function menuButton(page: Page) {
   return entry(page).getByRole("button", { name: `More actions for ${title}` });
 }
 
-async function expectMembershipLabelFits(menu: Locator) {
-  const membership = menu.getByRole("menuitem", {
-    name: "Remove from My Bookshelf",
+async function expectMenuFitsLabels(menu: Locator) {
+  const { rows, innerWidth } = await menu.evaluate((popup) => {
+    const rows = Array.from(
+      popup.querySelectorAll("[role=menuitem]"),
+      (row) => {
+        const label = document.createRange();
+        label.selectNodeContents(row);
+        const style = getComputedStyle(row);
+        return {
+          lines: label.getClientRects().length,
+          paddedWidth:
+            label.getBoundingClientRect().width +
+            parseFloat(style.paddingLeft) +
+            parseFloat(style.paddingRight),
+        };
+      },
+    );
+    const style = getComputedStyle(popup);
+    const innerWidth =
+      popup.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight);
+    return { rows, innerWidth };
   });
-  await expect(membership).toBeVisible();
+  for (const row of rows) expect(row.lines).toBe(1);
   expect(
-    await membership.evaluate((row) => {
-      const label = document.createRange();
-      label.selectNodeContents(row);
-      const rowBounds = row.getBoundingClientRect();
-      const labelBounds = label.getBoundingClientRect();
-      return {
-        lines: label.getClientRects().length,
-        fits:
-          labelBounds.left >= rowBounds.left &&
-          labelBounds.right <= rowBounds.right,
-      };
-    }),
-  ).toEqual({ lines: 1, fits: true });
+    Math.abs(innerWidth - Math.max(...rows.map((row) => row.paddedWidth))),
+  ).toBeLessThan(1);
 }
 
 async function expectNormalMembershipEmphasis(menu: Locator, name: string) {
@@ -88,12 +97,12 @@ for (const route of ["My Bookshelf", "Library"]) {
       }
     }
 
-    test("fits the membership label on one line at desktop width", async ({
+    test("fits labels on one line and sizes to the widest action at desktop width", async ({
       page,
     }) => {
       await visitRoute(page);
       await menuButton(page).click();
-      await expectMembershipLabelFits(page.getByRole("menu"));
+      await expectMenuFitsLabels(page.getByRole("menu"));
     });
 
     test("gives removing a membership normal menu emphasis", async ({
@@ -180,7 +189,7 @@ for (const route of ["My Bookshelf", "Library"]) {
 
       for (const trigger of await triggers.all()) {
         await trigger.click();
-        await expectMembershipLabelFits(menu);
+        await expectMenuFitsLabels(menu);
         expect(
           await menu.evaluate((el) => {
             const bounds = el.getBoundingClientRect();

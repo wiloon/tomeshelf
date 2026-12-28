@@ -182,7 +182,7 @@ function DeleteDialog({
 }
 
 const cardMenuItemClasses =
-  "w-full rounded px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--action-accent)]";
+  "rounded px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--action-accent)]";
 
 // Keep the trigger mounted while the menu and confirmation come and go.
 function CardMenu({
@@ -292,7 +292,7 @@ function CardMenu({
           id={id}
           role="menu"
           aria-label={`Actions for ${book.title}`}
-          className="absolute z-10 w-max rounded-md border border-(--text-rule) bg-(--panel-bg) p-1 shadow-lg"
+          className="absolute z-10 grid w-max gap-1 rounded-md border border-(--text-rule) bg-(--panel-bg) p-1 shadow-lg"
         >
           <button
             ref={item}
@@ -315,7 +315,7 @@ function CardMenu({
                 setOpen(false);
                 if (button.current) onGlobalRemove(button.current);
               }}
-              className={`${cardMenuItemClasses} mt-1 bg-red-700 text-white hover:bg-red-800`}
+              className={`${cardMenuItemClasses} bg-red-700 text-white hover:bg-red-800`}
             >
               Remove from Library
             </button>
