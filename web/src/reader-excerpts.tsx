@@ -36,6 +36,7 @@ export function ReaderExcerpts({
   const dialog = useRef<HTMLDialogElement>(null);
   const opening = useRef(false);
   const saveAttempt = useRef(0);
+  const lastAddress = useRef(address);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -72,6 +73,8 @@ export function ReaderExcerpts({
 
   // Address changes can precede a navigation report while a document loads.
   useLayoutEffect(() => {
+    if (lastAddress.current === address) return;
+    lastAddress.current = address;
     dismiss(true);
   }, [address, dismiss]);
 
