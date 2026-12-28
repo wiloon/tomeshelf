@@ -31,10 +31,10 @@ func (r excerptRangeJSON) valid() bool {
 		(r.Start.Block < r.End.Block || r.Start.Block == r.End.Block && *r.Start.Offset < *r.End.Offset)
 }
 
-func (s *site) registerReadingExcerpts(mux *http.ServeMux, private bool) {
+func (s *site) registerReadingExcerpts(mux *http.ServeMux) {
 	const collection = "/api/books/{id}/excerpts"
 	const item = collection + "/{excerptID}"
-	if !private {
+	if !s.privateExcerpts {
 		mux.HandleFunc(collection, http.NotFound)
 		mux.HandleFunc(item, http.NotFound)
 		return
