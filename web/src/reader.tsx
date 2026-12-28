@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -32,6 +33,7 @@ import {
 } from "./identity-api";
 import {
   cancelNavigationLoad,
+  type ExcerptTarget,
   finishNavigationArrival,
   isCurrentNavigationAddress,
   isLatestNavigation,
@@ -186,6 +188,7 @@ function BookDocument({
   layout,
   pagesRef,
   restore,
+  excerptArrival,
   applyRestore,
   withoutCapture,
   markProgrammatic,
@@ -206,6 +209,7 @@ function BookDocument({
   layout: Layout;
   pagesRef: RefObject<PagesController | null>;
   restore: Locator | null;
+  excerptArrival?: { token: number; target: ExcerptTarget };
   applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
@@ -252,6 +256,17 @@ function BookDocument({
   onMoveRef.current = onMove;
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
+  // The committed render still owns placement when Strict Mode replays the
+  // effect after the intent has been settled. Clearing the intent on a later
+  // render must not itself trigger a new layout.
+  const excerptForPlacement = useEffectEvent((token: number | null) => {
+    if (
+      excerptArrival &&
+      (token === excerptArrival.token ||
+        (token === null && isLatestNavigation(excerptArrival.token)))
+    )
+      return excerptArrival.target;
+  });
 
   useLayoutEffect(() => markReadingPage(bookId), [bookId]);
 
@@ -283,10 +298,9 @@ function BookDocument({
         : undefined;
     const pending =
       returning ?? (navigationToken === null ? restoreRef.current : null);
-    const excerpt =
-      navigationToken !== null
-        ? pendingNavigationExcerpt(navigationToken)
-        : undefined;
+    const excerpt = atThisAddress
+      ? excerptForPlacement(navigationToken)
+      : undefined;
     const intent = atThisAddress ? takeNavigationIntent() : "address";
     let kind = pending || excerpt ? "restore" : intent;
     const arrive = navigationToken !== null ? pendingNavigationAt(path) : null;
@@ -309,7 +323,7 @@ function BookDocument({
           (completion, onPlaced) => noteArrival(kind, completion, onPlaced),
         );
         if (outcome === "cancel") recoverDeparture(navigationToken);
-      } else {
+      } else if (!excerpt) {
         noteArrival(kind);
       }
     };
@@ -899,6 +913,7 @@ function documentQuery(bookId: string, href: string | undefined) {
 
 function BookReader() {
   const me = useIdentity();
+  const { history } = useRouter();
   const account = me.isSuccess ? excerptAccount(me.data) : undefined;
   useLayoutEffect(() => {
     if (account)
@@ -944,13 +959,21 @@ function BookReader() {
     ...documentQuery(id, href),
     ...(excerptTarget && { staleTime: 0, refetchOnMount: "always" as const }),
   });
-  const excerptToken = excerptTarget ? requestedToken : null;
+  const excerptArrival =
+    excerptTarget && requestedToken !== null
+      ? { token: requestedToken, target: excerptTarget }
+      : undefined;
+  const excerptToken = excerptArrival?.token ?? null;
   useLayoutEffect(
     () => () => {
-      if (excerptToken !== null)
+      // Strict Mode replays this cleanup while the destination is still current.
+      if (
+        excerptToken !== null &&
+        navigationDocumentPath(history.location.href) !== requestedPath
+      )
         cancelNavigationLoad(requestedPath, excerptToken);
     },
-    [excerptToken, requestedPath],
+    [excerptToken, history, requestedPath],
   );
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
@@ -1643,6 +1666,7 @@ function BookReader() {
           layout={settings.layout}
           pagesRef={pagesRef}
           restore={restoreToApply}
+          excerptArrival={excerptArrival}
           applyRestore={applyRestoreOnce}
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}
