@@ -1,21 +1,17 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
+  type MouseEventHandler,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import {
-  deleteExcerpt,
-  excerptsQuery,
-  type ReadingExcerpt,
-  saveExcerpt,
-} from "./excerpts-api";
+import { excerptsQuery, saveExcerpt } from "./excerpts-api";
 import { subscribeNavigationReports } from "./navigation-intent";
 import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
-import { ReaderDialog } from "./reader-dialog";
 
 type Feedback = { text: string; created?: boolean; retry?: boolean };
 
@@ -24,25 +20,20 @@ export function ReaderExcerpts({
   account,
   address,
   href,
-  reopen,
+  onLeave,
 }: {
   bookId: string;
   account: string;
   address: string;
   href: string | undefined;
-  reopen: (excerpt: ReadingExcerpt) => Promise<boolean>;
+  onLeave: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const client = useQueryClient();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opening = useRef(false);
   const saveAttempt = useRef(0);
   const lastAddress = useRef(address);
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<Feedback | null>(null);
   const query = excerptsQuery(bookId, account);
-  const excerpts = useQuery({ ...query, enabled: open });
 
   const dismiss = useCallback((keepRetry = false) => {
     ++saveAttempt.current;
@@ -51,20 +42,7 @@ export function ReaderExcerpts({
   }, []);
 
   useLayoutEffect(() => {
-    const unsubscribe = subscribeNavigationReports((report) => {
-      if (report.source !== "excerpt") {
-        dismiss(true);
-        return;
-      }
-      if (!opening.current) return;
-      opening.current = false;
-      setBusy(false);
-      setStatus(
-        report.outcome === "complete"
-          ? null
-          : { text: "Could not reopen the excerpt." },
-      );
-    });
+    const unsubscribe = subscribeNavigationReports(() => dismiss(true));
     return () => {
       ++saveAttempt.current;
       unsubscribe();
@@ -99,17 +77,6 @@ export function ReaderExcerpts({
     );
     return () => window.clearTimeout(timer);
   }, [status]);
-
-  async function choose(excerpt: ReadingExcerpt) {
-    dialog.current?.close();
-    opening.current = true;
-    setBusy(true);
-    setStatus({ text: "Opening excerpt…" });
-    if (await reopen(excerpt).catch(() => false)) return;
-    opening.current = false;
-    setBusy(false);
-    setStatus({ text: "Could not reopen the excerpt." });
-  }
 
   async function save() {
     const attempt = ++saveAttempt.current;
@@ -147,22 +114,6 @@ export function ReaderExcerpts({
     }
   }
 
-  async function remove(id: number) {
-    setBusy(true);
-    setStatus(null);
-    try {
-      await deleteExcerpt(bookId, account, id);
-      client.setQueryData(query.queryKey, (rows) =>
-        rows?.filter((row) => row.id !== id),
-      );
-      await client.invalidateQueries(query);
-    } catch {
-      setStatus({ text: "Could not remove the excerpt." });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="reading-excerpts relative flex items-center">
       <button
@@ -170,7 +121,7 @@ export function ReaderExcerpts({
         className="reading-toolbar-control"
         aria-label="Save excerpt"
         title="Save excerpt"
-        disabled={busy || saving || !href}
+        disabled={saving || !href}
         // Keep the article selection through the button press.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => void save()}
@@ -189,17 +140,13 @@ export function ReaderExcerpts({
           )}
         </svg>
       </button>
-      <button
-        type="button"
+      <Link
+        to="/books/$id/excerpts"
+        params={{ id: bookId }}
         className="reading-toolbar-control"
         aria-label="Excerpts"
         title="Excerpts"
-        disabled={busy}
-        onClick={() => {
-          dismiss();
-          setOpen(true);
-          dialog.current?.showModal();
-        }}
+        onClick={onLeave}
       >
         <svg
           aria-hidden="true"
@@ -210,47 +157,14 @@ export function ReaderExcerpts({
         >
           <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
         </svg>
-      </button>
+      </Link>
       <span
         aria-live="polite"
         aria-atomic="true"
         className="reading-excerpt-status"
       >
-        {!open && status?.text}
+        {status?.text}
       </span>
-      <ReaderDialog
-        dialog={dialog}
-        title="Excerpts"
-        onClose={() => setOpen(false)}
-      >
-        {open && status && <p role="status">{status.text}</p>}
-        {excerpts.isPending && <p role="status">Loading excerpts…</p>}
-        {excerpts.isError && <p role="status">Could not load excerpts.</p>}
-        {excerpts.isSuccess && excerpts.data.length === 0 && (
-          <p>No saved excerpts.</p>
-        )}
-        <ul className="flex flex-col gap-3">
-          {excerpts.data?.map((excerpt) => (
-            <li key={excerpt.id}>
-              <button
-                type="button"
-                className="whitespace-pre-wrap break-words text-start underline"
-                onClick={() => void choose(excerpt)}
-              >
-                {excerpt.text}
-              </button>
-              <button
-                type="button"
-                className="ml-3 underline"
-                disabled={busy}
-                onClick={() => void remove(excerpt.id)}
-              >
-                Remove excerpt
-              </button>
-            </li>
-          ))}
-        </ul>
-      </ReaderDialog>
     </div>
   );
 }

@@ -22,7 +22,6 @@ import { createPortal, flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
 import { manifestQuery } from "./book-queries";
-import type { ReadingExcerpt } from "./excerpts-api";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
@@ -901,7 +900,6 @@ function documentQuery(bookId: string, href: string | undefined) {
 function BookReader() {
   const me = useIdentity();
   const account = me.isSuccess ? excerptAccount(me.data) : undefined;
-  const client = useQueryClient();
   useLayoutEffect(() => {
     if (account)
       return () => {
@@ -912,10 +910,21 @@ function BookReader() {
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
   const navigate = useNavigate();
+  const requestedPath = navigationDocumentPath(
+    `/books/${encodeURIComponent(id)}/read/${n}`,
+  );
+  const requestedToken = pendingNavigationToken(requestedPath);
+  const excerptTarget =
+    requestedToken === null
+      ? undefined
+      : pendingNavigationExcerpt(requestedToken);
   const bookmarkOwner = me.isSuccess ? bookmarkAccount(me.data) : undefined;
   const historyOwner = me.isSuccess ? historyAccount(me.data) : undefined;
   const locationHistory = useReaderHistory(id, historyOwner);
-  const [pending] = useState(() => takePendingRestore(id));
+  const [pending] = useState(() => {
+    const resume = takePendingRestore(id);
+    return excerptTarget ? null : resume;
+  });
   const [restore, setRestore] = useState<Locator | null>(
     () => pending?.locator ?? null,
   );
@@ -931,7 +940,18 @@ function BookReader() {
   const href = readingOrder[n - 1]?.href;
   const documentIndex = (target: string) =>
     readingOrder.findIndex((link) => sameHref(link.href, target));
-  const doc = useQuery(documentQuery(id, href));
+  const doc = useQuery({
+    ...documentQuery(id, href),
+    ...(excerptTarget && { staleTime: 0, refetchOnMount: "always" as const }),
+  });
+  const excerptToken = excerptTarget ? requestedToken : null;
+  useLayoutEffect(
+    () => () => {
+      if (excerptToken !== null)
+        cancelNavigationLoad(requestedPath, excerptToken);
+    },
+    [excerptToken, requestedPath],
+  );
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
@@ -1116,12 +1136,18 @@ function BookReader() {
   // The failure belongs to this document and the intent that requested it.
   // isError can stay true across two cached failures, and the live URL can
   // already name a newer move. A failed manifest never mounts a document.
-  const requestedPath = navigationDocumentPath(
-    `/books/${encodeURIComponent(id)}/read/${n}`,
-  );
+  const deniedExcerpt =
+    excerptTarget &&
+    (me.isError ||
+      (me.isSuccess && account !== excerptTarget.account) ||
+      positionError);
   const failedToken =
-    n > 0 && (manifest.isError || doc.isError || (manifest.isSuccess && !href))
-      ? pendingNavigationToken(requestedPath)
+    n > 0 &&
+    (manifest.isError ||
+      (doc.isError && !doc.isFetching) ||
+      (manifest.isSuccess && !href) ||
+      deniedExcerpt)
+      ? requestedToken
       : null;
   useEffect(() => {
     if (
@@ -1346,41 +1372,6 @@ function BookReader() {
     followJump(target);
   };
 
-  const reopenExcerpt = async (excerpt: ReadingExcerpt) => {
-    const targetIndex = documentIndex(excerpt.href);
-    const targetHref = readingOrder[targetIndex]?.href;
-    const departure = document.getElementById(contentId);
-    if (!departure || targetHref === undefined || !account || !canNavigate())
-      return false;
-    const address = window.location.href;
-    const targetN = targetIndex + 1;
-    let candidate = departure;
-    if (targetN !== n) {
-      const html = await client.fetchQuery(documentQuery(id, targetHref));
-      candidate = document.createElement("article");
-      renderDocument(candidate, html, { bookId: id, readingOrder, n: targetN });
-    }
-    if (
-      !departure.isConnected ||
-      address !== window.location.href ||
-      currentExcerptAccount(client) !== account ||
-      !canNavigate() ||
-      !resolveExactBlockRange(candidate, excerpt.range, excerpt.text)
-    )
-      return false;
-
-    const target = `/books/${encodeURIComponent(id)}/read/${targetN}`;
-    flushNavigation();
-    setNavigationIntent("move", target, {
-      source: "excerpt",
-      force: true,
-      excerpt: { range: excerpt.range, text: excerpt.text, account },
-      recordJump: captureJump(),
-    });
-    followJump(target);
-    return true;
-  };
-
   const turn = (direction: Turn) => {
     pagesRef.current?.turn(direction);
   };
@@ -1415,8 +1406,21 @@ function BookReader() {
   // A resume restore waits for settings to settle so a saved scroll layout is
   // not painted as pages first (ADR-0005). Ordinary opens do not wait.
   const waitingForRestore = Boolean(restoreToApply) && !loadSettled;
+  // The source jump initializes temporary navigation from the durable resume.
+  // Mounting the article sooner would consume the intent in the wrong layout.
+  const waitingForExcerpt =
+    excerptTarget &&
+    (!loadSettled ||
+      !durablePosition.isSuccess ||
+      durablePosition.fetchStatus !== "idle" ||
+      !doc.isSuccess ||
+      doc.fetchStatus !== "idle" ||
+      account !== excerptTarget.account);
   const showDocument =
-    settingsReady && doc.data !== undefined && !waitingForRestore;
+    settingsReady &&
+    doc.data !== undefined &&
+    !waitingForRestore &&
+    !waitingForExcerpt;
 
   const title = bookTitle(manifest.data);
 
@@ -1427,7 +1431,9 @@ function BookReader() {
       account={account}
       address={routerHref}
       href={showDocument ? href : undefined}
-      reopen={reopenExcerpt}
+      onLeave={(event) => {
+        if (isPlainClick(event)) flushNavigation();
+      }}
     />
   );
 
@@ -1628,7 +1634,7 @@ function BookReader() {
       {doc.isError && (
         <Problem text="This document could not be loaded. Please try again." />
       )}
-      {doc.isPending && <p role="status">Loading…</p>}
+      {(doc.isPending || waitingForExcerpt) && <p role="status">Loading…</p>}
       {showDocument && (
         <BookDocument
           key={placementKey}

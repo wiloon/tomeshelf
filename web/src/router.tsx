@@ -5,6 +5,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import { SetupPage, SignInPage } from "./auth";
+import { ExcerptsPage } from "./excerpts-page";
 import { BookshelfPage, SharedLibraryPage } from "./library";
 import { ReaderPage } from "./reader";
 import { LatestBookResumePage, ResumePage } from "./resume";
@@ -58,6 +59,12 @@ const readRoute = createRoute({
   component: ReaderPage,
 });
 
+const excerptsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/books/$id/excerpts",
+  component: ExcerptsPage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   libraryRoute,
@@ -66,6 +73,7 @@ const routeTree = rootRoute.addChildren([
   latestBookResumeRoute,
   resumeRoute,
   readRoute,
+  excerptsRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {

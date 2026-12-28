@@ -62,6 +62,7 @@ export type NavigationPlacement = {
 
 export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
   account: string;
+  onUnavailable?: (token: number) => void;
 };
 
 export type LocatorMove = {
@@ -280,6 +281,7 @@ export function finishNavigationArrival(
   const completion = described(current);
   if (failure) {
     emit({ outcome: "cancel", reason: failure, ...completion });
+    current.excerpt?.onUnavailable?.(token);
     return "cancel";
   }
   onComplete?.(
@@ -313,6 +315,7 @@ export function cancelNavigationLoad(href: string, token?: number): boolean {
   target = null;
   pending = null;
   emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
+  current.excerpt?.onUnavailable?.(current.token);
   return true;
 }
 
