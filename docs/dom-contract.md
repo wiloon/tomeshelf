@@ -11,7 +11,7 @@ A reading page shows one document of a book: one XHTML file in the book's readin
 - **`<meta name="generator" content="tomeshelf <version>">`** in the `head`. It marks the page as a Tomeshelf reading page. The version is free text without spaces (a release tag, a commit, or `dev`), so match the `tomeshelf ` prefix rather than a version.
 - **`<meta name="tomeshelf:book" content="<book id>">`** in the `head`. The book id is an opaque string, the same on every document of a book and different for every other book in the same instance. An id never names a different book: a book deleted and imported again from the same file keeps its id, so it is the same book. Use it to treat the documents of a book as one book.
 - **`<meta name="tomeshelf:restores-position" content="true">`** in the `head`. It declares that Tomeshelf itself reopens a book at its reading position (ADR-0005), so an extension that also tracks reading positions should not offer its own "continue reading" jump on these pages.
-- **One `<article id="tomeshelf-content">`** that holds the document's text. It is in the page's main DOM: no iframe and no shadow root holds the text (ADR-0001).
+- **One `<article id="tomeshelf-content">`** that holds the document's text. It is in the page's main DOM: no iframe and no shadow root holds the text (ADR-0001). When ready, it carries `data-tomeshelf-document="<n>"` (the one-based reading-order index) and `data-tomeshelf-render="<number>"`.
 - **`data-tomeshelf-block="<n>"`** on each block. Blocks are the `p`, `h1` to `h6` and `li` elements inside the article. They are numbered per document, from 1, in document order (pre-order, so an `li` comes before a `p` nested in it).
 
 Only Tomeshelf writes this markup. A book's own `data-tomeshelf-*` attributes, `id="tomeshelf-content"` and `meta` elements are removed before the document is shown, so a book cannot forge any of it.
@@ -46,7 +46,8 @@ Each item above is a public API. Changing any of them (renaming, removing or mov
 The ready article advertises `data-tomeshelf-locate="1"` and
 `data-tomeshelf-render="<number>"`. The render number is opaque and changes
 whenever the reader replaces or places the article's content, including
-same-document address changes. Read it from the live article and convert it
+same-document address changes, or changes the account eligible to save
+excerpts. Read it from the live article and convert it
 to a number. With no supported capability, use ordinary `scrollIntoView()`.
 With the capability present, wait for acknowledgement before revealing text.
 
@@ -79,3 +80,48 @@ With the capability present, wait for acknowledgement before revealing text.
 
 The events are local DOM messages. Tomeshelf owns the reading mark, position
 and history; an extension should leave those to the reader.
+
+## Extension excerpt save, version 1
+
+A ready article advertises `data-tomeshelf-excerpt-save="1"` when the signed-in
+account can use the private excerpt API (ADR-0021). Save leaves the address,
+scroll or spread, reading mark and resume position as they were.
+
+Listen for `tomeshelf:excerpt-save-ack` on the live article, then dispatch
+`tomeshelf:excerpt-save` directly on that article as a non-bubbling
+`CustomEvent` with the following detail.
+
+```js
+{
+  requestId, idempotencyKey, bookId, document, render,
+  range: { start: { block, offset }, end: { block, offset } }
+}
+```
+
+- Read `bookId` from the book meta tag and take `document` and `render` as
+  numbers from the ready article in the same page load. Tomeshelf derives
+  the document href and excerpt text and binds the API call to its current
+  account using its own session. The bridge carries no account or credentials.
+- Use a fresh `requestId` for each attempt and a unique `idempotencyKey` per
+  save. Both are nonempty strings of at most 128 UTF-16 code units.
+- Use positive safe integers for block numbers and nonnegative safe integers
+  for UTF-16 offsets into each block's `textContent`. The start is inclusive.
+  The end is exclusive and may equal the end block's text length. The start
+  must precede the end both in block/offset order and in the DOM, including
+  for nested blocks. The reader sends the exact nonempty range text, subject
+  to the API's 64 KiB limit for the encoded request.
+
+The acknowledgement detail is `{ requestId, status, id? }` on the same
+article. Match the request ID. On `saved`, `id` is the numeric excerpt ID.
+Other statuses are `stale` for a mismatched book, document or render,
+`invalid` for invalid range, key or request size, `conflict` for an
+idempotency key already used with different content (HTTP 409),
+`unauthorized` for a missing or mismatched session, `unavailable` for a
+missing book or route, and `failed` for transport and other server failures.
+Allow for a missing acknowledgement if the capability is absent, the event
+did not reach the live article directly or the request ID is invalid.
+
+Retry with the original account, book, document, render, key and range, and
+a fresh request ID. An identical retry returns the original ID, including
+when the first response was lost. Discard an outstanding retry when the
+account, book, document, render or page load changes.

@@ -19,13 +19,12 @@ const test = base.extend<{ server: TestServer }>({
 
 const books = path.resolve(import.meta.dirname, "../../testdata/books");
 
-async function setUp(page: Page) {
+async function setUp(page: Page, layout: "pages" | "scroll" = "scroll") {
   const setup = await page.request.post("/api/setup", {
     data: { username: "reader", password: "reader password" },
   });
   expect(setup.status()).toBe(201);
-  // Contract tests walk documents with the scroll layout's document links.
-  await saveScrollLayout(page);
+  await saveLayout(page, layout);
   await page.goto("/");
 }
 
@@ -72,14 +71,14 @@ const inMainDom = {
   shadowRoots: 0,
 };
 
-async function saveScrollLayout(page: Page) {
+async function saveLayout(page: Page, layout: "pages" | "scroll") {
   const res = await page.request.put("/api/settings", {
     data: {
       fontSize: 18,
       lineHeight: 1.6,
       width: 38,
       theme: "light",
-      layout: "scroll",
+      layout,
       font: "default",
       wheelTurnsPages: true,
       repeatedLines: 1,
@@ -221,6 +220,7 @@ test("extension Locate advertises the live render without changing the reading c
     .toMatchObject({ bookId, document: 1 });
   await nextDocument(page);
   await expect(content).toContainText("A short note.");
+  await expect(content).toHaveAttribute("data-tomeshelf-document", "2");
   const render = await readRender();
   expect(render).not.toBe(first);
   expect(await begin(first, "stale")).toBeNull();
@@ -244,6 +244,222 @@ test("extension Locate advertises the live render without changing the reading c
   );
   expect(await begin(render, "busy")).toBeNull();
   expect(await containers(page)).toEqual(inMainDom);
+});
+
+const excerptCapability = "data-tomeshelf-excerpt-save";
+const sentence =
+  "The traveller walked on along the grey road, counting the milestones and the clouds, and thinking of nothing in particular for a long while. ";
+
+async function excerptRequest(page: Page, bookId: string) {
+  const content = article(page);
+  const length =
+    (await content.locator('[data-tomeshelf-block="3"]').textContent())
+      ?.length ?? 0;
+  return {
+    bookId,
+    document: Number(await content.getAttribute("data-tomeshelf-document")),
+    render: Number(await content.getAttribute("data-tomeshelf-render")),
+    idempotencyKey: "pin",
+    range: {
+      start: { block: 3, offset: length - sentence.length },
+      end: { block: 3, offset: length },
+    },
+  };
+}
+
+function saveExcerpt(
+  page: Page,
+  detail: Record<string, unknown> & { requestId: string },
+) {
+  return article(page).evaluate(
+    (el, detail) =>
+      new Promise<unknown>((resolve) => {
+        function finish(result: unknown) {
+          clearTimeout(timer);
+          el.removeEventListener("tomeshelf:excerpt-save-ack", receive);
+          resolve(result);
+        }
+        function receive(event: Event) {
+          const ack = (event as CustomEvent).detail;
+          if (ack.requestId === detail.requestId) finish(ack);
+        }
+        const timer = window.setTimeout(() => finish(null), 1500);
+        el.addEventListener("tomeshelf:excerpt-save-ack", receive);
+        el.dispatchEvent(new CustomEvent("tomeshelf:excerpt-save", { detail }));
+      }),
+    detail,
+  );
+}
+
+function excerptPosts(page: Page) {
+  const posts: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/excerpts")) {
+      posts.push(request.postDataJSON());
+    }
+  });
+  return posts;
+}
+
+for (const layout of ["scroll", "pages"] as const) {
+  test(`excerpt saves and retries preserve the view and resume in ${layout}`, async ({
+    page,
+  }) => {
+    await setUp(page, layout);
+    await importBook(page, "chapters.epub", chapters);
+    const bookId = await chooseBook(page, chapters, "CHAPTER I.");
+    const content = article(page);
+    await expect(content).toHaveAttribute(excerptCapability, "1");
+    await expect(content).toHaveAttribute("data-tomeshelf-document", "1");
+    const collection = `/api/books/${bookId}/excerpts`;
+    const position = `/api/books/${bookId}/position`;
+    const moved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(position) &&
+        response.request().method() === "PUT" &&
+        response.ok(),
+    );
+    if (layout === "pages") {
+      await page.getByRole("button", { name: "Next", exact: true }).click();
+    } else {
+      await page.evaluate(() => window.scrollTo(0, 900));
+    }
+    await moved;
+    const readView = () =>
+      content.evaluate((el) => {
+        const marker = el.querySelector("[data-tomeshelf-page-start]");
+        const prefix = document.createRange();
+        prefix.selectNodeContents(el);
+        if (marker) prefix.setEndBefore(marker);
+        return {
+          url: location.href,
+          scroll: scrollY,
+          articleScroll: el.scrollLeft,
+          spread: marker ? prefix.toString().length : null,
+        };
+      });
+    const view = await readView();
+    expect(layout === "pages" ? view.spread : view.scroll).toBeGreaterThan(0);
+    const readResume = async () => (await page.request.get(position)).json();
+    const resume = await readResume();
+    expect(resume.href).toBe("OEBPS/text/book.xhtml");
+
+    const request = await excerptRequest(page, bookId);
+    const posts = excerptPosts(page);
+    const first = await saveExcerpt(page, { ...request, requestId: "first" });
+    const rows = await (await page.request.get(collection)).json();
+    expect(rows).toMatchObject([
+      {
+        id: expect.any(Number),
+        text: sentence,
+        href: resume.href,
+        range: request.range,
+      },
+    ]);
+    expect(first).toEqual({
+      requestId: "first",
+      status: "saved",
+      id: rows[0].id,
+    });
+    expect(await saveExcerpt(page, { ...request, requestId: "retry" })).toEqual(
+      { requestId: "retry", status: "saved", id: rows[0].id },
+    );
+    expect(await (await page.request.get(collection)).json()).toEqual(rows);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(posts[0]).toMatchObject({
+      expectedAccount: "reader",
+      idempotencyKey: "pin",
+    });
+
+    const range = {
+      ...request.range,
+      start: { ...request.range.start, offset: request.range.start.offset + 1 },
+    };
+    expect(
+      await saveExcerpt(page, { ...request, range, requestId: "conflict" }),
+    ).toEqual({ requestId: "conflict", status: "conflict" });
+    for (const [requestId, changes, status] of [
+      [
+        "offset",
+        {
+          range: {
+            ...range,
+            end: { ...range.end, offset: range.end.offset + 1 },
+          },
+        },
+        "invalid",
+      ],
+      [
+        "nested",
+        {
+          range: {
+            start: { block: 9, offset: 8 },
+            end: { block: 10, offset: 3 },
+          },
+        },
+        "invalid",
+      ],
+      ["render", { render: request.render - 1 }, "stale"],
+      ["book", { bookId: "other" }, "stale"],
+      ["document", { document: 2 }, "stale"],
+    ] as const) {
+      expect(
+        await saveExcerpt(page, { ...request, ...changes, requestId }),
+      ).toEqual({ requestId, status });
+    }
+    expect(posts).toHaveLength(3);
+    // Allow scroll capture (150 ms) and the position save debounce (500 ms).
+    await page.waitForTimeout(700);
+    expect(await readView()).toEqual(view);
+    expect(await readResume()).toEqual(resume);
+
+    if (layout === "scroll") {
+      const other = { username: "other", password: "second reader password" };
+      expect(
+        (
+          await page.request.post("/api/admin/accounts", { data: other })
+        ).status(),
+      ).toBe(201);
+      expect(
+        (await page.request.post("/api/session", { data: other })).status(),
+      ).toBe(204);
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(
+        page.getByRole("button", { name: "other", exact: true }),
+      ).toBeVisible();
+      const requestId = "old-account";
+      expect(await saveExcerpt(page, { ...request, requestId })).toEqual({
+        requestId,
+        status: "stale",
+      });
+      expect(posts).toHaveLength(3);
+    }
+  });
+}
+
+test("an identity without excerpt support cannot save through the article", async ({
+  page,
+}) => {
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    const identity = await response.json();
+    delete identity.privateExcerpts;
+    await route.fulfill({ response, json: identity });
+  });
+  await setUp(page);
+  await importBook(page, "chapters.epub", chapters);
+  const bookId = await chooseBook(page, chapters, "CHAPTER I.");
+  await expect(article(page)).toHaveAttribute("data-tomeshelf-document", "1");
+  await expect(article(page)).not.toHaveAttribute(excerptCapability);
+  const posts = excerptPosts(page);
+  const request = await excerptRequest(page, bookId);
+  expect(
+    await saveExcerpt(page, { ...request, requestId: "disabled" }),
+  ).toBeNull();
+  expect(posts).toHaveLength(0);
 });
 
 test("one article holds the text in the main DOM, with blocks numbered per document", async ({

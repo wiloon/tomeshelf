@@ -1,6 +1,11 @@
 import { queryOptions } from "@tanstack/react-query";
 
-type Identity = { username: string; role?: string; privateHistory?: boolean };
+type Identity = {
+  username: string;
+  role?: string;
+  privateHistory?: boolean;
+  privateExcerpts?: boolean;
+};
 
 export const identityQuery = queryOptions({
   queryKey: ["me"],

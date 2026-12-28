@@ -80,8 +80,8 @@ func TestMeAccountRole(t *testing.T) {
 		cookie *http.Cookie
 		want   string
 	}{
-		{admin, `{"username":"admin","role":"administrator","privateHistory":true}`},
-		{member, `{"username":"member","role":"member","privateHistory":true}`},
+		{admin, `{"username":"admin","role":"administrator","privateHistory":true,"privateExcerpts":true}`},
+		{member, `{"username":"member","role":"member","privateHistory":true,"privateExcerpts":true}`},
 	} {
 		res := e.get(t, "/api/me", tc.cookie)
 		requireStatus(t, res, http.StatusOK)
