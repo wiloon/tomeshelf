@@ -12,7 +12,10 @@ export function excerptsQuery(bookId: string, account: string) {
   return queryOptions({
     queryKey: ["excerpts", account, bookId],
     async queryFn({ signal }): Promise<ReadingExcerpt[]> {
-      const response = await fetch(collection(bookId), { signal });
+      const params = new URLSearchParams({ expectedAccount: account });
+      const response = await fetch(`${collection(bookId)}?${params}`, {
+        signal,
+      });
       if (!response.ok) throw new Error("Could not load excerpts.");
       return response.json();
     },

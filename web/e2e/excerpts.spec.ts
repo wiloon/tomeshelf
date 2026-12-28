@@ -82,6 +82,14 @@ const saveFeedback = (page: Page) =>
     hasText: /^(Excerpt saved|Already saved)\.$/,
   });
 
+function routeExcerptList(page: Page, handle: (route: Route) => Promise<void>) {
+  return page.route(
+    (url) => /^\/api\/books\/[^/]+\/excerpts$/.test(url.pathname),
+    (route) =>
+      route.request().method() === "GET" ? handle(route) : route.fallback(),
+  );
+}
+
 async function holdSave(page: Page) {
   let capture!: (route: Route) => void;
   const captured = new Promise<Route>((resolve) => {
@@ -235,7 +243,10 @@ for (const layout of ["pages", "scroll"] as const) {
     const failure = toolbarFeedback(page).filter({
       hasText: "Could not save the excerpt.",
     });
-    const rejectSave = (route: Route) => route.fulfill({ status: 500 });
+    const rejectSave = (route: Route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 500 })
+        : route.fallback();
     await page.route("**/excerpts", rejectSave, { times: 1 });
     await page.clock.install();
     await selectExcerpt(page, "h1");
@@ -334,7 +345,7 @@ for (const layout of ["pages", "scroll"] as const) {
     await seedExcerpt(page, endpoint, "one", "Out of bounds", 9999);
     await seedExcerpt(page, endpoint, "three", "Document Three", 14);
     await failDocument(page);
-    await page.route("**/excerpts", async (route) => {
+    await routeExcerptList(page, async (route) => {
       const response = await route.fetch();
       const excerpts = await response.json();
       await route.fulfill({
@@ -578,7 +589,7 @@ for (const scope of ["account", "book"] as const) {
     const release = await holdSave(page);
 
     const dialog = page.getByRole("dialog", { name: "Excerpts" });
-    await page.route("**/excerpts", async (route) => {
+    await routeExcerptList(page, async (route) => {
       await expect(dialog.getByText("Loading excerpts…")).toBeVisible();
       await expect(dialog.getByRole("button", { name: text })).toHaveCount(0);
       if (scope === "account") await route.fulfill({ json: [] });
@@ -637,7 +648,7 @@ test("reports unavailable lists and unsupported selections while reading works",
 }) => {
   await addSelectionFixture(page);
   let fail = false;
-  await page.route("**/excerpts", async (route) => {
+  await routeExcerptList(page, async (route) => {
     if (!fail) {
       await expect(page.getByText("Loading excerpts…")).toBeVisible();
       await route.continue();
