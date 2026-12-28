@@ -21,6 +21,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
+import { manifestQuery } from "./book-queries";
 import type { ReadingExcerpt } from "./excerpts-api";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
@@ -48,14 +49,15 @@ import {
   takeNavigationIntent,
 } from "./navigation-intent";
 import {
+  bookTitle,
   contentId,
   type DocumentPlace,
   fetchDocument,
-  fetchManifest,
   type Link as ManifestLink,
   markReadingPage,
   NotFoundError,
   renderDocument,
+  sameHref,
   tocEntryURL,
 } from "./navigator";
 import {
@@ -158,14 +160,6 @@ function fragmentInArticle(article: HTMLElement, id: string): Element | null {
 function availableArticleWidth(article: HTMLElement): number {
   const host = article.parentElement;
   return host?.clientWidth ?? window.innerWidth;
-}
-
-function sameHref(a: string, b: string): boolean {
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b);
-  } catch {
-    return a === b;
-  }
 }
 
 // The document's text, rendered into the page's own DOM (ADR-0001). It
@@ -932,13 +926,7 @@ function BookReader() {
     retry: false,
   });
   const positionError = pending?.error ?? durablePosition.isError;
-  const manifest = useQuery({
-    queryKey: ["manifest", id],
-    queryFn: () => fetchManifest(id),
-    enabled: n > 0,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const manifest = useQuery({ ...manifestQuery(id), enabled: n > 0 });
   const readingOrder = manifest.data?.readingOrder ?? [];
   const href = readingOrder[n - 1]?.href;
   const documentIndex = (target: string) =>
@@ -1430,10 +1418,7 @@ function BookReader() {
   const showDocument =
     settingsReady && doc.data !== undefined && !waitingForRestore;
 
-  const title =
-    typeof manifest.data.metadata.title === "string"
-      ? manifest.data.metadata.title
-      : Object.values(manifest.data.metadata.title)[0];
+  const title = bookTitle(manifest.data);
 
   const excerpts = account && (
     <ReaderExcerpts
