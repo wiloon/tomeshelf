@@ -33,7 +33,10 @@ export function Shell() {
           Tomeshelf
         </h1>
         {reading && (
-          <div id="reader-location-controls" className="empty:hidden" />
+          <div
+            id="reader-location-controls"
+            className="flex items-center empty:hidden"
+          />
         )}
         {pathname !== "/signin" && pathname !== "/setup" && (
           <AccountMenu compact={reading} />

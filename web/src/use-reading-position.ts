@@ -288,20 +288,34 @@ export function useReadingPosition({
     [capture, history, navigateLocation, settleScroll],
   );
 
-  const captureJump = useCallback(() => {
-    const writer = history.writer(bookIdRef.current);
-    if (!writer) return;
-    const departure =
-      address.current === window.location.href
-        ? capture()
-        : currentView.current;
-    if (!departure) return;
-    return (arrival: Locator) => {
-      if (sameLocation(departure, arrival)) return;
-      writer(departure, "jump-departure");
-      writer(arrival, "jump-arrival");
-    };
-  }, [capture, history]);
+  const captureViewing = useCallback(() => {
+    if (
+      restoring.current ||
+      location.current?.pending !== undefined ||
+      address.current !== window.location.href
+    )
+      return null;
+    return capture();
+  }, [capture]);
+
+  const captureJump = useCallback(
+    (onDistinct?: (locator: Locator) => void) => {
+      const writer = history.writer(bookIdRef.current);
+      if (!writer && !onDistinct) return;
+      const departure =
+        address.current === window.location.href
+          ? capture()
+          : currentView.current;
+      if (!departure) return;
+      return (arrival: Locator) => {
+        if (sameLocation(departure, arrival)) return;
+        writer?.(departure, "jump-departure");
+        writer?.(arrival, "jump-arrival");
+        onDistinct?.(arrival);
+      };
+    },
+    [capture, history],
+  );
 
   const getLocation = useCallback(() => location.current, []);
   const getDeparture = useCallback(
@@ -541,7 +555,10 @@ export function useReadingPosition({
       const jump = completion !== undefined && completion.source !== "turn";
       const temporary = jump || completion?.direction === "previous";
       const previous = location.current;
-      if (completion?.source === "history") {
+      if (
+        completion?.source === "history" ||
+        completion?.source === "bookmark"
+      ) {
         navigateLocation({ kind: "move", locator, temporary: true });
         onPlaced?.(locator);
         return;
@@ -642,6 +659,7 @@ export function useReadingPosition({
     reapplyLocator,
     recordMove,
     captureJump,
+    captureViewing,
     beginLocate,
     noteArrival,
     markProgrammatic,

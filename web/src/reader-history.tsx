@@ -19,6 +19,7 @@ import { sameLocation } from "./location-state";
 import { subscribeNavigationReports } from "./navigation-intent";
 import type { Locator } from "./position";
 import { usePositionQueue } from "./position-queue";
+import type { BookmarkSave } from "./reader-bookmarks";
 
 type Point = { locator: Locator; writeOrder?: number };
 type Entry = Point & {
@@ -361,10 +362,12 @@ export function ReaderHistory({
   history,
   label,
   go,
+  bookmark,
 }: {
   history: ReturnType<typeof useReaderHistory>;
   label: (href: string) => string;
   go: (point: Point, selected: boolean) => boolean;
+  bookmark?: BookmarkSave;
 }) {
   const { query, back, forward, saving, savedLimit } = history;
   const refreshing = savedLimit && query.data == null && query.isFetching;
@@ -491,6 +494,7 @@ export function ReaderHistory({
             <p>No locations yet.</p>
           )}
           {failed && <p role="status">Could not open that location.</p>}
+          {bookmark?.feedback}
           <ol className="mt-3 flex flex-col gap-3">
             {open &&
               query.data?.map((entry) => {
@@ -520,6 +524,16 @@ export function ReaderHistory({
                         </span>
                       )}
                     </button>
+                    {bookmark && (
+                      <button
+                        type="button"
+                        className="reading-toolbar-control underline"
+                        disabled={saving || bookmark.disabled}
+                        onClick={() => bookmark.save(entry.locator)}
+                      >
+                        Save bookmark
+                      </button>
+                    )}
                   </li>
                 );
               })}

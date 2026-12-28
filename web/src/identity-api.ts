@@ -5,6 +5,7 @@ type Identity = {
   role?: string;
   privateHistory?: boolean;
   privateExcerpts?: boolean;
+  privateBookmarks?: boolean;
 };
 
 export function excerptAccount(
@@ -19,6 +20,12 @@ export function historyAccount(
   identity: { username?: string; privateHistory?: boolean } | undefined,
 ): string | undefined {
   return identity?.privateHistory === true
+    ? identity.username || undefined
+    : undefined;
+}
+
+export function bookmarkAccount(identity: Identity | undefined) {
+  return identity?.privateBookmarks === true
     ? identity.username || undefined
     : undefined;
 }

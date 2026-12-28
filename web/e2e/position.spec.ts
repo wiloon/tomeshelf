@@ -166,6 +166,153 @@ test("location history skips an older provider and still saves resume", async ({
   expect(await historyEntries(page, id)).toEqual([]);
 });
 
+test("bookmarks retain marked locations after history pruning and across layouts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 680 });
+  await setUp(page);
+  await importChapters(page);
+  await importReader(page);
+  const bookLink = page.getByRole("link", { name: /A Hand-Made Reading Book/ });
+  const id = (await bookLink.getAttribute("href"))?.split("/")[2] ?? "";
+  const first = "OEBPS/text/one.xhtml";
+  const second = "OEBPS/text/two.xhtml";
+  const block = '[data-tomeshelf-block="82"]';
+  const position = `/api/books/${id}/position`;
+  const history = `/api/books/${id}/history`;
+  const bookmarks = `/api/books/${id}/bookmarks?expectedAccount=reader`;
+  await saveResumeFixture(page, id, first, 0);
+  const marked = {
+    href: second,
+    locations: { progression: 0.5, cssSelector: block, characterOffset: 0 },
+    clicked: { cssSelector: block, characterOffset: 0 },
+  };
+  expect(
+    (
+      await page.request.post(history, {
+        data: { ...marked, source: "click", sequence: 1, tabId: "fixture" },
+      })
+    ).status(),
+  ).toBe(204);
+
+  await bookLink.click();
+  await expect(article(page)).toContainText("Document One");
+  const char = await firstCharacterBox(
+    article(page).getByRole("heading", { name: "Document One" }),
+  );
+  await page.mouse.click(
+    (char.left + char.right) / 2,
+    (char.top + char.bottom) / 2,
+  );
+  const readResume = async () => (await page.request.get(position)).json();
+  await expect.poll(async () => (await readResume()).clicked).toBeDefined();
+  const resume = await readResume();
+  const trigger = page.getByRole("button", { name: "Bookmarks", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Bookmarks" });
+  await trigger.press("Enter");
+  await expect(dialog.getByText("No bookmarks yet.")).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Save this location" })
+    .press("Enter");
+  await expect(dialog.getByText("Bookmark saved.")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: /Document 1 ·/ }),
+  ).toBeVisible();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+
+  const historyTrigger = page.getByRole("button", { name: "Location history" });
+  const historyDialog = page.getByRole("dialog", { name: "Location history" });
+  await historyTrigger.click();
+  await historyDialog
+    .getByRole("listitem")
+    .filter({ hasText: "Document 2" })
+    .getByRole("button", { name: "Save bookmark" })
+    .click();
+  await expect(historyDialog.getByText("Bookmark saved.")).toBeVisible();
+  expect(
+    await historyDialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  const saved = await (await page.request.get(bookmarks)).json();
+  expect(saved).toHaveLength(2);
+  expect(saved[0].locator.clicked).toEqual(resume.clicked);
+  expect(saved[1].locator).toMatchObject(marked);
+  expect(await readResume()).toEqual(resume);
+
+  await expect(historyDialog.getByRole("listitem")).toHaveCount(2);
+  await historyDialog
+    .getByRole("spinbutton", { name: "History limit" })
+    .fill("1");
+  await historyDialog.getByRole("button", { name: "Save limit" }).click();
+  await historyDialog.getByRole("button", { name: "Confirm save" }).click();
+  await expect(historyDialog.getByRole("listitem")).toHaveCount(1);
+  await expect(historyDialog.getByRole("listitem").first()).toContainText(
+    "Document 1",
+  );
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 1040, height: 800 });
+  await saveSettings(page, { fontSize: 24 });
+  await page.route(`**${history}?*`, (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await historyTrigger.click();
+  await expect(
+    historyDialog.getByText("Could not load location history."),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  const jump = async () => {
+    await trigger.click();
+    await dialog.getByRole("button", { name: /Document 2 ·/ }).click();
+    await expect(article(page)).toContainText("Document Two");
+    await expect(dialog).toBeHidden();
+  };
+  await jump();
+  await expect
+    .poll(async () => {
+      const line = await firstCharacterBox(article(page).locator(block));
+      const mark = await page
+        .locator("[data-tomeshelf-reading-mark]")
+        .boundingBox();
+      const middle = mark ? mark.y + mark.height / 2 : -1;
+      return middle >= line.top && middle <= line.bottom;
+    })
+    .toBe(true);
+  await expect
+    .poll(async () => (await historyEntries(page, id))[0]?.source)
+    .toBe("jump-arrival");
+  expect(await readResume()).toEqual(resume);
+  await page
+    .getByRole("button", { name: "Return to reading position" })
+    .click();
+  await expect(article(page)).toContainText("Document One");
+  expect(await readResume()).toEqual(resume);
+  await jump();
+  await page.getByRole("button", { name: "Continue reading here" }).click();
+  await expect.poll(async () => (await readResume()).href).toBe(second);
+
+  await trigger.click();
+  await dialog
+    .getByRole("listitem")
+    .filter({ hasText: "Document 2" })
+    .getByRole("button", { name: "Delete bookmark" })
+    .click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "My Bookshelf" }).click();
+  await openFromLibrary(page);
+  await trigger.click();
+  await expect(dialog.getByText("No bookmarks yet.")).toBeVisible();
+  await page.goto(`/books/${id}/read/2`);
+  await trigger.click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(1);
+  await expect(
+    dialog.getByRole("button", { name: /Document 1 ·/ }),
+  ).toBeVisible();
+});
+
 test("location history restores marked documents and the reloaded viewing endpoint after eviction", async ({
   page,
 }) => {
@@ -2619,7 +2766,7 @@ function finishLocate(
 
 async function firstCharacterBox(
   block: import("@playwright/test").Locator,
-): Promise<{ top: number; bottom: number }> {
+): Promise<{ top: number; bottom: number; left: number; right: number }> {
   return block.evaluate((block) => {
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     const text = walker.nextNode();
