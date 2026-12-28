@@ -16,7 +16,7 @@ We use Readium's parts wherever they don't force an iframe: go-toolkit, RWPM, an
 
 ## Consequences
 
-- We pin go-toolkit at its latest release, v0.16.1. That release pulls in the AWS and Google Cloud SDKs, so the binary is about 57 MB, or 40 MB stripped. The `readium_nocloud` build tag drops them (14.8 MB), but it exists only on the unreleased `develop` branch. Upgrade when a release ships it. go-toolkit is pre-1.0, so its API may change between releases.
+- We pin go-toolkit at v0.18.0, which supports the `readium_nocloud` build tag to omit S3 and Google Cloud Storage support and their SDKs. [Issue #15](https://github.com/wiloon/tomeshelf/issues/15) evaluates the tag for Tomeshelf builds. go-toolkit is pre-1.0, so its API may change between releases.
 - A reading-order document can hold several chapters (Gutenberg's file holds about seven), so the Navigator's unit is the document, not the chapter (ADR-0005).
 
 ## Revisions
