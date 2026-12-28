@@ -87,6 +87,37 @@ for (const route of ["My Bookshelf", "Library"]) {
       await expectMembershipLabelFits(page.getByRole("menu"));
     });
 
+    test("shows an inset focus outline for keyboard opening only", async ({
+      page,
+    }) => {
+      await visitRoute(page);
+      const trigger = menuButton(page);
+      const menu = page.getByRole("menu");
+      const firstItem = menu.getByRole("menuitem").first();
+
+      await trigger.click();
+      await expect(firstItem).toBeFocused();
+      await expect(firstItem).toHaveCSS("outline-style", "none");
+
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(firstItem).toBeFocused();
+      await expect(firstItem).toHaveCSS("outline-style", "solid");
+      await expect(firstItem).toHaveCSS("outline-width", "2px");
+      expect(
+        parseFloat(
+          await firstItem.evaluate(
+            (row) => getComputedStyle(row).outlineOffset,
+          ),
+        ),
+      ).toBeLessThan(0);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
+
     test("keeps menus on screen at both phone edges", async ({ page }) => {
       await importBooks(page, secondBook);
       await page.setViewportSize({ width: 390, height: 844 });

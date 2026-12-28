@@ -181,6 +181,9 @@ function DeleteDialog({
   );
 }
 
+const cardMenuItemClasses =
+  "w-full rounded px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--action-accent)]";
+
 // Keep the trigger mounted while the menu and confirmation come and go.
 function CardMenu({
   book,
@@ -194,6 +197,7 @@ function CardMenu({
   onGlobalRemove?: (button: HTMLButtonElement) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [pointerOpen, setPointerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -248,6 +252,7 @@ function CardMenu({
       }
     };
     const key = (event: KeyboardEvent) => {
+      setPointerOpen(false);
       if (event.key === "Escape") {
         event.preventDefault();
         close();
@@ -270,7 +275,10 @@ function CardMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          setPointerOpen(event.detail > 0);
+          setOpen(!open);
+        }}
         className="rounded px-3 py-1 text-xl focus-visible:outline-2 focus-visible:outline-[var(--action-accent)] [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
       >
         ⋯
@@ -287,11 +295,12 @@ function CardMenu({
             ref={item}
             role="menuitem"
             type="button"
+            data-pointer-open={pointerOpen || undefined}
             onClick={() => {
               setOpen(false);
               if (button.current) onAction(button.current);
             }}
-            className={`w-full rounded px-3 py-2 text-left hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)] ${add ? "" : "text-red-700"}`}
+            className={`${cardMenuItemClasses} hover:bg-stone-100 data-[pointer-open]:focus:outline-none ${add ? "" : "text-red-700"}`}
           >
             {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>
@@ -303,7 +312,7 @@ function CardMenu({
                 setOpen(false);
                 if (button.current) onGlobalRemove(button.current);
               }}
-              className="mt-1 w-full rounded bg-red-700 px-3 py-2 text-left text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)]"
+              className={`${cardMenuItemClasses} mt-1 bg-red-700 text-white hover:bg-red-800`}
             >
               Remove from Library
             </button>
