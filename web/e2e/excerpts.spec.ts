@@ -73,6 +73,39 @@ test("saves and reopens the full selection after returning from the bookshelf", 
 const excerptsButton = (page: Page) =>
   page.getByRole("button", { name: "Excerpts", exact: true });
 
+const saveButton = (page: Page) =>
+  page.getByRole("button", { name: "Save excerpt" });
+const saveFeedback = (page: Page) =>
+  page
+    .getByRole("status")
+    .filter({ hasText: /^(Excerpt saved|Already saved)\.$/ });
+
+async function holdSave(page: Page) {
+  let capture!: (route: Route) => void;
+  const captured = new Promise<Route>((resolve) => {
+    capture = resolve;
+  });
+  await page.route("**/excerpts", capture, { times: 1 });
+  await saveButton(page).click();
+  const route = await captured;
+  expect(route.request().method()).toBe("POST");
+  const response = await route.fetch();
+  expect(response.status()).toBe(201);
+  return async () => {
+    const delivered = page.waitForResponse(
+      (result) => result.request() === route.request(),
+    );
+    await route.fulfill({ response });
+    await (await delivered).finished();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+  };
+}
+
 async function seedExcerpt(
   page: Page,
   endpoint: string,
@@ -127,7 +160,7 @@ for (const layout of ["pages", "scroll"] as const) {
       layout,
     );
 
-    const button = page.getByRole("button", { name: "Save excerpt" });
+    const button = saveButton(page);
     const feedback = page
       .getByRole("status")
       .filter({ hasText: /^(Excerpt saved|Already saved)\.$/ });
@@ -166,7 +199,7 @@ for (const layout of ["pages", "scroll"] as const) {
       "data-reading-layout",
       layout,
     );
-    const button = page.getByRole("button", { name: "Save excerpt" });
+    const button = saveButton(page);
     const failure = page
       .getByRole("status")
       .filter({ hasText: "Could not save the excerpt." });
@@ -413,6 +446,59 @@ for (const width of [320, 390, 1280]) {
   });
 }
 
+for (const dismissal of [
+  "page turn",
+  "document navigation",
+  "Escape",
+  "Excerpts",
+] as const) {
+  test(`ignores a held save after ${dismissal}`, async ({ page }) => {
+    await openBook(page);
+    if (dismissal === "document navigation") {
+      await saveSettings(page, { layout: "scroll" });
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-reading-layout",
+        "scroll",
+      );
+    }
+    await selectExcerpt(page, "h1");
+    const release = await holdSave(page);
+
+    if (dismissal === "Escape") {
+      await page.keyboard.press("Escape");
+    } else if (dismissal === "Excerpts") {
+      await excerptsButton(page).click({ timeout: 1500 });
+      await expect(
+        page.getByRole("dialog", { name: "Excerpts" }),
+      ).toBeVisible();
+    } else {
+      const next = page.getByRole(
+        dismissal === "page turn" ? "button" : "link",
+        { name: "Next", exact: true },
+      );
+      await next.click();
+      if (dismissal === "document navigation")
+        await expect(article(page)).toContainText("Document Two");
+    }
+
+    if (dismissal !== "Excerpts")
+      await expect(saveButton(page)).toBeEnabled({ timeout: 1500 });
+
+    if (dismissal === "Escape") {
+      await selectExcerpt(page, "h1");
+      await saveButton(page).click({ timeout: 1500 });
+      await expect(saveFeedback(page)).toHaveText("Already saved.");
+      await release();
+      await expect(saveFeedback(page)).toHaveText("Already saved.");
+    } else {
+      await release();
+      if (dismissal === "Excerpts") await page.keyboard.press("Escape");
+      expect(await saveFeedback(page).count()).toBe(0);
+    }
+  });
+}
+
 for (const scope of ["account", "book"] as const) {
   test(`keeps cached excerpts, feedback and highlight scoped when switching ${scope}`, async ({
     page,
@@ -451,6 +537,9 @@ for (const scope of ["account", "book"] as const) {
     await page.getByRole("button", { name: "Save excerpt" }).click();
     await expect(feedback).toContainText("Select text");
 
+    await selectExcerpt(page, "h1");
+    const release = await holdSave(page);
+
     const dialog = page.getByRole("dialog", { name: "Excerpts" });
     await page.route("**/excerpts", async (route) => {
       await expect(dialog.getByText("Loading excerpts…")).toBeVisible();
@@ -475,6 +564,8 @@ for (const scope of ["account", "book"] as const) {
       await expect(page).toHaveURL(`${address}/1`);
     }
 
+    await release();
+    expect(await saveFeedback(page).count()).toBe(0);
     await expect(feedback).toBeHidden();
     await expect
       .poll(() => page.evaluate(() => CSS.highlights.has("tomeshelf-excerpt")))

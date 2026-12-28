@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   deleteExcerpt,
   excerptsQuery,
@@ -16,57 +22,79 @@ type Feedback = { text: string; created?: boolean; retry?: boolean };
 export function ReaderExcerpts({
   bookId,
   account,
+  address,
   href,
   reopen,
 }: {
   bookId: string;
   account: string;
+  address: string;
   href: string | undefined;
   reopen: (excerpt: ReadingExcerpt) => Promise<boolean>;
 }) {
   const client = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const opening = useRef(false);
+  const saveAttempt = useRef(0);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<Feedback | null>(null);
   const query = excerptsQuery(bookId, account);
   const excerpts = useQuery({ ...query, enabled: open });
 
-  useEffect(
-    () =>
-      subscribeNavigationReports((report) => {
-        if (report.source !== "excerpt") {
-          setStatus((current) => (current?.retry ? current : null));
-          return;
-        }
-        if (!opening.current) return;
-        opening.current = false;
-        setBusy(false);
-        setStatus(
-          report.outcome === "complete"
-            ? null
-            : { text: "Could not reopen the excerpt." },
-        );
-      }),
-    [],
-  );
+  const dismiss = useCallback((keepRetry = false) => {
+    ++saveAttempt.current;
+    setSaving(false);
+    setStatus((current) => (keepRetry && current?.retry ? current : null));
+  }, []);
+
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeNavigationReports((report) => {
+      if (report.source !== "excerpt") {
+        dismiss(true);
+        return;
+      }
+      if (!opening.current) return;
+      opening.current = false;
+      setBusy(false);
+      setStatus(
+        report.outcome === "complete"
+          ? null
+          : { text: "Could not reopen the excerpt." },
+      );
+    });
+    return () => {
+      ++saveAttempt.current;
+      unsubscribe();
+    };
+  }, [dismiss]);
+
+  // Address changes can precede a navigation report while a document loads.
+  useLayoutEffect(() => {
+    dismiss(true);
+  }, [address, dismiss]);
 
   useEffect(() => {
-    if (!status) return;
-    const dismiss = () => setStatus(null);
-    const timer = status.retry ? undefined : window.setTimeout(dismiss, 4000);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
     };
+    const onWheel = () => dismiss(true);
     window.addEventListener("keydown", onKey);
-    if (!status.retry)
-      window.addEventListener("wheel", dismiss, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("wheel", dismiss);
+      window.removeEventListener("wheel", onWheel);
     };
+  }, [dismiss]);
+
+  useEffect(() => {
+    if (!status || status.retry) return;
+    const timer = window.setTimeout(
+      () => setStatus((current) => (current === status ? null : current)),
+      4000,
+    );
+    return () => window.clearTimeout(timer);
   }, [status]);
 
   async function choose(excerpt: ReadingExcerpt) {
@@ -81,6 +109,7 @@ export function ReaderExcerpts({
   }
 
   async function save() {
+    const attempt = ++saveAttempt.current;
     setStatus(null);
     const article = document.getElementById(contentId);
     const selection = window.getSelection();
@@ -94,14 +123,15 @@ export function ReaderExcerpts({
       });
       return;
     }
-    setBusy(true);
+    setSaving(true);
     const result = await saveExcerpt(bookId, account, crypto.randomUUID(), {
       href,
       ...captured,
     });
-    setBusy(false);
+    if (result.status === "saved") void client.invalidateQueries(query);
+    if (attempt !== saveAttempt.current) return;
+    setSaving(false);
     if (result.status === "saved") {
-      void client.invalidateQueries(query);
       setStatus({
         text: result.created === false ? "Already saved." : "Excerpt saved.",
         created: result.created,
@@ -137,7 +167,7 @@ export function ReaderExcerpts({
         className="reading-toolbar-control"
         aria-label="Save excerpt"
         title="Save excerpt"
-        disabled={busy || !href}
+        disabled={busy || saving || !href}
         // Keep the article selection through the button press.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => void save()}
@@ -163,7 +193,7 @@ export function ReaderExcerpts({
         title="Excerpts"
         disabled={busy}
         onClick={() => {
-          setStatus(null);
+          dismiss();
           setOpen(true);
           dialog.current?.showModal();
         }}
