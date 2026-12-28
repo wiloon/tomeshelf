@@ -45,6 +45,10 @@ const blockSelectorRe = /\[data-tomeshelf-block="(\d+)"\]/;
 const exactBlockSelectorRe = /^\[data-tomeshelf-block="\d+"\]$/;
 
 function* textNodes(root: Node): Generator<Text> {
+  if (root.nodeType === Node.TEXT_NODE) {
+    yield root as Text;
+    return;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     yield node as Text;
@@ -493,6 +497,46 @@ export function resolveBlockCharacter(
 }
 
 type BlockOffset = { block: number; offset: number };
+
+export type BlockRange = { start: BlockOffset; end: BlockOffset };
+
+export function captureBlockRange(
+  content: HTMLElement,
+  selection: Range,
+): BlockRange | null {
+  if (
+    selection.collapsed ||
+    !content.contains(selection.commonAncestorContainer)
+  )
+    return null;
+
+  let first: CharacterPoint | undefined;
+  let last: CharacterPoint | undefined;
+  for (const node of textNodes(selection.commonAncestorContainer)) {
+    if (!selection.intersectsNode(node)) continue;
+    const start = node === selection.startContainer ? selection.startOffset : 0;
+    const end =
+      node === selection.endContainer ? selection.endOffset : node.length;
+    if (start >= end) continue;
+    first ??= { node, offset: start };
+    last = { node, offset: end };
+  }
+  const endpoint = (point: CharacterPoint | undefined) => {
+    if (!point) return null;
+    const block = innermostBlock(point.node, content);
+    const number = blockNumber(block);
+    return block && number !== null
+      ? { block: number, offset: offsetWithin(block, point.node, point.offset) }
+      : null;
+  };
+  const start = endpoint(first);
+  const end = endpoint(last);
+  return start &&
+    end &&
+    resolveBlockRange(content, start, end)?.toString() === selection.toString()
+    ? { start, end }
+    : null;
+}
 
 export function resolveBlockRange(
   content: HTMLElement,

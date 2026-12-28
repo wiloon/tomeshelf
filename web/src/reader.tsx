@@ -20,6 +20,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
+import { useIdentity } from "./auth";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
@@ -62,6 +63,7 @@ import {
 import { takePendingRestore } from "./pending-restore";
 import type { Locator, LocatorPlacement, PagesRestore } from "./position";
 import { fetchPosition } from "./position-api";
+import { ReaderExcerpts } from "./reader-excerpts";
 import {
   applyToPage,
   changesLayout,
@@ -812,6 +814,11 @@ export function ReaderPage() {
 }
 
 function BookReader() {
+  const me = useIdentity();
+  const excerptAccount =
+    me.isSuccess && me.data.privateExcerpts === true
+      ? me.data.username
+      : undefined;
   const routerHref = useLocation({ select: (location) => location.href });
   const { id, n: param } = route.useParams();
   const n = /^[1-9]\d*$/.test(param) ? Number(param) : 0;
@@ -1369,6 +1376,14 @@ function BookReader() {
             id="reading-settings"
             trigger={settingsButton}
             onDismiss={closeSettings}
+          />
+        )}
+        {excerptAccount && (
+          <ReaderExcerpts
+            key={excerptAccount}
+            bookId={id}
+            account={excerptAccount}
+            href={showDocument ? href : undefined}
           />
         )}
       </div>

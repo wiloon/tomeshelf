@@ -1,19 +1,10 @@
+import { saveExcerpt } from "./excerpts-api";
 import type { ReadyArticle } from "./extension-bridge";
 import { resolveBlockRange } from "./position";
 
 const requestEvent = "tomeshelf:excerpt-save";
 const ackEvent = "tomeshelf:excerpt-save-ack";
 const maxIdLength = 128;
-// The excerpt API applies this limit to the entire JSON request.
-const maxBodyBytes = 64 * 1024;
-const failures: Partial<Record<number, string>> = {
-  400: "invalid",
-  401: "unauthorized",
-  403: "unauthorized",
-  404: "unavailable",
-  409: "conflict",
-};
-
 function object(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object")
     return value as Record<string, unknown>;
@@ -35,6 +26,7 @@ export function attachExcerptSave(
   { article, identity, detailOf }: ReadyArticle,
   expectedAccount: string,
   href: string,
+  onSaved: () => void,
 ) {
   async function save(event: Event) {
     const detail = detailOf(event);
@@ -63,43 +55,23 @@ export function attachExcerptSave(
     const end = endpoint(span?.end);
     const text =
       start && end && resolveBlockRange(article, start, end)?.toString();
-    if (!validId(idempotencyKey) || !text) {
+    if (!validId(idempotencyKey) || !start || !end || !text) {
       ack("invalid");
       return;
     }
 
-    const body = JSON.stringify({
+    const { status, id } = await saveExcerpt(
+      identity.bookId,
       expectedAccount,
-      href,
       idempotencyKey,
-      text,
-      range: { start, end },
-    });
-    if (new TextEncoder().encode(body).length > maxBodyBytes) {
-      ack("invalid");
-      return;
-    }
-    try {
-      const response = await fetch(
-        `/api/books/${encodeURIComponent(identity.bookId)}/excerpts`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        },
-      );
-      if (response.status === 201) {
-        const { id } = await response.json();
-        if (Number.isSafeInteger(id) && id > 0) {
-          ack("saved", id);
-          return;
-        }
-      }
-      ack(failures[response.status] ?? "failed");
-    } catch {
-      // A lost response can be retried with the same idempotency key.
-      ack("failed");
-    }
+      {
+        href,
+        text,
+        range: { start, end },
+      },
+    );
+    if (status === "saved") onSaved();
+    ack(status, id);
   }
 
   article.addEventListener(requestEvent, save);
