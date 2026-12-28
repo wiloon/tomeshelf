@@ -11,6 +11,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -180,6 +181,9 @@ function DeleteDialog({
   );
 }
 
+const cardMenuItemClasses =
+  "rounded px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--action-accent)]";
+
 // Keep the trigger mounted while the menu and confirmation come and go.
 function CardMenu({
   book,
@@ -193,10 +197,44 @@ function CardMenu({
   onGlobalRemove?: (button: HTMLButtonElement) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [pointerOpen, setPointerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const item = useRef<HTMLButtonElement>(null);
   const id = useId();
+
+  useLayoutEffect(() => {
+    const anchor = root.current;
+    const popup = menu.current;
+    if (!open || !anchor || !popup) return;
+    const position = () => {
+      const gutter = 8;
+      const viewportWidth = document.documentElement.clientWidth;
+      popup.style.maxWidth = `${viewportWidth - 2 * gutter}px`;
+      const box = anchor.getBoundingClientRect();
+      const left = Math.max(
+        gutter,
+        Math.min(box.right, viewportWidth - gutter) - popup.offsetWidth,
+      );
+      popup.style.left = `${left - box.left}px`;
+      const height = popup.offsetHeight;
+      const fitsAbove = box.top >= height + gutter;
+      const clipsBelow = box.bottom + height + gutter > window.innerHeight;
+      popup.style.top = `${clipsBelow && fitsAbove ? -height : box.height}px`;
+    };
+    position();
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(position)
+        : null;
+    observer?.observe(popup);
+    window.addEventListener("resize", position);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -217,6 +255,7 @@ function CardMenu({
       }
     };
     const key = (event: KeyboardEvent) => {
+      setPointerOpen(false);
       if (event.key === "Escape") {
         event.preventDefault();
         close();
@@ -239,27 +278,32 @@ function CardMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          setPointerOpen(event.detail > 0);
+          setOpen(!open);
+        }}
         className="rounded px-3 py-1 text-xl focus-visible:outline-2 focus-visible:outline-[var(--action-accent)] [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
       >
         ⋯
       </button>
       {open && (
         <div
+          ref={menu}
           id={id}
           role="menu"
           aria-label={`Actions for ${book.title}`}
-          className="absolute right-0 z-10 min-w-32 rounded border border-stone-300 bg-(--panel-bg) p-1 shadow-lg"
+          className="absolute z-10 grid w-max gap-1 rounded-md border border-(--text-rule) bg-(--panel-bg) p-1 shadow-lg"
         >
           <button
             ref={item}
             role="menuitem"
             type="button"
+            data-pointer-open={pointerOpen || undefined}
             onClick={() => {
               setOpen(false);
               if (button.current) onAction(button.current);
             }}
-            className={`w-full rounded px-3 py-2 text-left hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)] ${add ? "" : "text-red-700"}`}
+            className={`${cardMenuItemClasses} hover:bg-stone-100 data-[pointer-open]:focus:outline-none`}
           >
             {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>
@@ -271,7 +315,7 @@ function CardMenu({
                 setOpen(false);
                 if (button.current) onGlobalRemove(button.current);
               }}
-              className="mt-1 w-full rounded bg-red-700 px-3 py-2 text-left text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-[var(--action-accent)]"
+              className={`${cardMenuItemClasses} bg-red-700 text-white hover:bg-red-800`}
             >
               Remove from Library
             </button>

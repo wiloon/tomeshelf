@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { startServer, type TestServer } from "./server";
+import { importBooks } from "./shots";
 
 // Each attempt gets its own server, so the library starts empty.
 const test = base.extend<{ server: TestServer }>({
@@ -21,6 +22,8 @@ const test = base.extend<{ server: TestServer }>({
 
 const books = path.resolve(import.meta.dirname, "../../testdata/books");
 const title = "The Time Machine";
+const secondBook =
+  "robert-louis-stevenson_the-strange-case-of-dr-jekyll-and-mr-hyde.epub";
 
 function entry(page: Page): Locator {
   return page
@@ -45,6 +48,163 @@ test.beforeEach(async ({ page }) => {
 
 function menuButton(page: Page) {
   return entry(page).getByRole("button", { name: `More actions for ${title}` });
+}
+
+async function expectMenuFitsLabels(menu: Locator) {
+  const { rows, innerWidth } = await menu.evaluate((popup) => {
+    const rows = Array.from(
+      popup.querySelectorAll("[role=menuitem]"),
+      (row) => {
+        const label = document.createRange();
+        label.selectNodeContents(row);
+        const style = getComputedStyle(row);
+        return {
+          lines: label.getClientRects().length,
+          paddedWidth:
+            label.getBoundingClientRect().width +
+            parseFloat(style.paddingLeft) +
+            parseFloat(style.paddingRight),
+        };
+      },
+    );
+    const style = getComputedStyle(popup);
+    const innerWidth =
+      popup.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight);
+    return { rows, innerWidth };
+  });
+  for (const row of rows) expect(row.lines).toBe(1);
+  expect(
+    Math.abs(innerWidth - Math.max(...rows.map((row) => row.paddedWidth))),
+  ).toBeLessThan(1);
+}
+
+async function expectNormalMembershipEmphasis(menu: Locator, name: string) {
+  const row = menu.getByRole("menuitem", { name });
+  const textColor = await menu.evaluate(
+    (popup) => getComputedStyle(popup).color,
+  );
+  await expect(row).toHaveCSS("color", textColor);
+  await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
+for (const route of ["My Bookshelf", "Library"]) {
+  test.describe(route, () => {
+    async function visitRoute(page: Page) {
+      if (route === "Library") {
+        await page.getByRole("link", { name: route, exact: true }).click();
+      }
+    }
+
+    test("fits labels on one line and sizes to the widest action at desktop width", async ({
+      page,
+    }) => {
+      await visitRoute(page);
+      await menuButton(page).click();
+      await expectMenuFitsLabels(page.getByRole("menu"));
+    });
+
+    test("gives removing a membership normal menu emphasis", async ({
+      page,
+    }) => {
+      await visitRoute(page);
+      await menuButton(page).click();
+      await expectNormalMembershipEmphasis(
+        page.getByRole("menu"),
+        "Remove from My Bookshelf",
+      );
+    });
+
+    if (route === "Library") {
+      test("an administrator sees neutral Add and destructive Remove from Library", async ({
+        page,
+      }) => {
+        await visitRoute(page);
+        const menu = page.getByRole("menu");
+        await menuButton(page).click();
+        const destructive = menu.getByRole("menuitem", {
+          name: "Remove from Library",
+        });
+        const dangerBackground = await destructive.evaluate(
+          (row) => getComputedStyle(row).backgroundColor,
+        );
+        await expect(destructive).toHaveCSS("color", "rgb(255, 255, 255)");
+
+        await menu
+          .getByRole("menuitem", { name: "Remove from My Bookshelf" })
+          .click();
+        const confirm = page
+          .getByRole("dialog", { name: "Remove from My Bookshelf" })
+          .getByRole("button", { name: "Remove", exact: true });
+        await expect(confirm).toHaveCSS("background-color", dangerBackground);
+        await confirm.click();
+        await expect(page.getByRole("status")).toHaveText(
+          `Removed ${title} from My Bookshelf.`,
+        );
+
+        await menuButton(page).click();
+        await expectNormalMembershipEmphasis(menu, "Add to My Bookshelf");
+      });
+    }
+
+    test("shows an inset focus outline for keyboard opening only", async ({
+      page,
+    }) => {
+      await visitRoute(page);
+      const trigger = menuButton(page);
+      const menu = page.getByRole("menu");
+      const firstItem = menu.getByRole("menuitem").first();
+
+      await trigger.click();
+      await expect(firstItem).toBeFocused();
+      await expect(firstItem).toHaveCSS("outline-style", "none");
+
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(firstItem).toBeFocused();
+      await expect(firstItem).toHaveCSS("outline-style", "solid");
+      await expect(firstItem).toHaveCSS("outline-width", "2px");
+      expect(
+        parseFloat(
+          await firstItem.evaluate(
+            (row) => getComputedStyle(row).outlineOffset,
+          ),
+        ),
+      ).toBeLessThan(0);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
+
+    test("keeps menus on screen at both phone edges", async ({ page }) => {
+      await importBooks(page, secondBook);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await visitRoute(page);
+      const triggers = page.getByRole("button", { name: /^More actions for / });
+      await expect(triggers).toHaveCount(2);
+      const menu = page.getByRole("menu");
+
+      for (const trigger of await triggers.all()) {
+        await trigger.click();
+        await expectMenuFitsLabels(menu);
+        expect(
+          await menu.evaluate((el) => {
+            const bounds = el.getBoundingClientRect();
+            return (
+              bounds.left >= 0 &&
+              bounds.right <= document.documentElement.clientWidth &&
+              bounds.top >= 0 &&
+              bounds.bottom <= window.innerHeight
+            );
+          }),
+        ).toBe(true);
+        await page.keyboard.press("Escape");
+      }
+    });
+  });
 }
 
 test("card actions appear on hover without Delete at rest", async ({
@@ -127,14 +287,7 @@ for (const dismissal of ["Escape", "outside click"]) {
 test("opening another card's menu leaves focus in that menu", async ({
   page,
 }) => {
-  await page
-    .getByLabel("Import an EPUB")
-    .setInputFiles(
-      path.join(
-        books,
-        "robert-louis-stevenson_the-strange-case-of-dr-jekyll-and-mr-hyde.epub",
-      ),
-    );
+  await importBooks(page, secondBook);
   const items = page
     .getByRole("list", { name: "All books" })
     .getByRole("listitem");
