@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"math"
 	"net/http"
 	"slices"
@@ -138,15 +136,7 @@ func (s *site) putSettings(w http.ResponseWriter, r *http.Request) {
 	spread := "auto"
 	preference := "explicit"
 	body := settingsJSON{Spread: &spread, ThemePreference: &preference}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&body)
-	if err == nil {
-		var extra any
-		if end := dec.Decode(&extra); end != io.EOF {
-			err = io.ErrUnexpectedEOF
-		}
-	}
+	err := decodeJSONBody(w, r, &body)
 	rs, valid := validSettings(body)
 	if err != nil || !valid {
 		writeError(w, http.StatusBadRequest, "the body must be a JSON object with fontSize 14–28, lineHeight 1.2–2.0 in steps of 0.1, width 28–48 in steps of 2, theme light, dark or sepia, layout pages or scroll, wheelTurnsPages boolean, font default, literata, charter or source-serif-4, repeatedLines 0–3, and optional spread auto, single or two and themePreference explicit or system")

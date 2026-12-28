@@ -29,3 +29,13 @@ func (l *Library) AppendLocationHistory(ctx context.Context, username, bookID, t
 func (l *Library) ListLocationHistory(ctx context.Context, username, bookID string) ([]store.LocationHistoryEntry, error) {
 	return l.store.ListLocationHistory(ctx, username, bookID)
 }
+
+// LocationHistoryRetention returns the user's effective limit for an available book.
+func (l *Library) LocationHistoryRetention(ctx context.Context, username, bookID string) (int64, error) {
+	return l.store.LocationHistoryRetention(ctx, username, bookID)
+}
+
+// SetLocationHistoryRetention updates the user's limit for an available book.
+func (l *Library) SetLocationHistoryRetention(ctx context.Context, username, bookID string, limit int64) error {
+	return l.store.SetLocationHistoryRetention(ctx, username, bookID, limit)
+}

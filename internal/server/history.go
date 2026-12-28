@@ -19,6 +19,10 @@ type historyEntryJSON struct {
 	WriteOrder int64       `json:"writeOrder"`
 }
 
+type historyRetentionJSON struct {
+	Limit *int64 `json:"limit"`
+}
+
 // postHistory accepts one move. A tab sends moves serially for each book,
 // awaiting success before sending the next sequence or a jump's arrival.
 func (s *site) postHistory(w http.ResponseWriter, r *http.Request) {
@@ -51,5 +55,42 @@ func (s *site) getHistory(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+func (s *site) historyRetention(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := bookID(w, r)
+	if !ok {
+		return
+	}
+
+	var limit int64
+	var err error
+	if r.Method == http.MethodPut {
+		var body historyRetentionJSON
+		if err := decodeJSONBody(w, r, &body); err != nil || body.Limit == nil {
+			writeError(w, http.StatusBadRequest, store.ErrBadHistoryRetention.Error())
+			return
+		}
+		err = s.books.SetLocationHistoryRetention(r.Context(), user, id, *body.Limit)
+	} else {
+		limit, err = s.books.LocationHistoryRetention(r.Context(), user, id)
+	}
+
+	switch {
+	case errors.Is(err, store.ErrUnknownBook):
+		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, store.ErrBadHistoryRetention):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		s.apiError(w, err)
+	case r.Method == http.MethodPut:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSON(w, http.StatusOK, historyRetentionJSON{Limit: &limit})
 	}
 }

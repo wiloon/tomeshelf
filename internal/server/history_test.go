@@ -24,6 +24,25 @@ func (e env) postHistory(t *testing.T, id string, c *http.Cookie, payload string
 	return e.do(t, req)
 }
 
+func (e env) putHistoryRetention(t *testing.T, id string, c *http.Cookie, payload string) *http.Response {
+	t.Helper()
+	req := jsonRequest(http.MethodPut, historyPath(id)+"/retention", payload)
+	if c != nil {
+		req.AddCookie(c)
+	}
+	return e.do(t, req)
+}
+
+func (e env) requireHistoryRetention(t *testing.T, id string, c *http.Cookie, limit int64) {
+	t.Helper()
+	res := e.get(t, historyPath(id)+"/retention", c)
+	requireStatus(t, res, http.StatusOK)
+	want := fmt.Sprintf(`{"limit":%d}`, limit)
+	if got := strings.TrimSpace(body(t, res)); got != want {
+		t.Fatalf("retention response = %s, want %s", got, want)
+	}
+}
+
 func historyBody(tab string, seq int64, href string, progression float64, source string) string {
 	b := saveBody(tab, seq, href, progression, "")
 	return b[:len(b)-1] + fmt.Sprintf(`,"source":%q}`, source)
@@ -180,6 +199,10 @@ func TestHistoryFollowsCatalogAvailabilityAndIsPersonal(t *testing.T) {
 	requireJSONError(t, e.postHistory(t, id, nil, "invalid"), http.StatusUnauthorized)
 
 	e.seedZeroMembership(t, id)
+	requireStatus(t, e.putHistoryRetention(t, id, admin, `{"limit":2}`), http.StatusNoContent)
+	e.requireHistoryRetention(t, id, admin, 2)
+	e.requireHistoryRetention(t, id, other, 100)
+	e.requireHistoryRetention(t, second, admin, 100)
 	requireStatus(t, e.postHistory(t, id, admin, historyBody("tab", 1, href, 0.25, "page-turn")), http.StatusNoContent)
 	for _, key := range []struct {
 		id   string
@@ -201,10 +224,13 @@ func TestHistoryFollowsCatalogAvailabilityAndIsPersonal(t *testing.T) {
 
 	requireStatus(t, e.deleteBook(t, id, admin), http.StatusNoContent)
 	requireJSONError(t, e.get(t, historyPath(id), admin), http.StatusNotFound)
+	requireJSONError(t, e.get(t, historyPath(id)+"/retention", admin), http.StatusNotFound)
+	requireJSONError(t, e.putHistoryRetention(t, id, admin, `{"limit":1}`), http.StatusNotFound)
 	requireJSONError(t, e.postHistory(t, id, admin, next), http.StatusNotFound)
 	if reimported := e.importedID(t, admin, epub); reimported != id {
 		t.Fatalf("identical book reimported as %s, want %s", reimported, id)
 	}
+	e.requireHistoryRetention(t, id, admin, 2)
 	requireStatus(t, e.postHistory(t, id, admin, historyBody("tab", 1, href, 0.9, "scroll")), http.StatusNoContent)
 	if got := e.history(t, id, admin); !reflect.DeepEqual(got, mine) {
 		t.Fatalf("reimport and stale retry returned %+v, want %+v", got, mine)
@@ -236,9 +262,51 @@ func TestHistoryAndLegacyResumeWritesAreIndependent(t *testing.T) {
 	if len(entries) != 1 || !strings.Contains(string(entries[0].Locator), `"progression":0.5`) {
 		t.Fatalf("history = %+v, want one move at progression 0.5", entries)
 	}
+	requireStatus(t, e.postHistory(t, id, c, historyBody("other-tab", 1, href, 0.75, "click")), http.StatusNoContent)
+	newest := e.history(t, id, c)[:1]
+	requireStatus(t, e.putHistoryRetention(t, id, c, `{"limit":1}`), http.StatusNoContent)
+	if got := e.history(t, id, c); !reflect.DeepEqual(got, newest) {
+		t.Fatalf("history after lowering retention = %+v, want %+v", got, newest)
+	}
+	requireStatus(t, e.postHistory(t, id, c, move), http.StatusNoContent)
+	if got := e.history(t, id, c); !reflect.DeepEqual(got, newest) {
+		t.Fatalf("replayed evicted move changed history to %+v", got)
+	}
 	after := e.getPosition(t, id, c)
 	requireStatus(t, after, http.StatusOK)
 	if got := body(t, after); got != saved {
-		t.Fatalf("resume Locator after append = %s, want %s", got, saved)
+		t.Fatalf("resume Locator after retention change = %s, want %s", got, saved)
 	}
+}
+
+func TestHistoryRetentionAPI(t *testing.T) {
+	e := openEnv(t, buildFS(), envOptions{})
+	c := e.setup(t)
+	id := e.importedID(t, c, fixture(t, "chapters.epub"))
+	href := readingOrderHref(t, e, id, c, 0)
+	e.requireHistoryRetention(t, id, c, 100)
+	requireJSONError(t, e.get(t, historyPath(id)+"/retention"), http.StatusUnauthorized)
+	requireJSONError(t, e.putHistoryRetention(t, id, nil, `{"limit":1}`), http.StatusUnauthorized)
+	for _, unavailable := range []string{"invalid", strings.Repeat("f", 64)} {
+		requireJSONError(t, e.get(t, historyPath(unavailable)+"/retention", c), http.StatusNotFound)
+		requireJSONError(t, e.putHistoryRetention(t, unavailable, c, `{"limit":1}`), http.StatusNotFound)
+	}
+	requireStatus(t, e.putHistoryRetention(t, id, c, `{"limit":1000}`), http.StatusNoContent)
+	requireStatus(t, e.postHistory(t, id, c, historyBody("tab", 1, href, 0.25, "scroll")), http.StatusNoContent)
+	requireStatus(t, e.postHistory(t, id, c, historyBody("tab", 2, href, 0.5, "scroll")), http.StatusNoContent)
+	before := e.history(t, id, c)
+	for _, invalid := range []string{
+		`{}`, `null`, `[]`, `{"limit":null}`, `{"limit":1.5}`, `{"limit":"1"}`,
+		`{"limit":0}`, `{"limit":1001}`, `{"limit":1`, `{"limit":1} null`, `{"limit":1} {}`,
+	} {
+		t.Run(invalid, func(t *testing.T) {
+			requireJSONError(t, e.putHistoryRetention(t, id, c, invalid), http.StatusBadRequest)
+			e.requireHistoryRetention(t, id, c, 1000)
+			if got := e.history(t, id, c); !reflect.DeepEqual(got, before) {
+				t.Fatalf("invalid limit changed history to %+v", got)
+			}
+		})
+	}
+	requireStatus(t, e.putHistoryRetention(t, id, c, `{"limit":1}`), http.StatusNoContent)
+	e.requireHistoryRetention(t, id, c, 1)
 }

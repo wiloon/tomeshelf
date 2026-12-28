@@ -29,6 +29,12 @@ type LocationHistory struct {
 	AcceptedAt int64
 }
 
+type LocationHistoryRetention struct {
+	UserID      int64
+	BookID      string
+	RetainCount int64
+}
+
 type LocationHistoryTab struct {
 	UserID          int64
 	BookID          string

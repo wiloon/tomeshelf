@@ -179,6 +179,24 @@ func (q *Queries) GetBook(ctx context.Context, arg GetBookParams) (GetBookRow, e
 	return i, err
 }
 
+const getLocationHistoryRetention = `-- name: GetLocationHistoryRetention :one
+SELECT retain_count FROM location_history_retention
+WHERE user_id = (SELECT id FROM users WHERE username = ?1)
+  AND book_id = ?2
+`
+
+type GetLocationHistoryRetentionParams struct {
+	Username string
+	BookID   string
+}
+
+func (q *Queries) GetLocationHistoryRetention(ctx context.Context, arg GetLocationHistoryRetentionParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getLocationHistoryRetention, arg.Username, arg.BookID)
+	var retain_count int64
+	err := row.Scan(&retain_count)
+	return retain_count, err
+}
+
 const getReadingPosition = `-- name: GetReadingPosition :one
 SELECT reading_positions.href, reading_positions.progression, reading_positions.total_progression,
        reading_positions.css_selector, reading_positions.character_offset,
@@ -706,6 +724,24 @@ type PruneLocationHistoryParams struct {
 
 func (q *Queries) PruneLocationHistory(ctx context.Context, arg PruneLocationHistoryParams) error {
 	_, err := q.db.ExecContext(ctx, pruneLocationHistory, arg.Username, arg.BookID, arg.RetainCount)
+	return err
+}
+
+const putLocationHistoryRetention = `-- name: PutLocationHistoryRetention :exec
+INSERT INTO location_history_retention (user_id, book_id, retain_count)
+SELECT id, ?1, ?2
+FROM users WHERE username = ?3
+ON CONFLICT (user_id, book_id) DO UPDATE SET retain_count = excluded.retain_count
+`
+
+type PutLocationHistoryRetentionParams struct {
+	BookID      string
+	RetainCount int64
+	Username    string
+}
+
+func (q *Queries) PutLocationHistoryRetention(ctx context.Context, arg PutLocationHistoryRetentionParams) error {
+	_, err := q.db.ExecContext(ctx, putLocationHistoryRetention, arg.BookID, arg.RetainCount, arg.Username)
 	return err
 }
 
