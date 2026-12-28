@@ -8,6 +8,14 @@ import (
 	"database/sql"
 )
 
+type Bookmark struct {
+	ID        int64
+	UserID    int64
+	BookID    string
+	RequestID string
+	Locator   string
+}
+
 type BookshelfMembership struct {
 	UserID     int64
 	ID         string

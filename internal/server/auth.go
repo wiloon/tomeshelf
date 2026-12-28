@@ -47,11 +47,28 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
+type expectedAccountJSON struct {
+	ExpectedAccount string `json:"expectedAccount"`
+}
+
+func (a expectedAccountJSON) matches(w http.ResponseWriter, user string) bool {
+	switch {
+	case a.ExpectedAccount == "":
+		writeError(w, http.StatusBadRequest, "expectedAccount is required")
+	case a.ExpectedAccount != user:
+		writeError(w, http.StatusForbidden, "expectedAccount does not match the session")
+	default:
+		return true
+	}
+	return false
+}
+
 type userJSON struct {
-	Username        string `json:"username"`
-	Role            string `json:"role,omitempty"`
-	PrivateHistory  bool   `json:"privateHistory,omitempty"`
-	PrivateExcerpts bool   `json:"privateExcerpts,omitempty"`
+	Username         string `json:"username"`
+	Role             string `json:"role,omitempty"`
+	PrivateHistory   bool   `json:"privateHistory,omitempty"`
+	PrivateExcerpts  bool   `json:"privateExcerpts,omitempty"`
+	PrivateBookmarks bool   `json:"privateBookmarks,omitempty"`
 }
 
 // setup creates the admin and signs it in, while no user exists.
@@ -155,7 +172,7 @@ func (s *site) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// This handler belongs to the private server that stores the book itself.
-	writeJSON(w, http.StatusOK, userJSON{Username: user, Role: role, PrivateHistory: true, PrivateExcerpts: s.privateExcerpts})
+	writeJSON(w, http.StatusOK, userJSON{Username: user, Role: role, PrivateHistory: true, PrivateExcerpts: s.privateExcerpts, PrivateBookmarks: true})
 }
 
 // apiNotFound answers API paths no route handles: 401 when signed out, so

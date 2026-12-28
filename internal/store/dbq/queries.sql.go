@@ -101,6 +101,23 @@ func (q *Queries) DeleteBook(ctx context.Context, arg DeleteBookParams) (int64, 
 	return user_id, err
 }
 
+const deleteBookmark = `-- name: DeleteBookmark :exec
+DELETE FROM bookmarks
+WHERE user_id = (SELECT id FROM users WHERE username = ?1)
+  AND book_id = ?2 AND bookmarks.id = ?3
+`
+
+type DeleteBookmarkParams struct {
+	Username string
+	BookID   string
+	ID       int64
+}
+
+func (q *Queries) DeleteBookmark(ctx context.Context, arg DeleteBookmarkParams) error {
+	_, err := q.db.ExecContext(ctx, deleteBookmark, arg.Username, arg.BookID, arg.ID)
+	return err
+}
+
 const deleteCatalogBook = `-- name: DeleteCatalogBook :execrows
 DELETE FROM catalog_books WHERE id = ?
 `
@@ -409,6 +426,33 @@ func (q *Queries) InsertBook(ctx context.Context, arg InsertBookParams) (string,
 	return id, err
 }
 
+const insertBookmark = `-- name: InsertBookmark :one
+INSERT INTO bookmarks (user_id, book_id, request_id, locator)
+VALUES ((SELECT id FROM users WHERE username = ?1), ?2, ?3, ?4)
+ON CONFLICT (user_id, book_id, request_id) DO UPDATE SET locator = excluded.locator
+WHERE bookmarks.locator = excluded.locator
+RETURNING id
+`
+
+type InsertBookmarkParams struct {
+	Username  string
+	BookID    string
+	RequestID string
+	Locator   string
+}
+
+func (q *Queries) InsertBookmark(ctx context.Context, arg InsertBookmarkParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertBookmark,
+		arg.Username,
+		arg.BookID,
+		arg.RequestID,
+		arg.Locator,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertCatalogBook = `-- name: InsertCatalogBook :exec
 INSERT INTO catalog_books (id, title, authors) VALUES (?, ?, ?)
 ON CONFLICT (id) DO NOTHING
@@ -597,6 +641,45 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 			&i.Role,
 			&i.Enabled,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBookmarks = `-- name: ListBookmarks :many
+SELECT bookmarks.id, locator FROM bookmarks JOIN users ON users.id = bookmarks.user_id
+WHERE users.username = ?1 AND book_id = ?2
+ORDER BY bookmarks.id
+`
+
+type ListBookmarksParams struct {
+	Username string
+	BookID   string
+}
+
+type ListBookmarksRow struct {
+	ID      int64
+	Locator string
+}
+
+func (q *Queries) ListBookmarks(ctx context.Context, arg ListBookmarksParams) ([]ListBookmarksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listBookmarks, arg.Username, arg.BookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBookmarksRow
+	for rows.Next() {
+		var i ListBookmarksRow
+		if err := rows.Scan(&i.ID, &i.Locator); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

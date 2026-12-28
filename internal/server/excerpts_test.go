@@ -28,7 +28,7 @@ func excerptBody(href, account, key, text, span string) string {
 	return fmt.Sprintf(`{"href":%q,"expectedAccount":%q,"idempotencyKey":%q,"text":%q,"range":%s}`, href, account, key, text, span)
 }
 
-func (e env) excerptRequest(t *testing.T, method, path string, c *http.Cookie, payload string) *http.Response {
+func (e env) requestJSON(t *testing.T, method, path string, c *http.Cookie, payload string) *http.Response {
 	t.Helper()
 	req := jsonRequest(method, path, payload)
 	if c != nil {
@@ -37,7 +37,7 @@ func (e env) excerptRequest(t *testing.T, method, path string, c *http.Cookie, p
 	return e.do(t, req)
 }
 
-func decodeExcerptResponse[T any](t *testing.T, res *http.Response, status int) T {
+func decodeJSONResponse[T any](t *testing.T, res *http.Response, status int) T {
 	t.Helper()
 	requireStatus(t, res, status)
 	var value T
@@ -55,8 +55,8 @@ func TestExcerptCreateAndListAcrossRestart(t *testing.T) {
 	path := excerptsPath(id)
 
 	requireJSONError(t, e.get(t, path), http.StatusUnauthorized)
-	requireJSONError(t, e.excerptRequest(t, http.MethodPost, path, nil, "invalid"), http.StatusUnauthorized)
-	created := decodeExcerptResponse[excerptResponse](t, e.excerptRequest(t, http.MethodPost, path, admin,
+	requireJSONError(t, e.requestJSON(t, http.MethodPost, path, nil, "invalid"), http.StatusUnauthorized)
+	created := decodeJSONResponse[excerptResponse](t, e.requestJSON(t, http.MethodPost, path, admin,
 		excerptBody(href, adminName, "first", excerptText, excerptRange)), http.StatusCreated)
 	if created.ID <= 0 || created.Href != href || created.Text != excerptText ||
 		string(created.Range) != excerptRange || created.CreatedAt.IsZero() {
@@ -67,7 +67,7 @@ func TestExcerptCreateAndListAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := openEnv(t, buildFS(), envOptions{dataDir: e.dataDir})
-	got := decodeExcerptResponse[[]excerptResponse](t, restarted.get(t, path, admin), http.StatusOK)
+	got := decodeJSONResponse[[]excerptResponse](t, restarted.get(t, path, admin), http.StatusOK)
 	if len(got) != 1 || got[0].ID != created.ID || got[0].Text != excerptText || got[0].Href != href ||
 		string(got[0].Range) != excerptRange || !got[0].CreatedAt.Equal(created.CreatedAt) {
 		t.Fatalf("persisted excerpts = %+v, want %+v", got, created)
@@ -81,7 +81,7 @@ func TestExcerptCreateValidatesRangeAndAccount(t *testing.T) {
 	href := readingOrderHref(t, e, id, admin, 0)
 	path := excerptsPath(id)
 	post := func(payload string) *http.Response {
-		return e.excerptRequest(t, http.MethodPost, path, admin, payload)
+		return e.requestJSON(t, http.MethodPost, path, admin, payload)
 	}
 
 	for name, span := range map[string]string{
@@ -102,7 +102,7 @@ func TestExcerptCreateValidatesRangeAndAccount(t *testing.T) {
 	requireJSONError(t, post(excerptBody("missing.xhtml", adminName, "invalid", excerptText, excerptRange)), http.StatusBadRequest)
 	requireJSONError(t, post(excerptBody(href, "", "invalid", excerptText, excerptRange)), http.StatusBadRequest)
 	requireJSONError(t, post(excerptBody(href, "other", "invalid", excerptText, excerptRange)), http.StatusForbidden)
-	if got := decodeExcerptResponse[[]excerptResponse](t, e.get(t, path, admin), http.StatusOK); got == nil || len(got) != 0 {
+	if got := decodeJSONResponse[[]excerptResponse](t, e.get(t, path, admin), http.StatusOK); got == nil || len(got) != 0 {
 		t.Fatalf("excerpts after rejected writes = %+v, want []", got)
 	}
 }
@@ -115,12 +115,12 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 	second := e.importedID(t, admin, fixture(t, "epub3.epub"))
 	href := readingOrderHref(t, e, id, admin, 0)
 	post := func(id string, user *http.Cookie, payload string) *http.Response {
-		return e.excerptRequest(t, http.MethodPost, excerptsPath(id), user, payload)
+		return e.requestJSON(t, http.MethodPost, excerptsPath(id), user, payload)
 	}
 	payload := excerptBody(href, adminName, "key", excerptText, excerptRange)
 	now := time.Now().Truncate(time.Millisecond)
 	e.store.Now = func() time.Time { return now }
-	created := decodeExcerptResponse[excerptResponse](t, post(id, admin, payload), http.StatusCreated)
+	created := decodeJSONResponse[excerptResponse](t, post(id, admin, payload), http.StatusCreated)
 	if !created.CreatedAt.Equal(now) {
 		t.Fatalf("createdAt = %s, want %s", created.CreatedAt, now)
 	}
@@ -136,11 +136,11 @@ func TestExcerptRetriesAreScopedToAccount(t *testing.T) {
 			t.Fatalf("conflicting retry returned status %d or disclosed the original excerpt", res.StatusCode)
 		}
 	}
-	retry := decodeExcerptResponse[excerptResponse](t, post(id, admin, payload), http.StatusCreated)
+	retry := decodeJSONResponse[excerptResponse](t, post(id, admin, payload), http.StatusCreated)
 	if retry.ID != created.ID || !retry.CreatedAt.Equal(created.CreatedAt) {
 		t.Fatalf("retry returned %+v, want original %+v", retry, created)
 	}
-	theirs := decodeExcerptResponse[excerptResponse](t, post(id, other, excerptBody(href, "other", "key", "Their text", excerptRange)), http.StatusCreated)
+	theirs := decodeJSONResponse[excerptResponse](t, post(id, other, excerptBody(href, "other", "key", "Their text", excerptRange)), http.StatusCreated)
 	if theirs.ID == created.ID || theirs.Text != "Their text" {
 		t.Fatalf("other account's save returned %+v", theirs)
 	}
@@ -157,19 +157,19 @@ func TestExcerptDeletionAndCatalogLifecycle(t *testing.T) {
 	href := readingOrderHref(t, e, id, admin, 0)
 	create := func(c *http.Cookie, account string) int64 {
 		t.Helper()
-		res := e.excerptRequest(t, http.MethodPost, path, c, excerptBody(href, account, "key", excerptText, excerptRange))
-		return decodeExcerptResponse[excerptResponse](t, res, http.StatusCreated).ID
+		res := e.requestJSON(t, http.MethodPost, path, c, excerptBody(href, account, "key", excerptText, excerptRange))
+		return decodeJSONResponse[excerptResponse](t, res, http.StatusCreated).ID
 	}
 	list := func(book string, c *http.Cookie, want ...int64) {
 		t.Helper()
-		got := decodeExcerptResponse[[]excerptResponse](t, e.get(t, excerptsPath(book), c), http.StatusOK)
+		got := decodeJSONResponse[[]excerptResponse](t, e.get(t, excerptsPath(book), c), http.StatusOK)
 		if got == nil || len(got) != len(want) || len(want) == 1 && got[0].ID != want[0] {
 			t.Fatalf("listed excerpts = %+v, want IDs %v", got, want)
 		}
 	}
 	remove := func(book string, c *http.Cookie, account string, excerpt int64) *http.Response {
 		t.Helper()
-		return e.excerptRequest(t, http.MethodDelete, fmt.Sprintf("%s/%d", excerptsPath(book), excerpt), c,
+		return e.requestJSON(t, http.MethodDelete, fmt.Sprintf("%s/%d", excerptsPath(book), excerpt), c,
 			fmt.Sprintf(`{"expectedAccount":%q}`, account))
 	}
 
@@ -188,7 +188,7 @@ func TestExcerptDeletionAndCatalogLifecycle(t *testing.T) {
 	requireJSONError(t, e.get(t, path, admin), http.StatusNotFound)
 	requireJSONError(t, e.get(t, path, other), http.StatusNotFound)
 	requireJSONError(t, remove(id, admin, adminName, mine), http.StatusNotFound)
-	requireJSONError(t, e.excerptRequest(t, http.MethodPost, path, admin,
+	requireJSONError(t, e.requestJSON(t, http.MethodPost, path, admin,
 		excerptBody(href, adminName, "new", excerptText, excerptRange)), http.StatusNotFound)
 	if got := e.importedID(t, admin, epub); got != id {
 		t.Fatalf("reimported book = %s, want %s", got, id)

@@ -253,3 +253,20 @@ ORDER BY reading_excerpts.id DESC;
 DELETE FROM reading_excerpts
 WHERE user_id = (SELECT users.id FROM users WHERE username = sqlc.arg(username))
   AND book_id = sqlc.arg(book_id) AND reading_excerpts.id = sqlc.arg(id);
+
+-- name: InsertBookmark :one
+INSERT INTO bookmarks (user_id, book_id, request_id, locator)
+VALUES ((SELECT id FROM users WHERE username = sqlc.arg(username)), sqlc.arg(book_id), sqlc.arg(request_id), sqlc.arg(locator))
+ON CONFLICT (user_id, book_id, request_id) DO UPDATE SET locator = excluded.locator
+WHERE bookmarks.locator = excluded.locator
+RETURNING id;
+
+-- name: ListBookmarks :many
+SELECT bookmarks.id, locator FROM bookmarks JOIN users ON users.id = bookmarks.user_id
+WHERE users.username = sqlc.arg(username) AND book_id = sqlc.arg(book_id)
+ORDER BY bookmarks.id;
+
+-- name: DeleteBookmark :exec
+DELETE FROM bookmarks
+WHERE user_id = (SELECT id FROM users WHERE username = sqlc.arg(username))
+  AND book_id = sqlc.arg(book_id) AND bookmarks.id = sqlc.arg(id);

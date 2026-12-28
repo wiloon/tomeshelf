@@ -68,25 +68,9 @@ func (s *site) readingExcerpts(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type excerptAccountJSON struct {
-	ExpectedAccount string `json:"expectedAccount"`
-}
-
-func (a excerptAccountJSON) matches(w http.ResponseWriter, user string) bool {
-	switch {
-	case a.ExpectedAccount == "":
-		writeError(w, http.StatusBadRequest, "expectedAccount is required")
-	case a.ExpectedAccount != user:
-		writeError(w, http.StatusForbidden, "expectedAccount does not match the session")
-	default:
-		return true
-	}
-	return false
-}
-
 func (s *site) createReadingExcerpt(w http.ResponseWriter, r *http.Request, user, id string) {
 	var body struct {
-		excerptAccountJSON
+		expectedAccountJSON
 		IdempotencyKey string           `json:"idempotencyKey"`
 		Href           string           `json:"href"`
 		Text           string           `json:"text"`
@@ -120,7 +104,7 @@ func (s *site) deleteReadingExcerpt(w http.ResponseWriter, r *http.Request, user
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	var body excerptAccountJSON
+	var body expectedAccountJSON
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "the body must include expectedAccount")
 		return

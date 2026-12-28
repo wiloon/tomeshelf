@@ -38,12 +38,34 @@ type locatorJSON struct {
 }
 
 type savePositionJSON struct {
-	TabID     string         `json:"tabId"`
-	Sequence  *int64         `json:"sequence"`
-	Href      string         `json:"href"`
-	Locations *locationsJSON `json:"locations"`
-	Text      *textJSON      `json:"text,omitempty"`
-	Clicked   *clickedJSON   `json:"clicked,omitempty"`
+	locatorJSON
+	TabID    string `json:"tabId"`
+	Sequence *int64 `json:"sequence"`
+}
+
+func (l locatorJSON) hasProgression() bool {
+	return l.Href != "" && l.Locations != nil && l.Locations.Progression != nil &&
+		*l.Locations.Progression >= 0 && *l.Locations.Progression <= 1
+}
+
+func (l locatorJSON) position(w http.ResponseWriter) (store.ReadingPosition, bool) {
+	if (l.Locations.CSSSelector == nil) != (l.Locations.CharacterOffset == nil) {
+		writeError(w, http.StatusBadRequest, "cssSelector and characterOffset must both be set or both omitted")
+		return store.ReadingPosition{}, false
+	}
+	if l.Clicked != nil && !validClicked(l.Clicked) {
+		writeError(w, http.StatusBadRequest, "clicked needs a non-empty cssSelector with characterOffset ≥ 0, a text.highlight, or both")
+		return store.ReadingPosition{}, false
+	}
+	p := store.ReadingPosition{
+		Href: l.Href, Progression: *l.Locations.Progression,
+		CSSSelector: l.Locations.CSSSelector, CharacterOffset: l.Locations.CharacterOffset,
+		Clicked: toClicked(l.Clicked),
+	}
+	if l.Text != nil {
+		p.TextBefore, p.TextHighlight, p.TextAfter = l.Text.Before, l.Text.Highlight, l.Text.After
+	}
+	return p, true
 }
 
 // validClicked reports whether a clicked character locates something: a
@@ -147,34 +169,13 @@ func (s *site) writeLocator(w http.ResponseWriter, r *http.Request, history bool
 	}
 	err := decodeJSONBody(w, r, target)
 	if err != nil || body.TabID == "" || body.Sequence == nil || *body.Sequence < 1 ||
-		body.Href == "" || body.Locations == nil || body.Locations.Progression == nil ||
-		*body.Locations.Progression < 0 || *body.Locations.Progression > 1 {
+		!body.hasProgression() {
 		writeError(w, http.StatusBadRequest, "the body must be a JSON object with tabId, sequence ≥ 1, href and locations.progression in 0..1")
 		return
 	}
-	if (body.Locations.CSSSelector == nil) != (body.Locations.CharacterOffset == nil) {
-		writeError(w, http.StatusBadRequest, "cssSelector and characterOffset must both be set or both omitted")
+	p, ok := body.position(w)
+	if !ok || !matchesHistoryAccount(w, user, body.ExpectedAccount) {
 		return
-	}
-	if body.Clicked != nil && !validClicked(body.Clicked) {
-		writeError(w, http.StatusBadRequest, "clicked needs a non-empty cssSelector with characterOffset ≥ 0, a text.highlight, or both")
-		return
-	}
-	if !matchesHistoryAccount(w, user, body.ExpectedAccount) {
-		return
-	}
-
-	p := store.ReadingPosition{
-		Href:            body.Href,
-		Progression:     *body.Locations.Progression,
-		CSSSelector:     body.Locations.CSSSelector,
-		CharacterOffset: body.Locations.CharacterOffset,
-		Clicked:         toClicked(body.Clicked),
-	}
-	if body.Text != nil {
-		p.TextBefore = body.Text.Before
-		p.TextHighlight = body.Text.Highlight
-		p.TextAfter = body.Text.After
 	}
 	ctx := r.Context()
 	if history {

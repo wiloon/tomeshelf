@@ -54,6 +54,9 @@ func (e *ParseError) Unwrap() error { return e.Err }
 
 // Store keeps the library's metadata. *store.Store implements it.
 type Store interface {
+	CreateBookmark(ctx context.Context, username, bookID, requestID string, locator store.ReadingPosition) (store.Bookmark, error)
+	ListBookmarks(ctx context.Context, username, bookID string) ([]store.Bookmark, error)
+	DeleteBookmark(ctx context.Context, username, bookID string, id int64) error
 	AddMembership(ctx context.Context, username, id string) error
 	RemoveMembership(ctx context.Context, username, id string) error
 	Catalog(ctx context.Context, username string) ([]store.CatalogBook, error)

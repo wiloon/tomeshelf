@@ -46,10 +46,7 @@ func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key 
 		return ReadingExcerpt{}, err
 	}
 	var excerpt ReadingExcerpt
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
-			return err
-		}
+	err = s.inAvailableBookTx(ctx, username, bookID, func(q *dbq.Queries) error {
 		row, err := q.InsertReadingExcerpt(ctx, dbq.InsertReadingExcerptParams{
 			Username: username, BookID: bookID, IdempotencyKey: key, Href: content.Href,
 			Text: content.Text, TextRange: string(span), CreatedAt: s.Now().UnixMilli(),
@@ -76,10 +73,7 @@ func (s *Store) CreateReadingExcerpt(ctx context.Context, username, bookID, key 
 
 func (s *Store) ListReadingExcerpts(ctx context.Context, username, bookID string) ([]ReadingExcerpt, error) {
 	var excerpts []ReadingExcerpt
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
-			return err
-		}
+	err := s.inAvailableBookTx(ctx, username, bookID, func(q *dbq.Queries) error {
 		rows, err := q.ListReadingExcerpts(ctx, dbq.ListReadingExcerptsParams{Username: username, BookID: bookID})
 		if err != nil {
 			return err
@@ -107,10 +101,7 @@ func readingExcerpt(row dbq.ReadingExcerpt) (ReadingExcerpt, error) {
 }
 
 func (s *Store) DeleteReadingExcerpt(ctx context.Context, username, bookID string, excerptID int64) error {
-	return s.inTx(ctx, func(q *dbq.Queries) error {
-		if err := requireAvailableBook(ctx, q, username, bookID); err != nil {
-			return err
-		}
+	return s.inAvailableBookTx(ctx, username, bookID, func(q *dbq.Queries) error {
 		count, err := q.DeleteReadingExcerpt(ctx, dbq.DeleteReadingExcerptParams{
 			Username: username, BookID: bookID, ID: excerptID,
 		})
