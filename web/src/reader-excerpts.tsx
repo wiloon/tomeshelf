@@ -11,6 +11,8 @@ import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
 import { ReaderDialog } from "./reader-dialog";
 
+type Feedback = { text: string; created?: boolean };
+
 export function ReaderExcerpts({
   bookId,
   account,
@@ -27,7 +29,7 @@ export function ReaderExcerpts({
   const opening = useRef(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<Feedback | null>(null);
   const query = excerptsQuery(bookId, account);
   const excerpts = useQuery({ ...query, enabled: open });
 
@@ -35,14 +37,16 @@ export function ReaderExcerpts({
     () =>
       subscribeNavigationReports((report) => {
         if (report.source !== "excerpt") {
-          setStatus("");
+          setStatus(null);
           return;
         }
         if (!opening.current) return;
         opening.current = false;
         setBusy(false);
         setStatus(
-          report.outcome === "complete" ? "" : "Could not reopen the excerpt.",
+          report.outcome === "complete"
+            ? null
+            : { text: "Could not reopen the excerpt." },
         );
       }),
     [],
@@ -50,7 +54,7 @@ export function ReaderExcerpts({
 
   useEffect(() => {
     if (!status) return;
-    const dismiss = () => setStatus("");
+    const dismiss = () => setStatus(null);
     const timer = window.setTimeout(dismiss, 4000);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
@@ -68,14 +72,15 @@ export function ReaderExcerpts({
     dialog.current?.close();
     opening.current = true;
     setBusy(true);
-    setStatus("Opening excerpt…");
+    setStatus({ text: "Opening excerpt…" });
     if (await reopen(excerpt).catch(() => false)) return;
     opening.current = false;
     setBusy(false);
-    setStatus("Could not reopen the excerpt.");
+    setStatus({ text: "Could not reopen the excerpt." });
   }
 
   async function save() {
+    setStatus(null);
     const article = document.getElementById(contentId);
     const selection = window.getSelection();
     const selected =
@@ -83,7 +88,9 @@ export function ReaderExcerpts({
     const captured =
       article && selected && captureBlockRange(article, selected);
     if (!href || !captured) {
-      setStatus("Select text in a numbered block to save an excerpt.");
+      setStatus({
+        text: "Select text in a numbered block to save an excerpt.",
+      });
       return;
     }
     setBusy(true);
@@ -92,17 +99,20 @@ export function ReaderExcerpts({
       ...captured,
     });
     setBusy(false);
-    setStatus(
-      result.status === "saved"
-        ? "Excerpt saved."
-        : "Could not save the excerpt.",
-    );
-    if (result.status === "saved") void client.invalidateQueries(query);
+    if (result.status === "saved") {
+      void client.invalidateQueries(query);
+      setStatus({
+        text: result.created === false ? "Already saved." : "Excerpt saved.",
+        created: result.created,
+      });
+    } else {
+      setStatus({ text: "Could not save the excerpt." });
+    }
   }
 
   async function remove(id: number) {
     setBusy(true);
-    setStatus("");
+    setStatus(null);
     try {
       await deleteExcerpt(bookId, account, id);
       client.setQueryData(query.queryKey, (rows) =>
@@ -110,7 +120,7 @@ export function ReaderExcerpts({
       );
       await client.invalidateQueries(query);
     } catch {
-      setStatus("Could not remove the excerpt.");
+      setStatus({ text: "Could not remove the excerpt." });
     } finally {
       setBusy(false);
     }
@@ -135,7 +145,11 @@ export function ReaderExcerpts({
           stroke="currentColor"
           strokeWidth="2"
         >
-          <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+          {status?.created ? (
+            <path d="m5 12 4 4L19 6" />
+          ) : (
+            <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+          )}
         </svg>
       </button>
       <button
@@ -145,7 +159,7 @@ export function ReaderExcerpts({
         title="Excerpts"
         disabled={busy}
         onClick={() => {
-          setStatus("");
+          setStatus(null);
           setOpen(true);
           dialog.current?.showModal();
         }}
@@ -160,17 +174,15 @@ export function ReaderExcerpts({
           <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
         </svg>
       </button>
-      {!open && status && (
-        <span role="status" className="reading-excerpt-status">
-          {status}
-        </span>
-      )}
+      <span role="status" className="reading-excerpt-status">
+        {!open && status?.text}
+      </span>
       <ReaderDialog
         dialog={dialog}
         title="Excerpts"
         onClose={() => setOpen(false)}
       >
-        {open && status && <p role="status">{status}</p>}
+        {open && status && <p role="status">{status.text}</p>}
         {excerpts.isPending && <p role="status">Loading excerpts…</p>}
         {excerpts.isError && <p role="status">Could not load excerpts.</p>}
         {excerpts.isSuccess && excerpts.data.length === 0 && (

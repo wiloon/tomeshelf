@@ -40,7 +40,7 @@ export async function saveExcerpt(
   expectedAccount: string,
   idempotencyKey: string,
   content: ExcerptContent,
-): Promise<{ status: string; id?: number }> {
+): Promise<{ status: string; id?: number; created?: boolean }> {
   const request = jsonBody({ expectedAccount, idempotencyKey, ...content });
   // The API applies its limit to the entire JSON request.
   if (new TextEncoder().encode(request.body).length > 64 * 1024)
@@ -51,8 +51,13 @@ export async function saveExcerpt(
       ...request,
     });
     if (response.status === 201) {
-      const { id } = await response.json();
-      if (Number.isSafeInteger(id) && id > 0) return { status: "saved", id };
+      const { id, created } = await response.json();
+      if (Number.isSafeInteger(id) && id > 0)
+        return {
+          status: "saved",
+          id,
+          created: typeof created === "boolean" ? created : undefined,
+        };
     }
     return { status: failures[response.status] ?? "failed" };
   } catch {

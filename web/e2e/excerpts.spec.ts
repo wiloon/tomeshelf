@@ -117,6 +117,47 @@ function visibleHighlight(page: Page) {
 }
 
 for (const layout of ["pages", "scroll"] as const) {
+  test(`confirms first and repeat saves in ${layout}`, async ({ page }) => {
+    await addSelectionFixture(page);
+    await openBook(page);
+    await saveSettings(page, { layout });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-layout",
+      layout,
+    );
+
+    const button = page.getByRole("button", { name: "Save excerpt" });
+    const feedback = page
+      .getByRole("status")
+      .filter({ hasText: /^(Excerpt saved|Already saved)\.$/ });
+    const icon = await button.locator("svg").innerHTML();
+    const box = await button.boundingBox();
+    await page.clock.install();
+    await selectExcerpt(page, "#sample");
+    await button.click();
+    await expect(feedback).toHaveText("Excerpt saved.");
+    expect(await button.locator("svg").innerHTML()).not.toBe(icon);
+    expect(await button.boundingBox()).toEqual(box);
+
+    await page.clock.runFor(2500);
+    await button.click();
+    await expect(feedback).toHaveText("Already saved.");
+    expect(await button.locator("svg").innerHTML()).toBe(icon);
+    await page.clock.runFor(2500);
+    await button.click();
+    await expect(feedback).toHaveText("Already saved.");
+    await page.clock.runFor(2500);
+    await expect(feedback).toBeVisible();
+    await page.clock.runFor(1700);
+    await expect(feedback).toBeHidden();
+
+    await excerptsButton(page).click();
+    await expect(
+      page.getByRole("dialog", { name: "Excerpts" }).getByRole("listitem"),
+    ).toHaveCount(1);
+  });
+
   test(`saves and reopens formatted selections in ${layout}`, async ({
     page,
   }) => {
