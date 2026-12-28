@@ -48,8 +48,9 @@ type credentials struct {
 }
 
 type userJSON struct {
-	Username string `json:"username"`
-	Role     string `json:"role,omitempty"`
+	Username       string `json:"username"`
+	Role           string `json:"role,omitempty"`
+	PrivateHistory bool   `json:"privateHistory,omitempty"`
 }
 
 // setup creates the admin and signs it in, while no user exists.
@@ -152,7 +153,8 @@ func (s *site) me(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, userJSON{Username: user, Role: role})
+	// This handler belongs to the private server that stores the book itself.
+	writeJSON(w, http.StatusOK, userJSON{Username: user, Role: role, PrivateHistory: true})
 }
 
 // apiNotFound answers API paths no route handles: 401 when signed out, so
