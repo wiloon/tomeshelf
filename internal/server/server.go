@@ -43,6 +43,10 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) error {
 // state are rejected. Reading settings are kept in settings. Imported books go
 // into books, and an EPUB upload over maxBookBytes is refused.
 func New(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings, books *library.Library, maxBookBytes int64) http.Handler {
+	return newHandler(build, logger, accounts, settings, books, maxBookBytes, true)
+}
+
+func newHandler(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings, books *library.Library, maxBookBytes int64, privateExcerpts bool) http.Handler {
 	s := &site{build: build, logger: logger, accounts: accounts, settings: settings, books: books, maxBookBytes: maxBookBytes}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -82,6 +86,7 @@ func New(build fs.FS, logger *slog.Logger, accounts Accounts, settings Settings,
 	mux.HandleFunc("POST /api/books/{id}/history", s.postHistory)
 	mux.HandleFunc("GET /api/books/{id}/history/retention", s.historyRetention)
 	mux.HandleFunc("PUT /api/books/{id}/history/retention", s.historyRetention)
+	s.registerReadingExcerpts(mux, privateExcerpts)
 	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("GET /setup", s.setupPage)
 	mux.HandleFunc("GET /signin", s.signInPage)

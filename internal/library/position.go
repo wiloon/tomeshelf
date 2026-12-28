@@ -36,16 +36,29 @@ func (l *Library) TotalProgression(ctx context.Context, id string, href string, 
 	if err := l.requireAvailable(ctx, id); err != nil {
 		return 0, err
 	}
+	hrefs, index, err := l.readingOrderDocument(ctx, id, href)
+	if err != nil {
+		return 0, err
+	}
+	sizes, err := l.entrySizes(filepath.Join(l.booksDir, id+".epub"), hrefs)
+	if err != nil {
+		return 0, err
+	}
+	return weightedProgression(sizes, index, progression), nil
+}
+
+// readingOrderDocument finds the document in an available book held by the caller's lock.
+func (l *Library) readingOrderDocument(ctx context.Context, id, href string) ([]string, int, error) {
 	original := filepath.Join(l.booksDir, id+".epub")
 	publication, err := open(ctx, original)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	defer publication.Close()
 
 	submitted, err := url.RelativeURLFromString(href)
 	if err != nil {
-		return 0, ErrBadHref
+		return nil, 0, ErrBadHref
 	}
 	index := -1
 	hrefs := make([]string, 0, len(publication.Manifest.ReadingOrder))
@@ -61,14 +74,9 @@ func (l *Library) TotalProgression(ctx context.Context, id string, href string, 
 		}
 	}
 	if index < 0 {
-		return 0, ErrBadHref
+		return nil, 0, ErrBadHref
 	}
-
-	sizes, err := l.entrySizes(original, hrefs)
-	if err != nil {
-		return 0, err
-	}
-	return weightedProgression(sizes, index, progression), nil
+	return hrefs, index, nil
 }
 
 func pathsEqual(a, b string) bool {
