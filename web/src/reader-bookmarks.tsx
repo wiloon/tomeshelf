@@ -13,7 +13,7 @@ import { ReaderDialog } from "./reader-dialog";
 
 type Bookmark = { id: number; locator: Locator };
 type Change =
-  | { kind: "save"; locator: Locator; requestId: string; fromHistory: boolean }
+  | { kind: "save"; locator: Locator; requestId: string }
   | { kind: "delete"; id: number };
 
 export type BookmarkSave = {
@@ -116,19 +116,13 @@ export function ReaderBookmarks({
   const retrySave = change.isError && change.variables?.kind === "save";
   const disabled = change.isPending || retrySave || opening;
 
-  function save(locator: Locator | null, fromHistory: boolean) {
+  function save(locator: Locator | null) {
     if (disabled || !isCurrent()) return;
-    if (!fromHistory)
-      setLocationError(
-        locator ? undefined : "Could not find the current location.",
-      );
+    setLocationError(
+      locator ? undefined : "Could not find the current location.",
+    );
     if (locator)
-      change.mutate({
-        kind: "save",
-        locator,
-        fromHistory,
-        requestId: crypto.randomUUID(),
-      });
+      change.mutate({ kind: "save", locator, requestId: crypto.randomUUID() });
   }
 
   const action = change.variables;
@@ -162,9 +156,9 @@ export function ReaderBookmarks({
   return (
     <>
       {history({
-        save: (locator) => save(locator, true),
+        save,
         disabled,
-        feedback: action?.kind === "save" && action.fromHistory && feedback,
+        feedback: action?.kind === "save" && feedback,
       })}
       <button
         type="button"
@@ -194,10 +188,7 @@ export function ReaderBookmarks({
         title="Bookmarks"
         onClose={() => setOpen(false)}
       >
-        <BookmarkAction
-          disabled={disabled}
-          onClick={() => save(capture(), false)}
-        >
+        <BookmarkAction disabled={disabled} onClick={() => save(capture())}>
           Save this location
         </BookmarkAction>
         {feedback}

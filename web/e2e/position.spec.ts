@@ -416,7 +416,10 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await forward.click();
   await expect(article(page)).toContainText("Document One");
   await trigger.click();
-  await rows.last().getByRole("button").click();
+  await rows
+    .last()
+    .getByRole("button", { name: /Document 2 ·/ })
+    .click();
   await expect(article(page)).toContainText("Document Two");
   await expect(back).toBeDisabled();
   await expect(forward).toBeDisabled();
