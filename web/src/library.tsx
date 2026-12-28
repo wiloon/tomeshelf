@@ -224,11 +224,14 @@ function CardMenu({
       popup.style.top = `${clipsBelow && fitsAbove ? -height : box.height}px`;
     };
     position();
-    const observer = new ResizeObserver(position);
-    observer.observe(popup);
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(position)
+        : null;
+    observer?.observe(popup);
     window.addEventListener("resize", position);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener("resize", position);
     };
   }, [open]);
@@ -300,7 +303,7 @@ function CardMenu({
               setOpen(false);
               if (button.current) onAction(button.current);
             }}
-            className={`${cardMenuItemClasses} hover:bg-stone-100 data-[pointer-open]:focus:outline-none ${add ? "" : "text-red-700"}`}
+            className={`${cardMenuItemClasses} hover:bg-stone-100 data-[pointer-open]:focus:outline-none`}
           >
             {add ? "Add to My Bookshelf" : "Remove from My Bookshelf"}
           </button>

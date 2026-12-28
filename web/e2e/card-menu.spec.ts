@@ -71,6 +71,15 @@ async function expectMembershipLabelFits(menu: Locator) {
   ).toEqual({ lines: 1, fits: true });
 }
 
+async function expectNormalMembershipEmphasis(menu: Locator, name: string) {
+  const row = menu.getByRole("menuitem", { name });
+  const textColor = await menu.evaluate(
+    (popup) => getComputedStyle(popup).color,
+  );
+  await expect(row).toHaveCSS("color", textColor);
+  await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
 for (const route of ["My Bookshelf", "Library"]) {
   test.describe(route, () => {
     async function visitRoute(page: Page) {
@@ -86,6 +95,49 @@ for (const route of ["My Bookshelf", "Library"]) {
       await menuButton(page).click();
       await expectMembershipLabelFits(page.getByRole("menu"));
     });
+
+    test("gives removing a membership normal menu emphasis", async ({
+      page,
+    }) => {
+      await visitRoute(page);
+      await menuButton(page).click();
+      await expectNormalMembershipEmphasis(
+        page.getByRole("menu"),
+        "Remove from My Bookshelf",
+      );
+    });
+
+    if (route === "Library") {
+      test("an administrator sees neutral Add and destructive Remove from Library", async ({
+        page,
+      }) => {
+        await visitRoute(page);
+        const menu = page.getByRole("menu");
+        await menuButton(page).click();
+        const destructive = menu.getByRole("menuitem", {
+          name: "Remove from Library",
+        });
+        const dangerBackground = await destructive.evaluate(
+          (row) => getComputedStyle(row).backgroundColor,
+        );
+        await expect(destructive).toHaveCSS("color", "rgb(255, 255, 255)");
+
+        await menu
+          .getByRole("menuitem", { name: "Remove from My Bookshelf" })
+          .click();
+        const confirm = page
+          .getByRole("dialog", { name: "Remove from My Bookshelf" })
+          .getByRole("button", { name: "Remove", exact: true });
+        await expect(confirm).toHaveCSS("background-color", dangerBackground);
+        await confirm.click();
+        await expect(page.getByRole("status")).toHaveText(
+          `Removed ${title} from My Bookshelf.`,
+        );
+
+        await menuButton(page).click();
+        await expectNormalMembershipEmphasis(menu, "Add to My Bookshelf");
+      });
+    }
 
     test("shows an inset focus outline for keyboard opening only", async ({
       page,
