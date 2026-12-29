@@ -50,6 +50,12 @@ type Entry = HistoryPoint & {
 const route = getRouteApi("/books/$id/history");
 const locationUnavailable = "Could not open that location.";
 let pendingUnavailableBookId: string | null = null;
+const pruneListeners = new Set<(account: string, bookId: string) => void>();
+
+function notifyHistoryPruned(account: string, bookId: string) {
+  markHistoryReturnPruned(account, bookId);
+  for (const listener of pruneListeners) listener(account, bookId);
+}
 
 const retentionURL = (bookId: string) => `${historyURL(bookId)}/retention`;
 function isHistoryLimit(limit: unknown): limit is number {
@@ -130,11 +136,7 @@ function join(
     : [...points, endpoint ? { locator, endpoint } : { locator }];
 }
 
-function useHistoryRetention(
-  bookId: string,
-  account: string | undefined,
-  onPruned?: () => void,
-) {
+function useHistoryRetention(bookId: string, account: string | undefined) {
   const client = useQueryClient();
   const scope = useMemo(
     () => historyQueryKey(account, bookId),
@@ -176,7 +178,9 @@ function useHistoryRetention(
       });
       if (res.status !== 204)
         throw new Error("Could not save the history limit.");
-      if (isCurrent()) onPruned?.();
+      if (account !== undefined && currentHistoryAccount(client) === account) {
+        notifyHistoryPruned(account, bookId);
+      }
       // Reset cancels reads started before pruning and removes their cached rows.
       void client.resetQueries({ queryKey: scope, exact: true });
       await client.cancelQueries({ queryKey: retentionKey, exact: true });
@@ -217,11 +221,20 @@ export function useReaderHistory(
   const reconcileRetention = useRef<
     ReturnType<typeof historyQueryKey> | undefined
   >(undefined);
-  const retention = useHistoryRetention(bookId, account, () => {
-    revision.current++;
-    reconcileRetention.current = retention.scope;
-  });
+  const retention = useHistoryRetention(bookId, account);
   const { scope, mutationKey, saving, isCurrent } = retention;
+  useLayoutEffect(() => {
+    const onPruned = (owner: string, id: string) => {
+      if (owner === account && id === bookId) {
+        revision.current++;
+        reconcileRetention.current = scope;
+      }
+    };
+    pruneListeners.add(onPruned);
+    return () => {
+      pruneListeners.delete(onPruned);
+    };
+  }, [account, bookId, scope]);
   const query = useQuery(historyQueryOptions(bookId, account));
   useEffect(
     () =>
@@ -604,9 +617,7 @@ function BookHistory({
 }) {
   const client = useQueryClient();
   const router = useRouter();
-  const retention = useHistoryRetention(bookId, account, () =>
-    markHistoryReturnPruned(account, bookId),
-  );
+  const retention = useHistoryRetention(bookId, account);
   const { scope, mutationKey, saving, savedLimit } = retention;
   const query = useQuery({
     ...historyQueryOptions(bookId, account),

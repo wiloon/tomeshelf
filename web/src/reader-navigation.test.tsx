@@ -1399,3 +1399,37 @@ test("opening Location history during an unsettled Scroll gesture snapshots the 
     Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
   }
 });
+
+test("a retention save held across browser Back still reconciles evicted moves", async () => {
+  const entries: TestHistory = [];
+  open("scroll", 1, entries);
+  await screen.findByText("Document One");
+  fireEvent.click(order("Next"));
+  await screen.findByText("Document Two");
+  fireEvent.click(order("Next"));
+  await screen.findByText("Document Three");
+  await waitFor(() => expect(entries.length).toBeGreaterThan(1));
+  expect(screen.getByRole("button", { name: "Location Back" })).toBeEnabled();
+  await openHistoryPage();
+  const input = await screen.findByRole("spinbutton", {
+    name: "History limit",
+  });
+  let release!: (response: Response) => void;
+  retentionSave = () =>
+    new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
+  await screen.findByText("Saving history limit…");
+  await act(() => appRouter.history.back());
+  await screen.findByText("Document Three");
+  entries.splice(0, entries.length - 1);
+  await act(async () => release(new Response(null, { status: 204 })));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Location Back" }),
+    ).toBeDisabled(),
+  );
+});
