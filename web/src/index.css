@@ -1102,7 +1102,7 @@
   pointer-events: auto;
 }
 
-.reading-scroll-dock > .reading-excerpts {
+.reading-scroll-dock > .reading-scroll-tools {
   pointer-events: auto;
   width: max-content;
   margin-inline: auto;
@@ -1112,7 +1112,7 @@
   background: var(--page-bg);
 }
 
-.reading-immersive > .reading-scroll-dock > .reading-excerpts,
+.reading-immersive > .reading-scroll-dock > .reading-scroll-tools,
 .reading-immersive[data-reading-mode="normal"] > .reading-scroll-dock {
   display: none;
 }
@@ -1131,7 +1131,7 @@
 }
 
 @media (min-width: 600px) and (max-width: 1023px) {
-  .reading-toolbar:has(.reading-excerpts) {
+  .reading-toolbar:has(.reading-excerpts, .reading-history-link) {
     grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
   }
 }

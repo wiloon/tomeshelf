@@ -12,6 +12,7 @@ import {
   initialLocation,
   type LocationAction,
   type LocationState,
+  type ReadingLocation,
   sameLocation,
   transitionLocation,
 } from "./location-state";
@@ -51,6 +52,8 @@ export function useReadingPosition({
   loadSettled,
   durableResume,
   resumeFailed = false,
+  restoredLocation = null,
+  savedResume,
   compareToDocument,
   onSettled,
 }: {
@@ -62,6 +65,8 @@ export function useReadingPosition({
   loadSettled: boolean;
   durableResume: Locator | null | undefined;
   resumeFailed?: boolean;
+  restoredLocation?: ReadingLocation | null;
+  savedResume?: Locator | null;
   compareToDocument?: (resume: string) => number | undefined;
   onSettled?: (locator: Locator, moved: boolean) => void;
 }) {
@@ -82,6 +87,8 @@ export function useReadingPosition({
   const initialization = useRef({
     durableResume,
     resumeFailed,
+    restoredLocation,
+    savedResume,
     loadSettled,
     compareToDocument,
     identityFailed: me.isError,
@@ -89,6 +96,8 @@ export function useReadingPosition({
   initialization.current = {
     durableResume,
     resumeFailed,
+    restoredLocation,
+    savedResume,
     loadSettled,
     compareToDocument,
     identityFailed: me.isError,
@@ -475,14 +484,16 @@ export function useReadingPosition({
       return;
 
     if (recovery.current && !user.current && !options.identityFailed) return;
-    const recovered = user.current
-      ? recoveryLocation(
-          recovery.current,
-          user.current,
-          address.current,
-          viewing.href,
-        )
-      : null;
+    const recovered =
+      options.restoredLocation ??
+      (user.current
+        ? recoveryLocation(
+            recovery.current,
+            user.current,
+            address.current,
+            viewing.href,
+          )
+        : null);
     recovery.current = null;
     if (!recovered && options.durableResume === undefined) return;
 
@@ -559,6 +570,22 @@ export function useReadingPosition({
         completion?.source === "history" ||
         completion?.source === "bookmark"
       ) {
+        if (!previous && completion.source === "history") {
+          const { durableResume: fetchedResume, savedResume: priorResume } =
+            initialization.current;
+          const protectedResume = priorResume ?? fetchedResume ?? null;
+          updateLocation(
+            protectedResume
+              ? { viewing: locator, resume: protectedResume, mode: "temporary" }
+              : initialLocation(locator),
+          );
+          activeLocator.current = locator;
+          currentView.current = locator;
+          moved.current = false;
+          persist();
+          onPlaced?.(locator);
+          return;
+        }
         navigateLocation({ kind: "move", locator, temporary: true });
         onPlaced?.(locator);
         return;
@@ -584,7 +611,15 @@ export function useReadingPosition({
       }
       navigateLocation({ kind: "move", locator, temporary });
     },
-    [capture, history, initialize, navigateLocation, rememberView],
+    [
+      capture,
+      history,
+      initialize,
+      navigateLocation,
+      persist,
+      rememberView,
+      updateLocation,
+    ],
   );
 
   useLayoutEffect(() => {

@@ -45,3 +45,8 @@ export function currentExcerptAccount(client: QueryClient) {
   const me = client.getQueryState(identityQuery.queryKey);
   return me?.status === "success" ? excerptAccount(me.data) : undefined;
 }
+
+export function currentHistoryAccount(client: QueryClient) {
+  const me = client.getQueryState(identityQuery.queryKey);
+  return me?.status === "success" ? historyAccount(me.data) : undefined;
+}
