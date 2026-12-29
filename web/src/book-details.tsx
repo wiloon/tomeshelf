@@ -1,9 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
+import { useIdentity } from "./auth";
 import { manifestQuery } from "./book-queries";
+import {
+  bookmarkAccount,
+  excerptAccount,
+  historyAccount,
+} from "./identity-api";
 import { Cover, catalogQuery, ResumeLink } from "./library";
 import { documentLabel } from "./navigator";
 import { fetchPosition, resumeOverviewKey } from "./position-api";
+import { formatDocumentProgress } from "./progress-line";
 
 const route = getRouteApi("/books/$id");
 
@@ -25,7 +32,7 @@ function ResumeOverview({ id }: { id: string }) {
     summary = "Loading reading position…";
   } else if (locator && manifest.data) {
     const label = documentLabel(manifest.data.readingOrder, locator.href);
-    summary = `${label} · ${Math.round(locator.locations.progression * 100)}%`;
+    summary = formatDocumentProgress(label, locator.locations.progression);
   } else {
     summary = "No saved reading position.";
   }
@@ -41,8 +48,15 @@ function ResumeOverview({ id }: { id: string }) {
 
 export function BookDetailsPage() {
   const { id } = route.useParams();
+  const me = useIdentity();
   const catalog = useQuery(catalogQuery);
   const book = catalog.data?.find((entry) => entry.id === id);
+  const identity = me.isSuccess ? me.data : undefined;
+  const collections = [
+    [bookmarkAccount(identity), "Bookmarks", "/books/$id/bookmarks"],
+    [excerptAccount(identity), "Excerpts", "/books/$id/excerpts"],
+    [historyAccount(identity), "Location history", "/books/$id/history"],
+  ] as const;
 
   return (
     <section className="mx-auto max-w-[70ch] space-y-4">
@@ -64,6 +78,26 @@ export function BookDetailsPage() {
             </h2>
             <ResumeOverview id={id} />
             <ResumeLink id={id} />
+            {collections.some(([account]) => account) && (
+              <nav
+                aria-label="Saved material"
+                className="flex flex-wrap gap-x-4 gap-y-2"
+              >
+                {collections.map(
+                  ([account, name, to]) =>
+                    account && (
+                      <Link
+                        key={to}
+                        to={to}
+                        params={{ id }}
+                        className="underline"
+                      >
+                        {name}
+                      </Link>
+                    ),
+                )}
+              </nav>
+            )}
           </div>
         </div>
       ) : (

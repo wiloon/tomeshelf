@@ -26,3 +26,7 @@ export function formatProgressLine(
     }).format(savedAt);
   return [percentage, time].filter(Boolean).join(" · ");
 }
+
+export function formatDocumentProgress(label: string, progression: number) {
+  return `${label} · ${Math.round(progression * 100)}%`;
+}

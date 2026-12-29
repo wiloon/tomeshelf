@@ -56,11 +56,119 @@ test("details refresh after a departing save and show the durable resume positio
   ).toBeVisible();
   await openDetails();
   await expect(main.getByText(summary, { exact: true })).toBeVisible();
-  expect(await readPosition()).toEqual(saved);
+  for (const [name, path] of collections) {
+    await main.getByRole("link", { name, exact: true }).click();
+    await expect(page).toHaveURL(`${details}/${path}`);
+    await expect(
+      main.getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
+    expect(await readPosition()).toEqual(saved);
+    await page.goBack();
+  }
   await shelf.click();
   await bookshelfResume(page, title).click();
   await expect
     .poll(() => article(page).evaluate((el) => el.scrollLeft))
     .toBeGreaterThan(0);
   expect(await readPosition()).toEqual(saved);
+});
+
+const collections = [
+  ["Bookmarks", "bookmarks", "privateBookmarks"],
+  ["Excerpts", "excerpts", "privateExcerpts"],
+  ["Location history", "history", "privateHistory"],
+] as const;
+
+test("bookmarks show collection states and isolate accounts", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const details = `/books/${id}`;
+  const bookmarks = `${details}/bookmarks`;
+  const api = `**/api${bookmarks}?*`;
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Document 1 · 42%" });
+  const held = Promise.withResolvers<void>();
+  await page.route(
+    api,
+    async (route) => {
+      await held.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto(details);
+  await page.getByRole("link", { name: "Bookmarks", exact: true }).click();
+  await expect(page.getByText("Loading bookmarks…")).toBeVisible();
+  held.resolve();
+  await expect(page.getByText("No bookmarks yet.")).toBeVisible();
+  await page.route(api, (route) => route.fulfill({ status: 500 }), {
+    times: 1,
+  });
+  await page.reload();
+  await expect(page.getByText("Could not load bookmarks.")).toBeVisible();
+  expect(
+    (
+      await page.request.post(`/api${bookmarks}`, {
+        data: {
+          expectedAccount: "reader",
+          requestId: "book-details-test",
+          locator: {
+            href: "OEBPS/text/one.xhtml",
+            locations: { progression: 0.42 },
+          },
+        },
+      })
+    ).status(),
+  ).toBe(200);
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("link").or(row.getByRole("button"))).toHaveCount(
+    0,
+  );
+  const other = { username: "other", password: "fixture password" };
+  expect(
+    (await page.request.post("/api/admin/accounts", { data: other })).status(),
+  ).toBe(201);
+  expect(
+    (await page.request.post("/api/session", { data: other })).status(),
+  ).toBe(204);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(
+    page.getByRole("button", { name: "other", exact: true }),
+  ).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText("No bookmarks yet.")).toBeVisible();
+
+  for (const [name, , capability] of collections) {
+    await page.route(
+      "**/api/me",
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), [capability]: false },
+        });
+      },
+      { times: 1 },
+    );
+    await page.goto(details);
+    for (const [label] of collections) {
+      await expect(
+        page.getByRole("link", { name: label, exact: true }),
+      ).toHaveCount(label === name ? 0 : 1);
+    }
+  }
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), privateBookmarks: false },
+    });
+  });
+  await page.goto(bookmarks);
+  await expect(page.getByText("Bookmarks are unavailable.")).toBeVisible();
 });
