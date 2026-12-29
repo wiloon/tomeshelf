@@ -1433,3 +1433,22 @@ test("a retention save held across browser Back still reconciles evicted moves",
     ).toBeDisabled(),
   );
 });
+
+test("direct entry on the history page shows a manifest failure with retry and unlocks rows on recovery", async () => {
+  failManifest = true;
+  window.history.replaceState(null, "", `/books/${book}/history`);
+  installFetch("scroll", [{ href: "two", progression: 0 }]);
+  mountApp();
+  await screen.findByText("Could not load book details.");
+  expect(
+    screen.getByRole("button", { name: /Unavailable document ·/ }),
+  ).toBeDisabled();
+
+  failManifest = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry book details" }));
+  const row = await screen.findByRole("button", { name: /Two ·/ });
+  expect(row).toBeEnabled();
+  expect(
+    screen.queryByText("Could not load book details."),
+  ).not.toBeInTheDocument();
+});

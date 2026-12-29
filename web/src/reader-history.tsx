@@ -731,6 +731,19 @@ function BookHistory({
       {!refreshFailed && query.data === null && (
         <p role="status">Location history is unavailable.</p>
       )}
+      {manifest.isError && (
+        <>
+          <p role="status">Could not load book details.</p>
+          <button
+            type="button"
+            className="underline"
+            disabled={manifest.isFetching}
+            onClick={() => void manifest.refetch()}
+          >
+            Retry book details
+          </button>
+        </>
+      )}
       {query.isSuccess && query.data?.length === 0 && <p>No locations yet.</p>}
       {feedback && <p role="status">{feedback}</p>}
       {bookmarkOwner && bookmarks.action?.kind === "save" && bookmarks.feedback}
