@@ -674,6 +674,7 @@ for (const layout of ["pages", "scroll"] as const) {
 
     await seedExcerpt(page, endpoint, "one", "Document One", 12);
     await seedExcerpt(page, endpoint, "two", "Document Two", 12);
+    await seedExcerpt(page, endpoint, "three", "Document Three", 14);
     await seedExcerpt(page, endpoint, "one", "Wrong saved text", 11);
 
     await expect
@@ -714,6 +715,31 @@ for (const layout of ["pages", "scroll"] as const) {
     await expect(
       page.getByText("Temporary navigation", { exact: true }),
     ).toBeVisible();
+    expect(await readResume()).toEqual(resume);
+
+    // Known no-op from a settled view that differs from the history tail writes
+    // nothing: a direct open of document 1 settles at block 1 without writing
+    // history while the persisted history tail stays in document 2.
+    const beforeNoOp = await readHistory();
+    expect(beforeNoOp.at(-1)?.locator.href).toBe("OEBPS/text/two.xhtml");
+    await page.goto(`/books/${id}/read/1`);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect(article(page)).toContainText("Document One");
+    expect(await readHistory()).toEqual(beforeNoOp);
+    await openExcerpt(page, "Document One");
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => visibleHighlight(page)).toBe("Document One");
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    expect(await readHistory()).toEqual(beforeNoOp);
     expect(await readResume()).toEqual(resume);
 
     // Return to reading position restores resume without writing history.
@@ -763,47 +789,57 @@ for (const layout of ["pages", "scroll"] as const) {
     ).toBeLessThan(resume.locations.progression);
     expect(await readResume()).toEqual(resume);
 
-    // Known no-op from the reader writes nothing.
-    await openExcerpt(page, "Document One");
-    await expect(
-      page.getByText("Temporary navigation", { exact: true }),
-    ).toBeVisible();
-    await expect.poll(() => visibleHighlight(page)).toBe("Document One");
-    await page.waitForTimeout(100);
-    expect(await readHistory()).toEqual(afterDistinctJump);
-    expect(await readResume()).toEqual(resume);
-
     // Failed placement writes nothing.
     await openExcerpt(page, "Wrong saved text");
     await expect(
       page.getByText("Could not reopen the excerpt.", { exact: true }),
     ).toBeVisible();
     await expect(page).toHaveURL(`/books/${id}/excerpts`);
-    await page.waitForTimeout(100);
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
     expect(await readHistory()).toEqual(afterDistinctJump);
 
     // Cancellation while loading writes nothing.
-    let releaseDoc!: () => void;
-    const heldDoc = new Promise<void>((resolve) => {
-      releaseDoc = resolve;
+    let captureDoc!: (route: Route) => void;
+    const heldDoc = new Promise<Route>((resolve) => {
+      captureDoc = resolve;
     });
-    await page.route(
-      "**/package/OEBPS/text/two.xhtml",
-      async (route) => {
-        await heldDoc;
-        await route.continue().catch(() => {});
-      },
-      { times: 1 },
-    );
-    await openExcerpt(page, "Document Two");
-    await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
+    await page.route("**/package/OEBPS/text/three.xhtml", captureDoc, {
+      times: 1,
+    });
+    await openExcerpt(page, "Document Three");
+    const heldRoute = await heldDoc;
+    const docResponse = await heldRoute.fetch();
+    expect(docResponse.ok()).toBe(true);
+    await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
     await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    const docRequest = heldRoute.request();
+    const docSettled = new Promise<void>((resolve) => {
+      const done = (req: typeof docRequest) => {
+        if (req !== docRequest) return;
+        page.off("requestfinished", done);
+        page.off("requestfailed", done);
+        resolve();
+      };
+      page.on("requestfinished", done);
+      page.on("requestfailed", done);
+    });
     await page.goBack();
     await expect(
       page.getByRole("heading", { name: "Excerpts", exact: true }),
     ).toBeVisible();
-    releaseDoc();
-    await page.waitForTimeout(100);
+    await heldRoute.fulfill({ response: docResponse }).catch(() => {});
+    await docSettled;
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
     expect(await readHistory()).toEqual(afterDistinctJump);
 
     // My Bookshelf entry has no known departure and records jump-arrival alone.
@@ -838,16 +874,28 @@ for (const layout of ["pages", "scroll"] as const) {
       ]);
     expect(await readResume()).toEqual(resume);
 
-    // Only Continue reading here promotes the temporary view to resume.
+    // Move within the temporary view before promotion; only Continue reading
+    // here promotes that moved view to resume.
+    const beforePromoteMove = await readHistory();
+    if (layout === "pages") await page.keyboard.press("ArrowRight");
+    else await page.mouse.wheel(0, 1800);
+    await expect
+      .poll(async () => (await readHistory()).length)
+      .toBeGreaterThan(beforePromoteMove.length);
+    const movedView = (await readHistory()).at(-1)?.locator;
+    expect(movedView).toMatchObject({
+      href: "OEBPS/text/two.xhtml",
+    });
+    expect(movedView?.locations.progression).toBeGreaterThan(0);
+    expect(await readResume()).toEqual(resume);
+
     await page
       .getByRole("button", { name: "Continue reading here", exact: true })
       .click();
     await expect(
       page.getByText("Temporary navigation", { exact: true }),
     ).not.toBeVisible();
-    await expect
-      .poll(async () => (await readResume())?.href)
-      .toBe("OEBPS/text/two.xhtml");
+    await expect.poll(readResume).toEqual(movedView);
   });
 }
 
