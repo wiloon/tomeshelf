@@ -18,6 +18,7 @@ import { currentExcerptAccount, excerptAccount } from "./identity-api";
 import { isLatestNavigation, setNavigationIntent } from "./navigation-intent";
 import { bookTitle, sameHref } from "./navigator";
 import type { Locator } from "./position";
+import { readingTabId } from "./position-api";
 import { usePositionQueue } from "./position-queue";
 import { validLocator } from "./position-recovery";
 
@@ -25,10 +26,19 @@ const route = getRouteApi("/books/$id/excerpts");
 const sourceUnavailable = "Could not reopen the excerpt.";
 
 export type ExcerptDeparture = {
+  tabId: string;
   account: string;
   bookId: string;
   locator: Locator;
 };
+
+export function createExcerptDeparture(
+  account: string,
+  bookId: string,
+  locator: Locator,
+): ExcerptDeparture {
+  return { tabId: readingTabId(), account, bookId, locator };
+}
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -85,6 +95,7 @@ function BookExcerpts({
   });
   const departure =
     rawDeparture &&
+    rawDeparture.tabId === readingTabId() &&
     rawDeparture.account === account &&
     rawDeparture.bookId === bookId &&
     validLocator(rawDeparture.locator)
@@ -140,7 +151,11 @@ function BookExcerpts({
               state: {
                 excerptUnavailable: true,
                 ...(departure && {
-                  excerptDeparture: { account, bookId, locator: departure },
+                  excerptDeparture: createExcerptDeparture(
+                    account,
+                    bookId,
+                    departure,
+                  ),
                 }),
               },
             });

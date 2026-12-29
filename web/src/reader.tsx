@@ -81,6 +81,7 @@ import {
   type PagesRestore,
   resolveExactBlockRange,
 } from "./position";
+import { createExcerptDeparture } from "./excerpts-page";
 import { fetchPosition } from "./position-api";
 import { type BookmarkSave, ReaderBookmarks } from "./reader-bookmarks";
 import { ReaderExcerpts } from "./reader-excerpts";
@@ -1479,12 +1480,18 @@ function BookReader() {
         if (!isPlainClick(event)) return;
         event.preventDefault();
         flushNavigation();
-        const locator = showDocument && getLocation() ? captureViewing() : null;
+        const departure = getDeparture();
+        const locator =
+          showDocument &&
+          departure.address === window.location.href &&
+          departure.locator
+            ? captureViewing()
+            : null;
         void navigate({
           to: "/books/$id/excerpts",
           params: { id },
           state: locator
-            ? { excerptDeparture: { account, bookId: id, locator } }
+            ? { excerptDeparture: createExcerptDeparture(account, id, locator) }
             : undefined,
         });
       }}
