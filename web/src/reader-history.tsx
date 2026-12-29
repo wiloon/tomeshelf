@@ -34,7 +34,7 @@ import {
   setNavigationIntent,
   subscribeNavigationReports,
 } from "./navigation-intent";
-import { bookTitle, sameHref } from "./navigator";
+import { bookTitle, documentLabel, sameHref } from "./navigator";
 import {
   clearHistoryReturn,
   type HistoryPath,
@@ -622,12 +622,7 @@ function BookHistory({
   const refreshFailed = savedLimit && query.data == null && !query.isFetching;
   const readingOrder = manifest.data?.readingOrder ?? [];
 
-  const label = (target: string) => {
-    const index = readingOrder.findIndex((link) => sameHref(link.href, target));
-    return index < 0
-      ? "Unavailable document"
-      : readingOrder[index]?.title || `Document ${index + 1}`;
-  };
+  const label = (target: string) => documentLabel(readingOrder, target);
 
   function openRow(entry: Entry) {
     if (currentHistoryAccount(client) !== account || saving) return;

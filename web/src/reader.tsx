@@ -55,6 +55,7 @@ import {
 import {
   bookTitle,
   contentId,
+  documentLabel,
   type DocumentPlace,
   fetchDocument,
   type Link as ManifestLink,
@@ -1662,12 +1663,8 @@ function BookReader() {
   );
 
   const locationControls = document.getElementById("reader-location-controls");
-  const documentLabel = (target: string) => {
-    const index = documentIndex(target);
-    return index < 0
-      ? "Unavailable document"
-      : readingOrder[index]?.title || `Document ${index + 1}`;
-  };
+  const labelForDocument = (target: string) =>
+    documentLabel(readingOrder, target);
 
   const positionActions = (
     <div className="reading-position-actions">
@@ -1715,7 +1712,7 @@ function BookReader() {
                 key={bookmarkOwner}
                 bookId={id}
                 account={bookmarkOwner}
-                label={documentLabel}
+                label={labelForDocument}
                 capture={() => (showDocument ? captureViewing() : null)}
                 go={(locator, valid) =>
                   goToLocator(locator, "bookmark", { valid })
