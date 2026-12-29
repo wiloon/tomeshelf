@@ -1008,6 +1008,9 @@ function BookReader() {
       return saved && saved.address === currentAddress ? saved : null;
     },
   );
+  const [returnRestorePending, setReturnRestorePending] = useState(() =>
+    Boolean(returnRestore),
+  );
   const waitingForReturnIdentity =
     !returnRestore &&
     !historyTarget &&
@@ -1021,6 +1024,7 @@ function BookReader() {
     const saved = peekHistoryReturn(historyOwner, id);
     if (saved && saved.address === currentAddress) {
       setReturnRestore(saved);
+      setReturnRestorePending(true);
     }
   }, [
     currentAddress,
@@ -1283,6 +1287,7 @@ function BookReader() {
       const saved = returnRestoreRef.current;
       if (saved) {
         consumeHistoryReturn(saved.account, id, saved.address);
+        setReturnRestorePending(false);
       }
       return placement;
     },
@@ -1578,7 +1583,8 @@ function BookReader() {
   const requestedRestore =
     recovery?.address === currentAddress && isLatestNavigation(recovery.token)
       ? recovery.locator
-      : (returnRestore?.location.viewing ?? restore);
+      : ((returnRestorePending ? returnRestore?.location.viewing : null) ??
+        restore);
   const restoreToApply =
     requestedRestore && sameHref(requestedRestore.href, href ?? "")
       ? requestedRestore
@@ -1868,7 +1874,7 @@ function BookReader() {
           restore={restoreToApply}
           excerptArrival={excerptArrival}
           historyArrival={historyArrival}
-          returnRestore={Boolean(returnRestore)}
+          returnRestore={returnRestorePending}
           applyRestore={applyRestoreOnce}
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}

@@ -1331,3 +1331,33 @@ test("a failed history row open returns to the original history entry so one Bac
   await waitFor(() => expect(window.location.pathname).toBe(read(1)));
   await screen.findByText("Document One");
 });
+
+test("returning from Location history consumes the return handoff before a later same-document fragment link and traversal", async () => {
+  const seen = reports();
+  open("scroll", 1, []);
+  await screen.findByText("Document One");
+  await openHistoryPage();
+  await act(() => appRouter.history.back());
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Jump local" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "local-target" }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Jump other" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "other-target" }),
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+    window.history.back();
+  });
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("traversal", read(1), { fragment: "local-target" }),
+    ),
+  );
+});
