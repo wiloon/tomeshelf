@@ -73,7 +73,7 @@ A block-level piece of a document's text (a paragraph, heading or list item) tha
 _Avoid_: Paragraph (too narrow), node
 
 **Reading position**:
-A precise location in a book, represented by a Locator ([ADR-0020](docs/adr/0020-reading-location-history-and-resume-position.md)).
+A precise location in a book, represented by a Locator ([ADR-0023](docs/adr/0023-reading-locations-and-book-details-history.md)).
 _Avoid_: Progress (a percentage only)
 
 **Resume position**:
