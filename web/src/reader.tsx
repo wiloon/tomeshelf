@@ -1476,7 +1476,17 @@ function BookReader() {
       address={routerHref}
       href={showDocument ? href : undefined}
       onLeave={(event) => {
-        if (isPlainClick(event)) flushNavigation();
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        flushNavigation();
+        const locator = showDocument && getLocation() ? captureViewing() : null;
+        void navigate({
+          to: "/books/$id/excerpts",
+          params: { id },
+          state: locator
+            ? { excerptDeparture: { account, bookId: id, locator } }
+            : undefined,
+        });
       }}
     />
   );

@@ -4,8 +4,19 @@ import type { Locator } from "./position";
 
 export type HistorySource =
   "click" | "page-turn" | "scroll" | "jump-departure" | "jump-arrival";
-type Writer = (locator: Locator, source: HistorySource) => void;
+export type HistoryWriter = (locator: Locator, source: HistorySource) => void;
 export type HistoryIdentity = { username?: string; privateHistory?: boolean };
+
+export function recordHistoryJump(
+  writer: HistoryWriter | undefined,
+  departure: Locator | undefined,
+  arrival: Locator,
+): boolean {
+  if (departure && sameLocation(departure, arrival)) return false;
+  if (departure) writer?.(departure, "jump-departure");
+  writer?.(arrival, "jump-arrival");
+  return true;
+}
 
 type Write = { locator: Locator; body: string };
 type BookQueue = { pending: Write[]; accepted?: Locator };
@@ -92,7 +103,7 @@ export function createHistoryQueue(tabId: string) {
         listeners.delete(listener);
       };
     },
-    writer(bookId: string): Writer | undefined {
+    writer(bookId: string): HistoryWriter | undefined {
       const expectedAccount = account;
       const { signal } = session;
       if (!expectedAccount || signal.aborted) return;

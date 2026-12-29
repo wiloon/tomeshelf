@@ -259,7 +259,9 @@ function installFetch(
       }
       if (url === `/api/books/${book}/position`) {
         if (method === "PUT") return new Response(null, { status: 204 });
-        return source?.position ?? new Response(null, { status: 404 });
+        return source?.position
+          ? source.position.then((res) => res.clone())
+          : new Response(null, { status: 404 });
       }
       if (url === `/api/books/${book}/manifest`) {
         if (failManifest) return new Response(null, { status: 500 });
@@ -421,8 +423,8 @@ test("records jump-departure and jump-arrival from the reader Excerpts link", as
 
   await waitFor(() => {
     expect(recorded).toEqual([
-      { href: "one", progression: 0, source: "jump-departure" },
-      { href: "two", progression: 0, source: "jump-arrival" },
+      { href: "one", progression: 1, source: "jump-departure" },
+      { href: "two", progression: 1, source: "jump-arrival" },
     ]);
   });
 });
@@ -512,7 +514,7 @@ test("records jump-arrival alone without a valid scoped departure", async () => 
 
   await waitFor(() => {
     expect(recorded).toEqual([
-      { href: "two", progression: 0, source: "jump-arrival" },
+      { href: "two", progression: 1, source: "jump-arrival" },
     ]);
   });
 });
@@ -577,6 +579,57 @@ test("writes no history when an excerpt jump fails or is cancelled while loading
   releaseHeld?.();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(recorded).toEqual([]);
+});
+
+test("carries temporary viewing departure separately from protected resume", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/three.xhtml",
+        locations: {
+          progression: 1,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  // Opening an earlier document enters temporary navigation without writing history.
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  await screen.findByText("Temporary navigation");
+
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "one", progression: 1, source: "jump-departure" },
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Return to reading position" }),
+  );
+  await screen.findByText("Document Three");
+  expect(window.location.pathname).toBe(read(3));
 });
 
 function order(name: "Previous" | "Next", role: "link" | "button" = "link") {

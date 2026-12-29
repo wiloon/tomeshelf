@@ -35,7 +35,7 @@ function character(value: unknown): boolean {
   );
 }
 
-function validLocator(locator: unknown): locator is Locator {
+export function validLocator(locator: unknown): locator is Locator {
   if (
     !object(locator) ||
     typeof locator.href !== "string" ||
