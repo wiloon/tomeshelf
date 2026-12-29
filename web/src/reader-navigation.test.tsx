@@ -143,7 +143,7 @@ if (!HTMLDialogElement.prototype.showModal) {
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
 let failManifest = false;
-type TestHistory = { href: string; progression: number }[];
+type TestHistory = { href: string; progression: number; source?: string }[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let bookmarkAPI:
@@ -244,10 +244,11 @@ function installFetch(
         );
       }
       if (url === `/api/books/${book}/history` && method === "POST") {
-        const { href, locations } = JSON.parse(String(init?.body));
+        const body = JSON.parse(String(init?.body));
         history?.push({
-          href: href.split("/").at(-1).replace(".xhtml", ""),
-          progression: locations.progression,
+          href: body.href.split("/").at(-1).replace(".xhtml", ""),
+          progression: body.locations.progression,
+          source: body.source,
         });
         return new Response(null, { status: 204 });
       }
@@ -365,6 +366,217 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
   });
   expect(scroll).toHaveBeenLastCalledWith({ top: 120, behavior: "instant" });
   expect(window.location.pathname).toBe(read(2));
+});
+
+function stubExcerptGeometry() {
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  vi.stubGlobal(
+    "Highlight",
+    class extends Set<Range> {
+      constructor(...ranges: Range[]) {
+        super(ranges);
+      }
+    },
+  );
+  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 10, 10, 16),
+  );
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+}
+
+test("records jump-departure and jump-arrival from the reader Excerpts link", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "one", progression: 0, source: "jump-departure" },
+      { href: "two", progression: 0, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("skips history for a known no-op excerpt jump from the reader", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/one.xhtml",
+        text: "Document One",
+        range: {
+          start: { block: 1, offset: 0 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  await screen.findByText("Temporary navigation");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(recorded).toEqual([]);
+});
+
+test("records jump-arrival alone without a valid scoped departure", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: { progression: 0 },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(
+    {
+      excerptDeparture: {
+        account: "other",
+        bookId: book,
+        locator: {
+          href: "text/one.xhtml",
+          locations: {
+            progression: 0,
+            cssSelector: '[data-tomeshelf-block="1"]',
+            characterOffset: 0,
+          },
+        },
+      },
+    },
+    "",
+    `/books/${book}/excerpts`,
+  );
+  mountApp();
+  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "two", progression: 0, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("writes no history when an excerpt jump fails or is cancelled while loading", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Wrong text",
+        range: {
+          start: { block: 1, offset: 0 },
+          end: { block: 1, offset: 10 },
+        },
+      },
+      {
+        id: 2,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  const buttons = await screen.findAllByRole("button", {
+    name: "Open source",
+  });
+  fireEvent.click(buttons[0]);
+  await screen.findByText("Could not reopen the excerpt.");
+  expect(recorded).toEqual([]);
+
+  holdPath = "/text/two.xhtml";
+  const retryButtons = await screen.findAllByRole("button", {
+    name: "Open source",
+  });
+  fireEvent.click(retryButtons[1]);
+  await screen.findByText("Loading…");
+  await act(async () => {
+    appRouter.history.back();
+  });
+  await screen.findByRole("heading", { name: "Excerpts" });
+  releaseHeld?.();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(recorded).toEqual([]);
 });
 
 function order(name: "Previous" | "Next", role: "link" | "button" = "link") {
