@@ -517,6 +517,16 @@ for (const layout of ["pages", "scroll"] as const) {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route("**/package/OEBPS/text/two.xhtml", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace(
+          "</h1>",
+          '</h1>\n<details id="note"><summary>Note</summary><p>Detail</p></details>',
+        ),
+      });
+    });
     const { endpoint, resume, resumeOffset, readResume } =
       await setupResumedReader(page, layout);
     const excerptText = "Document Tw";
@@ -543,8 +553,8 @@ for (const layout of ["pages", "scroll"] as const) {
       await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
 
       if (target === "text") {
-        // Unrelated clicks and keyboard activations outside the reading area
-        // must not consume the dismissal before the first reader mouse click.
+        // Unrelated clicks outside the reading area and keyboard activations
+        // inside it must not consume the dismissal before the first mouse click.
         const accountButton = page.getByRole("button", {
           name: "reader",
           exact: true,
@@ -556,13 +566,12 @@ for (const layout of ["pages", "scroll"] as const) {
         await page.keyboard.press("Escape");
         await expect(accountButton).toHaveAttribute("aria-expanded", "false");
 
-        await accountButton.focus();
+        const note = article(page).locator("details#note");
+        await note.locator("summary").focus();
         await page.keyboard.press("Enter");
-        await expect(accountButton).toHaveAttribute("aria-expanded", "true");
+        await expect(note).toHaveAttribute("open", "");
         expect(await hasHighlight()).toBe(true);
         await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
-        await page.keyboard.press("Escape");
-        await expect(accountButton).toHaveAttribute("aria-expanded", "false");
       }
 
       const point = await article(page).evaluate((el, kind) => {
