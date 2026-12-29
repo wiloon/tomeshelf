@@ -331,14 +331,18 @@ export function reportResolvedTurn(
 // A document that failed to load never arrives. Another document's intent
 // stays pending. A token limits this to the intent that requested the
 // failure, so a newer move to the same document is left alone.
-export function cancelNavigationLoad(href: string, token?: number): boolean {
+export function cancelNavigationLoad(
+  href: string,
+  token?: number,
+  reason: NavigationCancelReason = "failed-load",
+): boolean {
   const current = pending;
   if (!current || current.destination.path !== placePath(href)) return false;
   if (token !== undefined && current.token !== token) return false;
   intent = "address";
   target = null;
   pending = null;
-  emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
+  emit({ outcome: "cancel", reason, ...described(current) });
   current.excerpt?.onUnavailable?.(current.token);
   current.history?.onUnavailable?.(current.token);
   return true;

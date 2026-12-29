@@ -39,6 +39,7 @@ import {
   isCurrentNavigationAddress,
   isLatestNavigation,
   type LocatorMove,
+  type NavigationCancelReason,
   type NavigationCompletion,
   type NavigationPlacement,
   navigationDocumentPath,
@@ -1253,6 +1254,7 @@ function BookReader() {
     },
     [getDeparture, navigate],
   );
+  const { commitSelected } = locationHistory;
   const handleArrival = useCallback(
     (
       kind: NavigationKind,
@@ -1261,26 +1263,29 @@ function BookReader() {
     ) => {
       if (completion?.source === "history" && historyTarget && !onPlaced) {
         noteArrival(kind, completion, (locator) => {
-          locationHistory.commitSelected(historyTarget.writeOrder, locator);
+          commitSelected(historyTarget.writeOrder, locator);
           clearHistoryReturn();
         });
         return;
       }
       noteArrival(kind, completion, onPlaced);
     },
-    [historyTarget, locationHistory, noteArrival],
+    [commitSelected, historyTarget, noteArrival],
   );
+  const returnRestoreRef = useRef(returnRestore);
+  returnRestoreRef.current = returnRestore;
   const applyRestoreOnce = useCallback(
     (content: HTMLElement, locator: Locator) => {
       const placement = applyRestore(content, locator);
       rollback.current = null;
       setRestore(null);
-      if (returnRestore) {
-        consumeHistoryReturn(returnRestore.account, id, returnRestore.address);
+      const saved = returnRestoreRef.current;
+      if (saved) {
+        consumeHistoryReturn(saved.account, id, saved.address);
       }
       return placement;
     },
-    [applyRestore, id, returnRestore],
+    [applyRestore, id],
   );
   const settingsReady = useSettingsOnPage(
     settings,
@@ -1298,10 +1303,13 @@ function BookReader() {
     (me.isError ||
       (me.isSuccess && account !== excerptTarget.account) ||
       positionError);
+  const accountChangedHistory = Boolean(
+    historyTarget && me.isSuccess && historyOwner !== historyTarget.account,
+  );
   const deniedHistory =
     historyTarget &&
     (me.isError ||
-      (me.isSuccess && historyOwner !== historyTarget.account) ||
+      accountChangedHistory ||
       (needsResumeLookup && positionError));
   const failedToken =
     n > 0 &&
@@ -1312,17 +1320,26 @@ function BookReader() {
       deniedHistory)
       ? requestedToken
       : null;
+  const failedReason: NavigationCancelReason = accountChangedHistory
+    ? "account-changed"
+    : "failed-load";
   useEffect(() => {
     if (
       failedToken !== null &&
       requestedPath === navigationDocumentPath(window.location.href) &&
-      cancelNavigationLoad(requestedPath, failedToken)
+      cancelNavigationLoad(requestedPath, failedToken, failedReason)
     ) {
       // Losing the whole book also makes the departure unavailable.
       if (!manifest.isSuccess) return;
       recoverDeparture(failedToken);
     }
-  }, [failedToken, manifest.isSuccess, recoverDeparture, requestedPath]);
+  }, [
+    failedReason,
+    failedToken,
+    manifest.isSuccess,
+    recoverDeparture,
+    requestedPath,
+  ]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =

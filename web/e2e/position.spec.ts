@@ -470,6 +470,19 @@ test("Location history link works in Pages toolbar and Scroll dock including wit
   ).toBeVisible();
 
   await saveSettings(page, { layout: "scroll" });
+  await page.goto(`/books/${id}/read/1`);
+  await expect(article(page)).toContainText("Document One");
+  const scrollDock = page.locator(".reading-scroll-dock");
+  await expect(scrollDock.getByRole("link", { name: "Excerpts" })).toHaveCount(
+    1,
+  );
+  await expect(
+    scrollDock.getByRole("link", { name: "Location history" }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("link", { name: "Location history" }),
+  ).toHaveCount(1);
+
   await page.route("**/api/me", async (route) => {
     const response = await route.fetch();
     const data = await response.json();
@@ -480,13 +493,9 @@ test("Location history link works in Pages toolbar and Scroll dock including wit
   });
   await page.goto(`/books/${id}/read/1`);
   await expect(article(page)).toContainText("Document One");
-  await expect(
-    page.locator('[data-reading-mode="normal"]'),
-  ).toBeVisible();
+  await expect(page.locator('[data-reading-mode="normal"]')).toBeVisible();
   await expect(page.getByRole("link", { name: "Excerpts" })).toHaveCount(0);
-  const scrollLink = page
-    .locator(".reading-scroll-dock")
-    .getByRole("link", { name: "Location history" });
+  const scrollLink = scrollDock.getByRole("link", { name: "Location history" });
   await expect(scrollLink).toHaveCount(1);
   await expect(
     page.getByRole("link", { name: "Location history" }),
