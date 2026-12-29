@@ -3,6 +3,14 @@ import { article, bookshelfResume, openBook, test } from "./reader-book";
 
 const title = "A Hand-Made Reading Book";
 
+function deferred() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 test("details refresh after a departing save and show the durable resume position", async ({
   page,
 }) => {
@@ -12,6 +20,10 @@ test("details refresh after a departing save and show the durable resume positio
   const shelf = page.getByRole("link", { name: "My Bookshelf", exact: true });
   const main = page.getByRole("main");
   const order = page.getByRole("navigation", { name: "Reading order" });
+  const expectRestored = () =>
+    expect
+      .poll(() => article(page).evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(0);
   const openDetails = async () => {
     await shelf.click();
     await page
@@ -26,7 +38,7 @@ test("details refresh after a departing save and show the durable resume positio
   await expect(article(page)).toContainText("Document One");
   expect((await page.request.get(position)).status()).toBe(404);
 
-  const held = Promise.withResolvers<void>();
+  const held = deferred();
   await page.route(`**${position}`, async (route) => {
     if (route.request().method() !== "PUT") return route.fallback();
     await held.promise;
@@ -38,7 +50,7 @@ test("details refresh after a departing save and show the durable resume positio
   const savedResponse = page.waitForResponse(
     (res) => res.url().endsWith(position) && res.request().method() === "PUT",
   );
-  held.resolve();
+  held.release();
   expect((await savedResponse).status()).toBe(204);
   const readPosition = async () => (await page.request.get(position)).json();
   const saved = await readPosition();
@@ -47,9 +59,7 @@ test("details refresh after a departing save and show the durable resume positio
   await expect(main.getByText(summary, { exact: true })).toBeVisible();
 
   await main.getByRole("link", { name: "Resume", exact: true }).click();
-  await expect
-    .poll(() => article(page).evaluate((el) => el.scrollLeft))
-    .toBeGreaterThan(0);
+  await expectRestored();
   await order.getByRole("button", { name: "Previous" }).click();
   await expect(
     page.getByRole("button", { name: "Return to reading position" }),
@@ -65,11 +75,11 @@ test("details refresh after a departing save and show the durable resume positio
     expect(await readPosition()).toEqual(saved);
     await page.goBack();
   }
+  await main.getByRole("link", { name: "Resume", exact: true }).click();
+  await expectRestored();
   await shelf.click();
   await bookshelfResume(page, title).click();
-  await expect
-    .poll(() => article(page).evaluate((el) => el.scrollLeft))
-    .toBeGreaterThan(0);
+  await expectRestored();
   expect(await readPosition()).toEqual(saved);
 });
 
@@ -89,7 +99,7 @@ test("bookmarks show collection states and isolate accounts", async ({
   const row = page
     .getByRole("listitem")
     .filter({ hasText: "Document 1 · 42%" });
-  const held = Promise.withResolvers<void>();
+  const held = deferred();
   await page.route(
     api,
     async (route) => {
@@ -101,7 +111,7 @@ test("bookmarks show collection states and isolate accounts", async ({
   await page.goto(details);
   await page.getByRole("link", { name: "Bookmarks", exact: true }).click();
   await expect(page.getByText("Loading bookmarks…")).toBeVisible();
-  held.resolve();
+  held.release();
   await expect(page.getByText("No bookmarks yet.")).toBeVisible();
   await page.route(api, (route) => route.fulfill({ status: 500 }), {
     times: 1,
