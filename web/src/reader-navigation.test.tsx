@@ -1361,3 +1361,41 @@ test("returning from Location history consumes the return handoff before a later
     ),
   );
 });
+
+test("opening Location history during an unsettled Scroll gesture snapshots the settled path", async () => {
+  open("scroll", 1, [{ href: "two", progression: 0 }]);
+  await screen.findByText("Document One");
+  const back = await screen.findByRole("button", { name: "Location Back" });
+  await waitFor(() => expect(back).toBeEnabled());
+  fireEvent.click(back);
+  await screen.findByText("Document Two");
+  const forward = screen.getByRole("button", { name: "Location Forward" });
+  await waitFor(() => expect(forward).toBeEnabled());
+
+  const content = document.getElementById("tomeshelf-content")!;
+  vi.spyOn(content, "getBoundingClientRect").mockReturnValue({
+    top: -400,
+    bottom: 2000,
+    height: 2400,
+    left: 0,
+    right: 800,
+    width: 800,
+    x: 0,
+    y: -400,
+    toJSON: () => ({}),
+  });
+  Object.defineProperty(window, "scrollY", { value: 400, configurable: true });
+  try {
+    fireEvent.scroll(window);
+
+    await openHistoryPage();
+    await act(() => appRouter.history.back());
+    await screen.findByText("Document Two");
+    expect(
+      screen.getByRole("button", { name: "Location Forward" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Location Back" })).toBeEnabled();
+  } finally {
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+  }
+});

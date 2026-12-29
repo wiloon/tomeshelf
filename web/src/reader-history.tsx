@@ -92,6 +92,33 @@ function historyQueryOptions(bookId: string, account: string | undefined) {
   });
 }
 
+type ScopedHistoryPath = HistoryPath & {
+  scope: ReturnType<typeof historyQueryKey>;
+};
+
+function settleHistoryPath(
+  previous: ScopedHistoryPath | undefined,
+  scope: ReturnType<typeof historyQueryKey>,
+  locator: Locator,
+  moved: boolean,
+): ScopedHistoryPath | undefined {
+  const current = previous?.scope === scope ? previous : undefined;
+  if (current && !moved) return previous;
+  const prefix = current?.points.slice(0, current.cursor + 1) ?? [];
+  const base = moved
+    ? prefix.map((point) =>
+        point.endpoint ? { locator: point.locator } : point,
+      )
+    : prefix;
+  const points = join(base, locator, moved ? undefined : true);
+  return {
+    scope,
+    points,
+    cursor: points.length - 1,
+    seeded: current?.seeded ?? false,
+  };
+}
+
 function join(
   points: HistoryPoint[],
   locator: Locator,
@@ -279,23 +306,12 @@ export function useReaderHistory(
   const settled = useCallback(
     (locator: Locator, moved: boolean) => {
       if (!account || !isCurrent()) return;
-      setSaved((previous) => {
-        const current = previous?.scope === scope ? previous : undefined;
-        if (current && !moved) return previous;
-        const prefix = current?.points.slice(0, current.cursor + 1) ?? [];
-        const base = moved
-          ? prefix.map((point) =>
-              point.endpoint ? { locator: point.locator } : point,
-            )
-          : prefix;
-        const points = join(base, locator, moved ? undefined : true);
-        return {
-          scope,
-          points,
-          cursor: points.length - 1,
-          seeded: current?.seeded ?? false,
-        };
-      });
+      const next = settleHistoryPath(pathRef.current, scope, locator, moved);
+      if (next && next !== pathRef.current) pathRef.current = next;
+      setSaved(
+        (previous) =>
+          settleHistoryPath(previous, scope, locator, moved) ?? previous,
+      );
     },
     [account, isCurrent, scope],
   );
