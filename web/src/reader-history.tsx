@@ -549,11 +549,7 @@ export function HistoryPage() {
       aria-labelledby="location-history-heading"
       className="mx-auto max-w-[70ch] space-y-4"
     >
-      <Link
-        to="/"
-        className="underline"
-        onClick={() => clearHistoryReturn()}
-      >
+      <Link to="/" className="underline" onClick={() => clearHistoryReturn()}>
         My Bookshelf
       </Link>
       <h2 id="location-history-heading" className="text-2xl font-semibold">

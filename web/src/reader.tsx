@@ -78,8 +78,8 @@ import {
 import {
   clearHistoryReturn,
   consumeHistoryReturn,
-  hasHistoryReturn,
   type HistoryReturnState,
+  hasHistoryReturn,
   peekHistoryReturn,
   saveHistoryReturn,
   takePendingRestore,
@@ -1586,7 +1586,8 @@ function BookReader() {
       doc.fetchStatus !== "idle" ||
       historyOwner !== historyTarget.account ||
       (needsResumeLookup &&
-        (!durablePosition.isSuccess || durablePosition.fetchStatus !== "idle")));
+        (!durablePosition.isSuccess ||
+          durablePosition.fetchStatus !== "idle")));
   const showDocument =
     settingsReady &&
     doc.data !== undefined &&
