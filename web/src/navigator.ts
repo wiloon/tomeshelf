@@ -110,6 +110,13 @@ export function bookTitle(manifest: Manifest): string {
   return typeof title === "string" ? title : Object.values(title)[0];
 }
 
+export function documentLabel(readingOrder: Link[], target: string): string {
+  const index = readingOrder.findIndex((link) => sameHref(link.href, target));
+  return index < 0
+    ? "Unavailable document"
+    : readingOrder[index]?.title || `Document ${index + 1}`;
+}
+
 export async function fetchManifest(bookId: string): Promise<Manifest> {
   const res = await fetch(`/api/books/${bookId}/manifest`);
   if (res.status === 404) {

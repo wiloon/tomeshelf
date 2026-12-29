@@ -8,6 +8,7 @@ import { SetupPage, SignInPage } from "./auth";
 import { ExcerptsPage } from "./excerpts-page";
 import { BookshelfPage, SharedLibraryPage } from "./library";
 import { ReaderPage } from "./reader";
+import { HistoryPage } from "./reader-history";
 import { LatestBookResumePage, ResumePage } from "./resume";
 import { Shell } from "./shell";
 
@@ -65,6 +66,12 @@ const excerptsRoute = createRoute({
   component: ExcerptsPage,
 });
 
+const historyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/books/$id/history",
+  component: HistoryPage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   libraryRoute,
@@ -74,6 +81,7 @@ const routeTree = rootRoute.addChildren([
   resumeRoute,
   readRoute,
   excerptsRoute,
+  historyRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {

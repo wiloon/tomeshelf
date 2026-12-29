@@ -1,11 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  type ComponentProps,
-  type ReactNode,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { bookmarkAccount, identityQuery } from "./identity-api";
 import { subscribeNavigationReports } from "./navigation-intent";
 import type { Locator } from "./position";
@@ -16,79 +10,36 @@ type Change =
   | { kind: "save"; locator: Locator; requestId: string }
   | { kind: "delete"; id: number };
 
-export type BookmarkSave = {
-  save: (locator: Locator) => void;
-  disabled: boolean;
-  feedback: ReactNode;
-};
-
-export function ReaderBookmarks({
-  account,
-  bookId,
-  capture,
-  go,
-  history,
-  label,
-}: {
-  account: string;
-  bookId: string;
-  capture: () => Locator | null;
-  go: (locator: Locator, valid: () => boolean) => boolean;
-  history: (bookmark: BookmarkSave) => ReactNode;
-  label: (href: string) => string;
-}) {
+export function useBookmarkActions(
+  account: string | undefined,
+  bookId: string,
+) {
   const client = useQueryClient();
   const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   function isCurrent() {
     const me = client.getQueryState(identityQuery.queryKey);
     return (
+      account !== undefined &&
       active.current &&
       me?.status === "success" &&
       bookmarkAccount(me.data) === account
     );
   }
-
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [locationError, setLocationError] = useState<string>();
-  const openingRef = useRef(false);
-  useLayoutEffect(() => {
-    active.current = true;
-    const unsubscribe = subscribeNavigationReports((report) => {
-      if (report.source !== "bookmark" || !openingRef.current) return;
-      openingRef.current = false;
-      setOpening(false);
-      if (report.outcome === "complete") dialog.current?.close();
-      else if (report.reason !== "superseded")
-        setLocationError("Could not open that location.");
-    });
-    return () => {
-      active.current = false;
-      unsubscribe();
-    };
-  }, []);
-
   const key = ["bookmarks", account, bookId] as const;
   const url = `/api/books/${encodeURIComponent(bookId)}/bookmarks`;
-  const expected = new URLSearchParams({ expectedAccount: account });
+  const expected = new URLSearchParams({ expectedAccount: account ?? "" });
   async function request(path: string, init: RequestInit) {
     if (!isCurrent()) throw new Error("Bookmark scope changed.");
     const res = await fetch(path, { ...init, redirect: "manual" });
     if (!res.ok || !isCurrent()) throw new Error("Bookmark request failed.");
     return res;
   }
-  const list = useQuery({
-    queryKey: key,
-    enabled: open,
-    retry: false,
-    async queryFn({ signal }): Promise<Bookmark[]> {
-      const res = await request(`${url}?${expected}`, { signal });
-      const rows = await res.json();
-      if (!isCurrent()) throw new Error("Bookmark scope changed.");
-      return rows;
-    },
-  });
   const change = useMutation({
     retry: false,
     async mutationFn(action: Change) {
@@ -114,17 +65,6 @@ export function ReaderBookmarks({
     },
   });
   const retrySave = change.isError && change.variables?.kind === "save";
-  const disabled = change.isPending || retrySave || opening;
-
-  function save(locator: Locator | null) {
-    if (disabled || !isCurrent()) return;
-    setLocationError(
-      locator ? undefined : "Could not find the current location.",
-    );
-    if (locator)
-      change.mutate({ kind: "save", locator, requestId: crypto.randomUUID() });
-  }
-
   const action = change.variables;
   const feedback = action && (
     <>
@@ -153,13 +93,90 @@ export function ReaderBookmarks({
       )}
     </>
   );
+  return {
+    isCurrent,
+    key,
+    url,
+    expected,
+    request,
+    change,
+    retrySave,
+    action,
+    feedback,
+    save(locator: Locator) {
+      if (change.isPending || retrySave || !isCurrent()) return;
+      change.mutate({ kind: "save", locator, requestId: crypto.randomUUID() });
+    },
+  };
+}
+
+export function ReaderBookmarks({
+  account,
+  bookId,
+  capture,
+  go,
+  label,
+}: {
+  account: string;
+  bookId: string;
+  capture: () => Locator | null;
+  go: (locator: Locator, valid: () => boolean) => boolean;
+  label: (href: string) => string;
+}) {
+  const {
+    isCurrent,
+    key,
+    url,
+    expected,
+    request,
+    change,
+    retrySave,
+    feedback,
+    save: saveLocator,
+  } = useBookmarkActions(account, bookId);
+
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [locationError, setLocationError] = useState<string>();
+  const openingRef = useRef(false);
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeNavigationReports((report) => {
+      if (report.source !== "bookmark" || !openingRef.current) return;
+      openingRef.current = false;
+      setOpening(false);
+      if (report.outcome === "complete") dialog.current?.close();
+      else if (report.reason !== "superseded")
+        setLocationError("Could not open that location.");
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  const list = useQuery({
+    queryKey: key,
+    enabled: open,
+    retry: false,
+    async queryFn({ signal }): Promise<Bookmark[]> {
+      const res = await request(`${url}?${expected}`, { signal });
+      const rows = await res.json();
+      if (!isCurrent()) throw new Error("Bookmark scope changed.");
+      return rows;
+    },
+  });
+  const disabled = change.isPending || retrySave || opening;
+
+  function save(locator: Locator | null) {
+    if (disabled || !isCurrent()) return;
+    setLocationError(
+      locator ? undefined : "Could not find the current location.",
+    );
+    if (locator) saveLocator(locator);
+  }
+
   return (
     <>
-      {history({
-        save,
-        disabled,
-        feedback: action?.kind === "save" && feedback,
-      })}
       <button
         type="button"
         className="reading-toolbar-control"
