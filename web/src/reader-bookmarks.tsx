@@ -2,13 +2,60 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { bookmarkAccount, identityQuery } from "./identity-api";
 import { subscribeNavigationReports } from "./navigation-intent";
+import { NotFoundError } from "./navigator";
 import type { Locator } from "./position";
+import { formatDocumentProgress } from "./progress-line";
 import { ReaderDialog } from "./reader-dialog";
 
 type Bookmark = { id: number; locator: Locator };
 type Change =
   | { kind: "save"; locator: Locator; requestId: string }
   | { kind: "delete"; id: number };
+
+const bookmarkKey = (account: string | undefined, bookId: string) =>
+  ["bookmarks", account, bookId] as const;
+const bookmarkUrl = (bookId: string) =>
+  `/api/books/${encodeURIComponent(bookId)}/bookmarks`;
+const bookmarkScope = (account: string | undefined) =>
+  new URLSearchParams({ expectedAccount: account ?? "" });
+
+function currentAccount(client: ReturnType<typeof useQueryClient>) {
+  const me = client.getQueryState(identityQuery.queryKey);
+  return me?.status === "success" ? bookmarkAccount(me.data) : undefined;
+}
+
+async function bookmarkRequest(
+  path: string,
+  init: RequestInit,
+  isCurrent: () => boolean,
+) {
+  if (!isCurrent()) throw new Error("Bookmark scope changed.");
+  const res = await fetch(path, { ...init, redirect: "manual" });
+  if (!isCurrent()) throw new Error("Bookmark scope changed.");
+  if (res.status === 404) throw new NotFoundError("Bookmarks are unavailable.");
+  if (!res.ok) throw new Error("Bookmark request failed.");
+  return res;
+}
+
+export function useBookmarkList(
+  account: string,
+  bookId: string,
+  options: { enabled: boolean; refetchOnMount?: "always" },
+) {
+  return useQuery({
+    queryKey: bookmarkKey(account, bookId),
+    ...options,
+    retry: false,
+    async queryFn({ client, signal }): Promise<Bookmark[]> {
+      const isCurrent = () => currentAccount(client) === account;
+      const url = `${bookmarkUrl(bookId)}?${bookmarkScope(account)}`;
+      const res = await bookmarkRequest(url, { signal }, isCurrent);
+      const rows = await res.json();
+      if (!isCurrent()) throw new Error("Bookmark scope changed.");
+      return rows;
+    },
+  });
+}
 
 export function useBookmarkActions(
   account: string | undefined,
@@ -23,38 +70,37 @@ export function useBookmarkActions(
     };
   }, []);
   function isCurrent() {
-    const me = client.getQueryState(identityQuery.queryKey);
     return (
       account !== undefined &&
       active.current &&
-      me?.status === "success" &&
-      bookmarkAccount(me.data) === account
+      currentAccount(client) === account
     );
   }
-  const key = ["bookmarks", account, bookId] as const;
-  const url = `/api/books/${encodeURIComponent(bookId)}/bookmarks`;
-  const expected = new URLSearchParams({ expectedAccount: account ?? "" });
-  async function request(path: string, init: RequestInit) {
-    if (!isCurrent()) throw new Error("Bookmark scope changed.");
-    const res = await fetch(path, { ...init, redirect: "manual" });
-    if (!res.ok || !isCurrent()) throw new Error("Bookmark request failed.");
-    return res;
-  }
+  const key = bookmarkKey(account, bookId);
+  const url = bookmarkUrl(bookId);
   const change = useMutation({
     retry: false,
     async mutationFn(action: Change) {
       if (action.kind === "save") {
-        await request(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            expectedAccount: account,
-            requestId: action.requestId,
-            locator: action.locator,
-          }),
-        });
+        await bookmarkRequest(
+          url,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              expectedAccount: account,
+              requestId: action.requestId,
+              locator: action.locator,
+            }),
+          },
+          isCurrent,
+        );
       } else {
-        await request(`${url}/${action.id}?${expected}`, { method: "DELETE" });
+        await bookmarkRequest(
+          `${url}/${action.id}?${bookmarkScope(account)}`,
+          { method: "DELETE" },
+          isCurrent,
+        );
       }
     },
     async onSuccess() {
@@ -95,10 +141,6 @@ export function useBookmarkActions(
   );
   return {
     isCurrent,
-    key,
-    url,
-    expected,
-    request,
     change,
     retrySave,
     action,
@@ -125,10 +167,6 @@ export function ReaderBookmarks({
 }) {
   const {
     isCurrent,
-    key,
-    url,
-    expected,
-    request,
     change,
     retrySave,
     feedback,
@@ -154,17 +192,7 @@ export function ReaderBookmarks({
     };
   }, []);
 
-  const list = useQuery({
-    queryKey: key,
-    enabled: open,
-    retry: false,
-    async queryFn({ signal }): Promise<Bookmark[]> {
-      const res = await request(`${url}?${expected}`, { signal });
-      const rows = await res.json();
-      if (!isCurrent()) throw new Error("Bookmark scope changed.");
-      return rows;
-    },
-  });
+  const list = useBookmarkList(account, bookId, { enabled: open });
   const disabled = change.isPending || retrySave || opening;
 
   function save(locator: Locator | null) {
@@ -238,8 +266,10 @@ export function ReaderBookmarks({
                     );
                   }}
                 >
-                  {label(locator.href)} ·{" "}
-                  {Math.round(locator.locations.progression * 100)}%
+                  {formatDocumentProgress(
+                    label(locator.href),
+                    locator.locations.progression,
+                  )}
                   <span className="block text-sm">
                     {(locator.clicked?.text ?? locator.text)?.highlight}
                   </span>

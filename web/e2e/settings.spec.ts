@@ -12,7 +12,7 @@ import {
   type Route,
 } from "@playwright/test";
 import { controlContrast } from "./control-contrast";
-import { saveSettings } from "./reader-book";
+import { bookshelfResume, saveSettings } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -56,7 +56,7 @@ async function importSemantics(page: Page): Promise<string> {
   const settingsLoaded = page.waitForResponse((res) =>
     isSettings(res.request(), "GET"),
   );
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText(documents.poetry.text);
   await settingsLoaded;
@@ -427,7 +427,7 @@ test("each setting changes the reading page through its control, and other pages
     "Imported A Hand-Made Reading Book.",
   );
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
   await expect(article(page)).toContainText("Document One");
   const looks = () =>
     page.evaluate(() => {
@@ -790,7 +790,7 @@ test("System follows the browser and keeps the concrete saved theme", async ({
   await expect
     .poll(() => saved(page.request))
     .toMatchObject({ themePreference: "system" });
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(root).toHaveAttribute("data-reading-theme", "dark");
   await openSettings(page);
   await expect(system).toBeChecked();
@@ -1547,7 +1547,7 @@ test("a change survives a reload and opens on another device, while another user
   await expect(page.getByRole("status")).toHaveText(
     "Imported A Hand-Made Reading Book.",
   );
-  await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
   await expect(article(page)).toContainText("Document One");
   const reopened = await openSettings(page);
   await reopened.getByRole("radio", { name: "Pages", exact: true }).check();
@@ -1927,7 +1927,7 @@ test("a load started during a save cannot overwrite the saved choice", async ({
   await expect.poll(() => puts.length).toBe(1);
   const gets = await hold(page, "GET");
   await page.getByRole("link", { name: "My Bookshelf" }).click();
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect.poll(() => gets.length).toBe(1);
   const old = await gets[0].fetch();
   await puts[0].continue();
@@ -1970,7 +1970,7 @@ test("a failed save cannot follow a different user into their session", async ({
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "semantics.epub"));
   await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(article(page)).toContainText(documents.poetry.text);
   const otherPanel = await openSettings(page);
   await expect(
