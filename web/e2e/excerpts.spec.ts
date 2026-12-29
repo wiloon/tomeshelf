@@ -500,6 +500,135 @@ for (const layout of ["pages", "scroll"] as const) {
     }
     expect(await readResume()).toEqual(resume);
   });
+
+  test(`dismisses the excerpt highlight on the first click in ${layout}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const id = await openBook(page);
+    const endpoint = `/api/books/${id}/excerpts`;
+    const excerptText = "Document Tw";
+    if (layout === "scroll") {
+      await saveSettings(page, { layout });
+      await page.reload();
+    }
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-reading-layout",
+      layout,
+    );
+    const readResume = async () =>
+      (await page.request.get(`/api/books/${id}/position`)).json();
+    const readOffset = () =>
+      article(page).evaluate((el) =>
+        el.ownerDocument.documentElement.dataset.readingLayout === "pages"
+          ? el.scrollLeft
+          : window.scrollY,
+      );
+    if (layout === "pages") await page.keyboard.press("ArrowRight");
+    else await page.mouse.wheel(0, 1800);
+    await expect
+      .poll(async () => (await readResume())?.locations?.progression)
+      .toBeGreaterThan(0);
+    const resume = await readResume();
+    const resumeOffset = await readOffset();
+
+    await seedExcerpt(page, endpoint, "two", excerptText, excerptText.length);
+
+    const hasHighlight = () =>
+      page.evaluate(() => CSS.highlights.has("tomeshelf-excerpt"));
+    const waitFrames = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+
+    for (const target of ["text", "margin"] as const) {
+      await openExcerpt(page, excerptText);
+      await expect(
+        page.getByText("Temporary navigation", { exact: true }),
+      ).toBeVisible();
+      await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+
+      const point = await article(page).evaluate((el, kind) => {
+        const range = [...(CSS.highlights.get("tomeshelf-excerpt") ?? [])][0];
+        if (!(range instanceof Range)) throw new Error("Expected highlight");
+        const rangeBox = range.getBoundingClientRect();
+        if (kind === "text") {
+          return {
+            x: rangeBox.left + rangeBox.width / 2,
+            y: rangeBox.top + rangeBox.height / 2,
+          };
+        }
+        const articleBox = el.getBoundingClientRect();
+        if (articleBox.left < 16)
+          throw new Error(`Expected left margin, got ${articleBox.left}`);
+        const x = Math.max(4, articleBox.left / 2);
+        const y = rangeBox.top + rangeBox.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (el.contains(hit) || hit.closest("a, button")))
+          throw new Error("Expected blank surrounding margin");
+        return { x, y };
+      }, target);
+
+      if (target === "text") {
+        await article(page).evaluate((el) => {
+          (window as { __extensionClicks?: number }).__extensionClicks = 0;
+          el.addEventListener(
+            "click",
+            (event) => {
+              const win = window as { __extensionClicks?: number };
+              win.__extensionClicks = (win.__extensionClicks ?? 0) + 1;
+              event.preventDefault();
+              event.stopPropagation();
+            },
+            { once: true },
+          );
+        });
+      }
+
+      await page.mouse.click(point.x, point.y);
+
+      if (target === "text") {
+        expect(
+          await page.evaluate(
+            () => (window as { __extensionClicks?: number }).__extensionClicks,
+          ),
+        ).toBe(1);
+      }
+
+      await expect.poll(hasHighlight).toBe(false);
+      expect(await visibleHighlight(page)).toBeNull();
+
+      await page.setViewportSize({ width: 1180, height: 800 });
+      await waitFrames();
+      expect(await hasHighlight()).toBe(false);
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await waitFrames();
+      expect(await hasHighlight()).toBe(false);
+    }
+
+    await openExcerpt(page, excerptText);
+    await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+    expect(await readResume()).toEqual(resume);
+
+    await page
+      .getByRole("button", { name: "Return to reading position" })
+      .click();
+    await expect(page).toHaveURL(/\/read\/1$/);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).not.toBeVisible();
+    await expect
+      .poll(async () => Math.abs((await readOffset()) - resumeOffset))
+      .toBeLessThan(12);
+    expect(await readResume()).toEqual(resume);
+
+    await excerptsLink(page).click();
+    await expect(excerptRow(page, excerptText)).toBeVisible();
+  });
 }
 
 for (const width of [390, 1280]) {
