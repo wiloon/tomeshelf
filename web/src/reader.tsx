@@ -69,6 +69,7 @@ import {
 import type { Turn } from "./pages";
 import {
   attachPagesController,
+  inReadingArea,
   type PagesController,
   type PagesMove,
 } from "./pages-controller";
@@ -359,8 +360,15 @@ function BookDocument({
           );
       });
     };
-    const dismissExcerpt = () => {
-      if (!excerptPlaced || excerptDismissed) return;
+    const dismissExcerpt = (event: MouseEvent) => {
+      if (
+        !excerptPlaced ||
+        excerptDismissed ||
+        event.button !== 0 ||
+        event.detail === 0 ||
+        !inReadingArea(article, event.target)
+      )
+        return;
       excerptDismissed = true;
       clearExcerpt();
     };

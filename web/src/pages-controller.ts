@@ -333,6 +333,22 @@ const distanceTo = (rect: { top: number; bottom: number }, y: number) =>
 const startOf = (line: Line): SpreadStart =>
   line.el ? { key: line.start, el: line.el } : { key: line.start };
 
+// The element an event landed on, when it is the article, inside it, or one
+// of the reader's own elements around it; not anything placed over them (an
+// extension's popup, a dialog) or outside the reading area (header, toolbar).
+export function inReadingArea(
+  article: HTMLElement,
+  target: EventTarget | null,
+): Element | null {
+  const el =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  return el && (article.contains(el) || el.contains(article)) ? el : null;
+}
+
 export function attachPagesController(
   options: PagesControllerOptions,
 ): PagesController {
@@ -887,7 +903,7 @@ export function attachPagesController(
   let press: { x: number; y: number } | null = null;
   const onPointerDown = (event: PointerEvent) => {
     press =
-      event.isPrimary && inReadingArea(event.target)
+      event.isPrimary && inReadingArea(article, event.target)
         ? { x: event.clientX, y: event.clientY }
         : null;
   };
@@ -913,26 +929,13 @@ export function attachPagesController(
     takeSelection();
   };
 
-  // The element an event landed on, when it is the article, inside it, or one
-  // of the reader's own elements around it; not anything placed over them (an
-  // extension's popup, a dialog).
-  const inReadingArea = (target: EventTarget | null): Element | null => {
-    const el =
-      target instanceof Element
-        ? target
-        : target instanceof Node
-          ? target.parentElement
-          : null;
-    return el && (article.contains(el) || el.contains(article)) ? el : null;
-  };
-
   // The element a primary click landed on in the reading area, with no Ctrl,
   // Alt or Meta held. Shift is left to onClick: it may extend a selection.
   const readingTarget = (event: MouseEvent): Element | null => {
     if (event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey) {
       return null;
     }
-    return inReadingArea(event.target);
+    return inReadingArea(article, event.target);
   };
 
   // A selection marks its last character, when that is on the spread.
