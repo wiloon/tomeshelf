@@ -169,7 +169,7 @@ function BookExcerpts({
                   className="rounded text-sm underline disabled:opacity-60"
                   onClick={() => openSource(excerpt)}
                 >
-                  Open source
+                  Go to passage
                 </button>
                 <button
                   type="button"
