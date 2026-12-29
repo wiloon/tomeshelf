@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
+import type { Manifest } from "../src/navigator";
 import { article, bookshelfResume, openBook, test } from "./reader-book";
 
 const title = "A Hand-Made Reading Book";
 const other = { username: "other", password: "fixture password" };
+const documentTitle = "The First Voyage";
 
 function deferred() {
   let release = () => {};
@@ -24,6 +26,38 @@ async function switchAccount(page: Page) {
   );
 }
 
+async function titleFirstDocument(page: Page, id: string) {
+  await page.route(`**/api/books/${id}/manifest`, async (route) => {
+    const response = await route.fetch();
+    const manifest: Manifest = await response.json();
+    manifest.readingOrder[0].title = documentTitle;
+    await route.fulfill({ response, json: manifest });
+  });
+}
+
+test("details show catalog loading, error, and unavailable states", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const catalog = "**/api/library/books";
+  const held = deferred();
+  await page.route(catalog, async (route) => {
+    await held.promise;
+    await route.fulfill({ status: 500 });
+  });
+  await page.goto(`/books/${id}`);
+  await expect(page.getByText("Loading book details…")).toBeVisible();
+  held.release();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Could not load book details.",
+    { timeout: 12000 },
+  );
+
+  await page.route(catalog, (route) => route.fulfill({ json: [] }));
+  await page.reload();
+  await expect(page.getByText("This book is unavailable.")).toBeVisible();
+});
+
 test("details show loading while retrying a failed position lookup", async ({
   page,
 }) => {
@@ -34,12 +68,13 @@ test("details show loading while retrying a failed position lookup", async ({
     href: "OEBPS/text/one.xhtml",
     locations: { progression: 0.42 },
   };
-  const saved = page.getByText("Document 1 · 42%");
+  const saved = page.getByText(`${documentTitle} · 42%`);
   const bookmarks = page.getByRole("link", { name: "Bookmarks", exact: true });
   const back = page.getByRole("link", { name: "Book details", exact: true });
   await page.route(position, (route) => route.fulfill({ json: locator }), {
     times: 1,
   });
+  await titleFirstDocument(page, id);
   await page.goto(details);
   await expect(saved).toBeVisible();
   await bookmarks.click();
@@ -118,7 +153,9 @@ test("details hide the previous account's position during an account switch", as
   await expect(loading).toBeVisible();
   await expect(saved).toHaveCount(0);
   identity.release();
-  await expect(page.getByRole("button", { name: other.username })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: other.username }),
+  ).toBeVisible();
   await nextRequest;
   await expect(loading).toBeVisible();
   await expect(saved).toHaveCount(0);
@@ -214,13 +251,14 @@ test("bookmarks show collection states and isolate accounts", async ({
   const api = `**/api${bookmarks}?*`;
   const row = page
     .getByRole("listitem")
-    .filter({ hasText: "Document 1 · 42%" });
+    .filter({ hasText: `${documentTitle} · 42%` });
   const openBookmarks = page.getByRole("link", {
     name: "Bookmarks",
     exact: true,
   });
   const back = page.getByRole("link", { name: "Book details", exact: true });
   const loading = page.getByText("Loading bookmarks…");
+  await titleFirstDocument(page, id);
   const held = deferred();
   await page.route(
     api,
@@ -289,6 +327,13 @@ test("bookmarks show collection states and isolate accounts", async ({
   await expect(row).toHaveCount(0);
   otherList.release();
   await expect(page.getByText("No bookmarks yet.")).toBeVisible();
+
+  await back.click();
+  await page.route(api, (route) => route.fulfill({ status: 404 }), {
+    times: 1,
+  });
+  await openBookmarks.click();
+  await expect(page.getByText("Bookmarks are unavailable.")).toBeVisible();
 
   for (const [name, , capability] of collections) {
     await page.route(

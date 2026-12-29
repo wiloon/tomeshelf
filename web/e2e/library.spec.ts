@@ -46,10 +46,18 @@ test.describe("library layout", () => {
     await page.getByRole("link", { name: "Library", exact: true }).click();
     await expect(page).toHaveURL(/\/library$/);
     const search = page.getByRole("searchbox", { name: "Search Library" });
-    const links = page
-      .getByRole("list", { name: "All books" })
-      .getByRole("link")
-      .filter({ hasNotText: /^Resume$/ });
+    const cards = page.getByRole("list", { name: "All books" });
+    const links = cards.getByRole("link");
+    await expect(
+      cards.getByRole("link", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
+    await expect(links).toHaveCount(books.length);
+    for (const [index, book] of books.entries()) {
+      await expect(links.nth(index)).toHaveAttribute(
+        "href",
+        `/books/${book.id}/read`,
+      );
+    }
     await search.fill("a. WRITER");
     await expect(links).toHaveCount(11);
     await expect(links.first()).toContainText(books[1].title);
