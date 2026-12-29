@@ -1318,3 +1318,16 @@ test("direct entry with failed resume lookup returns to the history page with fe
     vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
   ).toEqual([]);
 });
+
+test("a failed history row open returns to the original history entry so one Back restores the reader", async () => {
+  open("scroll", 1, [{ href: "two", progression: 0 }]);
+  await screen.findByText("Document One");
+  await openHistoryPage();
+  failedDocuments.add("/text/two.xhtml");
+  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  await screen.findByText("Could not open that location.");
+  expect(window.location.pathname).toBe(`/books/${book}/history`);
+  await act(() => appRouter.history.back());
+  await waitFor(() => expect(window.location.pathname).toBe(read(1)));
+  await screen.findByText("Document One");
+});

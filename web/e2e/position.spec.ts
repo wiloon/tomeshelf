@@ -403,6 +403,23 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await expect(forward).toBeEnabled();
 
   await historyLink.click();
+  await page.route(`**/api/books/${id}/package/**one.xhtml`, (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await rows
+    .last()
+    .getByRole("button", { name: /Document 1 ·/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/history$`));
+  await expect(page.getByText("Could not open that location.")).toBeVisible();
+  await page.unroute(`**/api/books/${id}/package/**one.xhtml`);
+  await page.goBack();
+  await expect(article(page)).toContainText("Document Two");
+  await expect.poll(markOnBlock).toBe(true);
+  await expect(page.getByText("Temporary navigation")).toBeVisible();
+  await expect(forward).toBeEnabled();
+
+  await historyLink.click();
   const limit = page.getByRole("spinbutton", { name: "History limit" });
   await expect(limit).toHaveValue("2");
   expect(

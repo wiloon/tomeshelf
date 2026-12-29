@@ -5,12 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  getRouteApi,
-  Link,
-  useLocation,
-  useRouter,
-} from "@tanstack/react-router";
+import { getRouteApi, Link, useRouter } from "@tanstack/react-router";
 import {
   useCallback,
   useEffect,
@@ -54,12 +49,7 @@ type Entry = HistoryPoint & {
 
 const route = getRouteApi("/books/$id/history");
 const locationUnavailable = "Could not open that location.";
-
-declare module "@tanstack/react-router" {
-  interface HistoryState {
-    historyUnavailable?: boolean;
-  }
-}
+let pendingUnavailableBookId: string | null = null;
 
 const retentionURL = (bookId: string) => `${historyURL(bookId)}/retention`;
 function isHistoryLimit(limit: unknown): limit is number {
@@ -598,9 +588,6 @@ function BookHistory({
 }) {
   const client = useQueryClient();
   const router = useRouter();
-  const unavailable = useLocation({
-    select: (location) => location.state.historyUnavailable,
-  });
   const retention = useHistoryRetention(bookId, account, () =>
     markHistoryReturnPruned(account, bookId),
   );
@@ -615,9 +602,12 @@ function BookHistory({
   });
   const bookmarks = useBookmarkActions(bookmarkOwner, bookId);
   const bookmarkDisabled = bookmarks.change.isPending || bookmarks.retrySave;
-  const [feedback, setFeedback] = useState(
-    unavailable ? locationUnavailable : undefined,
+  const [feedback, setFeedback] = useState(() =>
+    pendingUnavailableBookId === bookId ? locationUnavailable : undefined,
   );
+  useEffect(() => {
+    if (pendingUnavailableBookId === bookId) pendingUnavailableBookId = null;
+  }, [bookId]);
   const refreshing = savedLimit && query.data == null && query.isFetching;
   const refreshFailed = savedLimit && query.data == null && !query.isFetching;
   const readingOrder = manifest.data?.readingOrder ?? [];
@@ -656,12 +646,8 @@ function BookHistory({
               router.state.location.pathname !== target
             )
               return;
-            void router.navigate({
-              to: "/books/$id/history",
-              params: { id: bookId },
-              replace: true,
-              state: { historyUnavailable: true },
-            });
+            pendingUnavailableBookId = bookId;
+            router.history.back();
           }),
       },
       locatorPlacement: {
