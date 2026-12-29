@@ -949,7 +949,9 @@ test("the same resume URL restores the latest book and Locator without saving", 
 
     await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
     await expect(
-      page.getByRole("link", { name: "Resume", exact: true }),
+      page
+        .getByRole("region", { name: "Continue reading" })
+        .getByRole("link", { name: "Resume", exact: true }),
     ).toHaveAttribute("href", bookURL);
 
     const putsBeforeResume = puts.length;
@@ -1076,7 +1078,9 @@ test.describe("resume catalog", () => {
       await saveResumeFixture(page, id, "OEBPS/text/book.xhtml");
       await page.goto("/");
       await expect(
-        page.getByRole("link", { name: "Resume", exact: true }),
+        page
+          .getByRole("region", { name: "Continue reading" })
+          .getByRole("link", { name: "Resume", exact: true }),
       ).toHaveAttribute("href", `/books/${id}/read`);
 
       const catalog = "**/api/library/books";

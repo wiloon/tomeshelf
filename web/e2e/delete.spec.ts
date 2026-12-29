@@ -453,7 +453,9 @@ for (const status of [204, 404]) {
     await dialog.getByRole("button", { name: "Remove", exact: true }).click();
     await requested;
     if (status === 204) {
-      await book.click();
+      await entry(page, bookTitle)
+        .getByRole("link", { name: bookTitle })
+        .click();
       await expect(article).toBeVisible();
     }
     release();

@@ -138,6 +138,15 @@ test("bookmarks show collection states and isolate accounts", async ({
     0,
   );
   const other = { username: "other", password: "fixture password" };
+  const otherList = deferred();
+  await page.route(
+    `**/api${bookmarks}?expectedAccount=${other.username}`,
+    async (route) => {
+      await otherList.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   expect(
     (await page.request.post("/api/admin/accounts", { data: other })).status(),
   ).toBe(201);
@@ -150,7 +159,9 @@ test("bookmarks show collection states and isolate accounts", async ({
   await expect(
     page.getByRole("button", { name: "other", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("Loading bookmarks…")).toBeVisible();
   await expect(row).toHaveCount(0);
+  otherList.release();
   await expect(page.getByText("No bookmarks yet.")).toBeVisible();
 
   for (const [name, , capability] of collections) {
