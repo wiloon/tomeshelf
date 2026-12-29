@@ -143,7 +143,7 @@ if (!HTMLDialogElement.prototype.showModal) {
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
 let failManifest = false;
-type TestHistory = { href: string; progression: number }[];
+type TestHistory = { href: string; progression: number; writeOrder?: number }[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let bookmarkAPI:
@@ -238,9 +238,9 @@ function installFetch(
         await waitForHistory;
         if (failHistory) return new Response(null, { status: 500 });
         return Response.json(
-          history?.map(({ href, progression }, i) => ({
+          history?.map(({ href, progression, writeOrder }, i) => ({
             locator: { href: `text/${href}.xhtml`, locations: { progression } },
-            writeOrder: i + 1,
+            writeOrder: writeOrder ?? i + 1,
             acceptedAt: "2026-01-01T00:00:00Z",
             source: "page-turn",
           })),
@@ -1142,6 +1142,47 @@ test("a retention save on the history page reconciles evicted moves on browser B
   await act(() => appRouter.history.back());
   await screen.findByText("Document Three");
   expect(screen.getByRole("button", { name: "Location Back" })).toBeDisabled();
+});
+
+test("a retention save on the history page keeps the viewing endpoint reachable via Location Forward", async () => {
+  const entries: TestHistory = [
+    { href: "one", progression: 0.5, writeOrder: 1 },
+    { href: "two", progression: 0.5, writeOrder: 2 },
+  ];
+  open("scroll", 1, entries);
+  await screen.findByText("Document One");
+  const back = await screen.findByRole("button", { name: "Location Back" });
+  await waitFor(() => expect(back).toBeEnabled());
+  fireEvent.click(back);
+  await screen.findByText("Document Two");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Location Forward" }),
+    ).toBeEnabled(),
+  );
+  await openHistoryPage();
+  const input = await screen.findByRole("spinbutton", {
+    name: "History limit",
+  });
+  retentionSave = () => {
+    entries.splice(0, 1);
+    return new Response(null, { status: 204 });
+  };
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
+  await screen.findByText("History limit saved.");
+  await act(() => appRouter.history.back());
+  await screen.findByText("Document Two");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Location Back" }),
+    ).toBeDisabled(),
+  );
+  const forward = screen.getByRole("button", { name: "Location Forward" });
+  expect(forward).toBeEnabled();
+  fireEvent.click(forward);
+  await screen.findByText("Document One");
 });
 
 test.each(["account", "book"])(

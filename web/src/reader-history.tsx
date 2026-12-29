@@ -102,11 +102,15 @@ function historyQueryOptions(bookId: string, account: string | undefined) {
   });
 }
 
-function join(points: HistoryPoint[], locator: Locator): HistoryPoint[] {
+function join(
+  points: HistoryPoint[],
+  locator: Locator,
+  endpoint?: true,
+): HistoryPoint[] {
   const last = points.at(-1);
   return last && sameLocation(last.locator, locator)
     ? [...points.slice(0, -1), { ...last, locator }]
-    : [...points, { locator }];
+    : [...points, endpoint ? { locator, endpoint } : { locator }];
 }
 
 function useHistoryRetention(
@@ -243,7 +247,10 @@ export function useReaderHistory(
       if (!seeded) {
         // The tab starts at the placed view, after any retained locations.
         const [first, ...rest] = points;
-        const combined = [...join([...rows].reverse(), first.locator), ...rest];
+        const combined = [
+          ...join([...rows].reverse(), first.locator, first.endpoint),
+          ...rest,
+        ];
         return {
           scope,
           points: combined,
@@ -254,9 +261,11 @@ export function useReaderHistory(
       // Refresh removes evicted targets without incorporating new rows into
       // this path. An evicted current row becomes a tab-local viewing point.
       const retained = new Set(rows.map((row) => row.writeOrder));
-      const keep = ({ locator, writeOrder }: HistoryPoint) =>
+      const keep = ({ locator, writeOrder, endpoint }: HistoryPoint) =>
         writeOrder === undefined
-          ? !pruned || rows.some((row) => sameLocation(row.locator, locator))
+          ? Boolean(endpoint) ||
+            !pruned ||
+            rows.some((row) => sameLocation(row.locator, locator))
           : retained.has(writeOrder);
       const before = points.slice(0, cursor).filter(keep);
       const current = points[cursor];
@@ -268,7 +277,9 @@ export function useReaderHistory(
         cursor: before.length,
         points: [
           ...before,
-          keep(current) ? current : { locator: current.locator },
+          keep(current)
+            ? current
+            : { locator: current.locator, endpoint: true },
           ...after,
         ],
       };
@@ -281,10 +292,13 @@ export function useReaderHistory(
       setSaved((previous) => {
         const current = previous?.scope === scope ? previous : undefined;
         if (current && !moved) return previous;
-        const points = join(
-          current?.points.slice(0, current.cursor + 1) ?? [],
-          locator,
-        );
+        const prefix = current?.points.slice(0, current.cursor + 1) ?? [];
+        const base = moved
+          ? prefix.map((point) =>
+              point.endpoint ? { locator: point.locator } : point,
+            )
+          : prefix;
+        const points = join(base, locator, moved ? undefined : true);
         return {
           scope,
           points,

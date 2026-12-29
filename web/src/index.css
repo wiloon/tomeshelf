@@ -512,6 +512,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+    column-gap: 0.25rem;
   }
 
   .reading-title {
@@ -519,8 +520,20 @@
     width: 100%;
   }
 
+  .reading-toolbar-start > .reading-toolbar-control:first-child {
+    padding-inline: 0.25rem;
+    gap: 0.25rem;
+  }
+
+  .reading-toolbar-start .reading-excerpts .reading-toolbar-control,
+  .reading-toolbar-start .reading-history-link {
+    min-width: 2rem;
+    padding-inline: 0.25rem;
+  }
+
   .reading-toolbar-actions {
     margin-inline-start: auto;
+    gap: 0;
   }
 }
 
@@ -1103,6 +1116,7 @@
 }
 
 .reading-scroll-dock > .reading-scroll-tools {
+  position: relative;
   pointer-events: auto;
   width: max-content;
   margin-inline: auto;
@@ -1110,6 +1124,10 @@
   border: 1px solid var(--page-rule);
   border-radius: 0.5rem;
   background: var(--page-bg);
+}
+
+.reading-scroll-dock .reading-excerpts {
+  position: static;
 }
 
 .reading-immersive > .reading-scroll-dock > .reading-scroll-tools,
@@ -1133,6 +1151,10 @@
 @media (min-width: 600px) and (max-width: 1023px) {
   .reading-toolbar:has(.reading-excerpts, .reading-history-link) {
     grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
+  }
+
+  .reading-toolbar:has(.reading-excerpts):has(.reading-history-link) {
+    grid-template-columns: minmax(16rem, 1fr) minmax(0, 2fr) minmax(16rem, 1fr);
   }
 }
 

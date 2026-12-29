@@ -7,7 +7,11 @@ export type PendingRestore = {
   error: boolean;
 };
 
-export type HistoryPoint = { locator: Locator; writeOrder?: number };
+export type HistoryPoint = {
+  locator: Locator;
+  writeOrder?: number;
+  endpoint?: true;
+};
 
 export type HistoryPath = {
   points: HistoryPoint[];

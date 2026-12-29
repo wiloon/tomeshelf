@@ -584,7 +584,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await page.getByRole("button", { name: /Document 2 ·/ }).click();
   await expect(article(page)).toContainText("Document Two");
   await expect(page.locator('[data-reading-mode="normal"]')).toBeVisible();
-  await expect(page.getByText("Temporary navigation")).toHaveCount(0);
+  await expect(page.getByText("Temporary navigation")).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Location Back" }),
   ).toBeEnabled();
@@ -637,7 +637,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
     .getByRole("button", { name: "Return to reading position" })
     .click();
   await expect(article(page)).toContainText("Document One");
-  await expect(page.getByText("Temporary navigation")).toHaveCount(0);
+  await expect(page.getByText("Temporary navigation")).toBeHidden();
   expect(await (await page.request.get(position)).json()).toEqual(savedResume);
 
   await page.goto(`/books/${id}/history`);
@@ -645,7 +645,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await expect(article(page)).toContainText("Document Two");
   await expect(page.getByText("Temporary navigation")).toBeVisible();
   await page.getByRole("button", { name: "Continue reading here" }).click();
-  await expect(page.getByText("Temporary navigation")).toHaveCount(0);
+  await expect(page.getByText("Temporary navigation")).toBeHidden();
   await expect
     .poll(async () => (await (await page.request.get(position)).json()).href)
     .toBe(second);
