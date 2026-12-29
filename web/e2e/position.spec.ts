@@ -266,7 +266,9 @@ test("bookmarks retain marked locations after history pruning and across layouts
   await page.route(`**${history}?*`, (route) => route.fulfill({ status: 503 }));
   await page.reload();
   await historyLink.click();
-  await expect(page.getByText("Could not load location history.")).toBeVisible();
+  await expect(
+    page.getByText("Could not load location history."),
+  ).toBeVisible();
   await page.goBack();
   await expect(article(page)).toContainText("Document One");
   const jump = async () => {
