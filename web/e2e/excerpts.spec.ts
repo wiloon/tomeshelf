@@ -190,6 +190,7 @@ async function seedExcerpt(
     },
   });
   expect(response.status()).toBe(201);
+  expect(await response.json()).toMatchObject({ created: true });
 }
 
 const excerptRow = (page: Page, text: string) =>
@@ -673,7 +674,7 @@ for (const layout of ["pages", "scroll"] as const) {
 
     await seedExcerpt(page, endpoint, "one", "Document One", 12);
     await seedExcerpt(page, endpoint, "two", "Document Two", 12);
-    await seedExcerpt(page, endpoint, "one", "Wrong saved text", 12);
+    await seedExcerpt(page, endpoint, "one", "Wrong saved text", 11);
 
     await expect
       .poll(async () => (await readHistory()).length)
