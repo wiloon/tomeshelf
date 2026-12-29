@@ -283,6 +283,7 @@ function BookDocument({
     )
       return excerptArrival.target;
   });
+  const reportArrival = useEffectEvent(noteArrival);
   const historyForPlacement = useEffectEvent((token: number | null) => {
     if (
       historyArrival &&
@@ -352,11 +353,11 @@ function BookDocument({
             fragmentFound: fragmentTarget !== null,
             placed,
           },
-          (completion, onPlaced) => noteArrival(kind, completion, onPlaced),
+          (completion, onPlaced) => reportArrival(kind, completion, onPlaced),
         );
         if (outcome === "cancel") recoverDeparture(navigationToken);
       } else if (!excerpt && !historyLocator) {
-        noteArrival(kind);
+        reportArrival(kind);
       }
     };
 
@@ -596,7 +597,6 @@ function BookDocument({
     applyRestore,
     withoutCapture,
     markProgrammatic,
-    noteArrival,
     recoverDeparture,
     rememberView,
   ]);

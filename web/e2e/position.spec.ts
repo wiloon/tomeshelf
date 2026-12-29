@@ -594,7 +594,12 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
       .locator("[data-tomeshelf-reading-mark]")
       .boundingBox();
     const middle = arrow ? arrow.y + arrow.height / 2 : -1;
-    return middle >= line.top && middle <= line.bottom;
+    return (
+      line.left >= 0 &&
+      line.right <= (page.viewportSize()?.width ?? 0) &&
+      middle >= line.top &&
+      middle <= line.bottom
+    );
   };
   await expect.poll(markOnBlock).toBe(true);
   expect(await historyEntries(page, id)).toEqual(beforeHistory);
@@ -623,9 +628,9 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   ).toBeDisabled();
 
   releaseLookup();
-  await page.unroute(`**${position}`);
   await expect(article(page)).toContainText("Document Two");
   await expect.poll(markOnBlock).toBe(true);
+  await page.unroute(`**${position}`);
   await expect(page.getByText("Temporary navigation")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Location Back" }),
