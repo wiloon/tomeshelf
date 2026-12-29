@@ -1304,6 +1304,18 @@ test("direct entry with confirmed absent resume starts ordinary reading", async 
   ).toEqual([]);
 });
 
+async function expectForwardStaysOnHistory(row: RegExp) {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      appRouter.history.forward();
+    });
+  });
+  await screen.findByRole("button", { name: row });
+  expect(window.location.pathname).toBe(`/books/${book}/history`);
+  expect(screen.queryByText("Document Two")).toBeNull();
+}
+
 test("direct entry with failed resume lookup returns to the history page with feedback", async () => {
   positionResponse = () => new Response(null, { status: 500 });
   window.history.replaceState(null, "", `/books/${book}/history`);
@@ -1314,19 +1326,25 @@ test("direct entry with failed resume lookup returns to the history page with fe
     expect(window.location.pathname).toBe(`/books/${book}/history`),
   );
   await screen.findByText("Could not open that location.");
+  expect(window.history.state?.historyUnavailable).toBeFalsy();
+  positionResponse = () => new Response(null, { status: 404 });
+  await expectForwardStaysOnHistory(/Two ·/);
   expect(
     vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
   ).toEqual([]);
 });
 
-test("a failed history row open returns to the original history entry so one Back restores the reader", async () => {
+test("a failed history row open returns to the original history entry so Forward stays on history and one Back restores the reader", async () => {
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
   await openHistoryPage();
   failedDocuments.add("/text/two.xhtml");
   fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
   await screen.findByText("Could not open that location.");
+  expect(window.history.state?.historyUnavailable).toBeFalsy();
   expect(window.location.pathname).toBe(`/books/${book}/history`);
+  failedDocuments.delete("/text/two.xhtml");
+  await expectForwardStaysOnHistory(/Two ·/);
   await act(() => appRouter.history.back());
   await waitFor(() => expect(window.location.pathname).toBe(read(1)));
   await screen.findByText("Document One");

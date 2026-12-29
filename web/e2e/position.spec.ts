@@ -1,7 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
 import { holdIdentity, positionHref, positionPuts } from "./reader-book";
 import { startServer, type TestServer } from "./server";
@@ -80,6 +85,22 @@ async function historyEntries(page: Page, id: string) {
   const response = await page.request.get(`/api/books/${id}/history`);
   expect(response.ok()).toBe(true);
   return response.json();
+}
+
+async function expectForwardStaysOnHistory(
+  page: Page,
+  id: string,
+  row: Locator,
+) {
+  await page.goForward();
+  await expect
+    .poll(() =>
+      page.evaluate(() => Boolean(window.history.state?.historyUnavailable)),
+    )
+    .toBe(false);
+  await expect(row).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}/history$`));
+  await expect(article(page)).toHaveCount(0);
 }
 
 test("location history keeps the original book and account across an in-flight retry", async ({
@@ -413,6 +434,11 @@ test("location history restores marked documents and the reloaded viewing endpoi
   await expect(page).toHaveURL(new RegExp(`/books/${id}/history$`));
   await expect(page.getByText("Could not open that location.")).toBeVisible();
   await page.unroute(`**/api/books/${id}/package/**one.xhtml`);
+  await expectForwardStaysOnHistory(
+    page,
+    id,
+    rows.last().getByRole("button", { name: /Document 1 ·/ }),
+  );
   await page.goBack();
   await expect(article(page)).toContainText("Document Two");
   await expect.poll(markOnBlock).toBe(true);
@@ -585,6 +611,11 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await expect(page.getByText("Could not open that location.")).toBeVisible();
   expect(await historyEntries(page, id)).toEqual(beforeHistory);
   await page.unroute(`**${position}`);
+  await expectForwardStaysOnHistory(
+    page,
+    id,
+    page.getByRole("button", { name: /Document 2 ·/ }),
+  );
 
   // Failed placement (document fetch failure) returns with feedback.
   await page.route(`**/api/books/${id}/package/**two.xhtml`, (route) =>
@@ -595,6 +626,11 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await expect(page.getByText("Could not open that location.")).toBeVisible();
   expect(await historyEntries(page, id)).toEqual(beforeHistory);
   await page.unroute(`**/api/books/${id}/package/**two.xhtml`);
+  await expectForwardStaysOnHistory(
+    page,
+    id,
+    page.getByRole("button", { name: /Document 2 ·/ }),
+  );
 
   // Confirmed absent resume starts ordinary reading with exact placement.
   await page.goto(`/books/${id}/history`);

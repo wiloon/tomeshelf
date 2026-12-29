@@ -5,7 +5,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { getRouteApi, Link, useRouter } from "@tanstack/react-router";
+import {
+  getRouteApi,
+  Link,
+  useLocation,
+  useRouter,
+} from "@tanstack/react-router";
 import {
   useCallback,
   useEffect,
@@ -50,6 +55,12 @@ type Entry = HistoryPoint & {
 const route = getRouteApi("/books/$id/history");
 const locationUnavailable = "Could not open that location.";
 let pendingUnavailableBookId: string | null = null;
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    historyUnavailable?: boolean;
+  }
+}
 const pruneListeners = new Set<(account: string, bookId: string) => void>();
 
 function notifyHistoryPruned(account: string, bookId: string) {
@@ -574,6 +585,20 @@ export function ReaderHistory({
 
 export function HistoryPage() {
   const { id } = route.useParams();
+  const router = useRouter();
+  const failedReturn = useLocation({
+    select: (location) => Boolean(location.state.historyUnavailable),
+  });
+  const backedRef = useRef(false);
+  useEffect(() => {
+    if (!failedReturn) {
+      backedRef.current = false;
+      return;
+    }
+    if (backedRef.current) return;
+    backedRef.current = true;
+    router.history.back();
+  }, [failedReturn, router]);
   const me = useIdentity();
   const account = me.isSuccess ? historyAccount(me.data) : undefined;
   const bookmarkOwner = me.isSuccess ? bookmarkAccount(me.data) : undefined;
@@ -588,7 +613,7 @@ export function HistoryPage() {
       <h2 id="location-history-heading" className="text-2xl font-semibold">
         Location history
       </h2>
-      {account ? (
+      {failedReturn ? null : account ? (
         <BookHistory
           key={JSON.stringify([account, id])}
           bookId={id}
@@ -674,7 +699,12 @@ function BookHistory({
             )
               return;
             pendingUnavailableBookId = bookId;
-            router.history.back();
+            void router.navigate({
+              to: "/books/$id/history",
+              params: { id: bookId },
+              replace: true,
+              state: { historyUnavailable: true },
+            });
           }),
       },
       locatorPlacement: {
