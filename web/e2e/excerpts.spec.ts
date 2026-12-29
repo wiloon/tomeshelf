@@ -291,6 +291,50 @@ for (const layout of ["pages", "scroll"] as const) {
   }
 }
 
+function readLayoutOffset(page: Page) {
+  return article(page).evaluate((el) =>
+    el.ownerDocument.documentElement.dataset.readingLayout === "pages"
+      ? el.scrollLeft
+      : window.scrollY,
+  );
+}
+
+async function setupResumedReader(page: Page, layout: "pages" | "scroll") {
+  const id = await openBook(page);
+  const endpoint = `/api/books/${id}/excerpts`;
+  if (layout === "scroll") {
+    await saveSettings(page, { layout });
+    await page.reload();
+  }
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-reading-layout",
+    layout,
+  );
+  const position = `/api/books/${id}/position`;
+  const readResume = async () => (await page.request.get(position)).json();
+  if (layout === "pages") await page.keyboard.press("ArrowRight");
+  else await page.mouse.wheel(0, 1800);
+  await expect
+    .poll(async () => (await readResume())?.locations?.progression)
+    .toBeGreaterThan(0);
+  const resume = await readResume();
+  const resumeOffset = await readLayoutOffset(page);
+  return { id, endpoint, position, resume, resumeOffset, readResume };
+}
+
+async function expectReturnToResume(page: Page, resumeOffset: number) {
+  await page
+    .getByRole("button", { name: "Return to reading position" })
+    .click();
+  await expect(page).toHaveURL(/\/read\/1$/);
+  await expect(
+    page.getByText("Temporary navigation", { exact: true }),
+  ).not.toBeVisible();
+  await expect
+    .poll(async () => Math.abs((await readLayoutOffset(page)) - resumeOffset))
+    .toBeLessThan(12);
+}
+
 for (const layout of ["pages", "scroll"] as const) {
   test(`keeps a failed save retryable in ${layout}`, async ({ page }) => {
     await openBook(page);
@@ -381,24 +425,8 @@ for (const layout of ["pages", "scroll"] as const) {
   test(`reopens exact sources from refreshed Excerpts and preserves resume in ${layout}`, async ({
     page,
   }) => {
-    const id = await openBook(page);
-    const endpoint = `/api/books/${id}/excerpts`;
-    if (layout === "scroll") {
-      await saveSettings(page, { layout });
-      await page.reload();
-    }
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-reading-layout",
-      layout,
-    );
-    const position = `/api/books/${id}/position`;
-    const readResume = async () => (await page.request.get(position)).json();
-    if (layout === "pages") await page.keyboard.press("ArrowRight");
-    else await page.mouse.wheel(0, 1800);
-    await expect
-      .poll(async () => (await readResume())?.locations?.progression)
-      .toBeGreaterThan(0);
-    const resume = await readResume();
+    const { id, endpoint, position, resume, resumeOffset, readResume } =
+      await setupResumedReader(page, layout);
 
     await seedExcerpt(page, endpoint, "one", "Document On", 11);
     await seedExcerpt(page, endpoint, "two", "Document Tw", 11);
@@ -423,13 +451,6 @@ for (const layout of ["pages", "scroll"] as const) {
       });
     });
 
-    const readOffset = () =>
-      article(page).evaluate((el) =>
-        el.ownerDocument.documentElement.dataset.readingLayout === "pages"
-          ? el.scrollLeft
-          : window.scrollY,
-      );
-    const resumeOffset = await readOffset();
     await excerptsLink(page).click();
     await page.reload();
     expect(await readResume()).toEqual(resume);
@@ -474,16 +495,7 @@ for (const layout of ["pages", "scroll"] as const) {
       layout,
     );
     expect(await readResume()).toEqual(resume);
-    await page
-      .getByRole("button", { name: "Return to reading position" })
-      .click();
-    await expect(page).toHaveURL(/\/read\/1$/);
-    await expect(
-      page.getByText("Temporary navigation", { exact: true }),
-    ).not.toBeVisible();
-    await expect
-      .poll(async () => Math.abs((await readOffset()) - resumeOffset))
-      .toBeLessThan(12);
+    await expectReturnToResume(page, resumeOffset);
 
     for (const text of [
       "Wrong saved text",
@@ -499,6 +511,140 @@ for (const layout of ["pages", "scroll"] as const) {
       await expect(excerptRow(page, text)).toBeVisible();
     }
     expect(await readResume()).toEqual(resume);
+  });
+
+  test(`dismisses the excerpt highlight on the first click in ${layout}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route("**/package/OEBPS/text/two.xhtml", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace(
+          "</h1>",
+          '</h1>\n<details id="note"><summary>Note</summary><p>Detail</p></details>',
+        ),
+      });
+    });
+    const { endpoint, resume, resumeOffset, readResume } =
+      await setupResumedReader(page, layout);
+    const excerptText = "Document Tw";
+
+    await seedExcerpt(page, endpoint, "two", excerptText, excerptText.length);
+
+    const hasHighlight = () =>
+      page.evaluate(() => CSS.highlights.has("tomeshelf-excerpt"));
+    const articleWidth = () =>
+      article(page).evaluate((el) => el.getBoundingClientRect().width);
+    const waitFrames = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+
+    for (const target of ["text", "margin"] as const) {
+      await openExcerpt(page, excerptText);
+      await expect(
+        page.getByText("Temporary navigation", { exact: true }),
+      ).toBeVisible();
+      await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+
+      if (target === "text") {
+        // Unrelated clicks outside the reading area and keyboard activations
+        // inside it must not consume the dismissal before the first mouse click.
+        const accountButton = page.getByRole("button", {
+          name: "reader",
+          exact: true,
+        });
+        await accountButton.click();
+        await expect(accountButton).toHaveAttribute("aria-expanded", "true");
+        expect(await hasHighlight()).toBe(true);
+        await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+        await page.keyboard.press("Escape");
+        await expect(accountButton).toHaveAttribute("aria-expanded", "false");
+
+        const note = article(page).locator("details#note");
+        await note.locator("summary").focus();
+        await page.keyboard.press("Enter");
+        await expect(note).toHaveAttribute("open", "");
+        expect(await hasHighlight()).toBe(true);
+        await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+      }
+
+      const point = await article(page).evaluate((el, kind) => {
+        const range = [...(CSS.highlights.get("tomeshelf-excerpt") ?? [])][0];
+        if (!(range instanceof Range)) throw new Error("Expected highlight");
+        const rangeBox = range.getBoundingClientRect();
+        if (kind === "text") {
+          return {
+            x: rangeBox.left + rangeBox.width / 2,
+            y: rangeBox.top + rangeBox.height / 2,
+          };
+        }
+        const articleBox = el.getBoundingClientRect();
+        if (articleBox.left < 16)
+          throw new Error(`Expected left margin, got ${articleBox.left}`);
+        const x = Math.max(4, articleBox.left / 2);
+        const y = rangeBox.top + rangeBox.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (el.contains(hit) || hit.closest("a, button")))
+          throw new Error("Expected blank surrounding margin");
+        return { x, y };
+      }, target);
+
+      if (target === "text") {
+        await article(page).evaluate((el) => {
+          (window as { __extensionClicks?: number }).__extensionClicks = 0;
+          el.addEventListener(
+            "click",
+            (event) => {
+              const win = window as { __extensionClicks?: number };
+              win.__extensionClicks = (win.__extensionClicks ?? 0) + 1;
+              event.preventDefault();
+              event.stopPropagation();
+            },
+            { once: true },
+          );
+        });
+      }
+
+      await page.mouse.click(point.x, point.y);
+
+      if (target === "text") {
+        expect(
+          await page.evaluate(
+            () => (window as { __extensionClicks?: number }).__extensionClicks,
+          ),
+        ).toBe(1);
+      }
+
+      await expect.poll(hasHighlight).toBe(false);
+      expect(await visibleHighlight(page)).toBeNull();
+
+      const widthBefore = await articleWidth();
+      await page.setViewportSize({ width: 480, height: 800 });
+      await expect.poll(articleWidth).toBeLessThan(widthBefore);
+      await waitFrames();
+      expect(await hasHighlight()).toBe(false);
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect.poll(articleWidth).toBeGreaterThan(480);
+      await waitFrames();
+      expect(await hasHighlight()).toBe(false);
+    }
+
+    await openExcerpt(page, excerptText);
+    await expect.poll(() => visibleHighlight(page)).toBe(excerptText);
+    expect(await readResume()).toEqual(resume);
+
+    await expectReturnToResume(page, resumeOffset);
+    expect(await readResume()).toEqual(resume);
+
+    await excerptsLink(page).click();
+    await expect(excerptRow(page, excerptText)).toBeVisible();
   });
 }
 

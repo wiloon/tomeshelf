@@ -69,6 +69,7 @@ import {
 import type { Turn } from "./pages";
 import {
   attachPagesController,
+  inReadingArea,
   type PagesController,
   type PagesMove,
 } from "./pages-controller";
@@ -336,10 +337,16 @@ function BookDocument({
     };
     let highlightFrame = 0;
     let excerptPlaced = false;
+    let excerptDismissed = false;
     const paintExcerpt = () => {
       cancelAnimationFrame(highlightFrame);
+      if (excerptDismissed) return;
       highlightFrame = requestAnimationFrame(() => {
-        if (!excerpt || currentExcerptAccount(queryClient) !== excerpt.account)
+        if (
+          excerptDismissed ||
+          !excerpt ||
+          currentExcerptAccount(queryClient) !== excerpt.account
+        )
           return;
         const range = resolveExactBlockRange(
           article,
@@ -353,8 +360,21 @@ function BookDocument({
           );
       });
     };
+    const dismissExcerpt = (event: MouseEvent) => {
+      if (
+        !excerptPlaced ||
+        excerptDismissed ||
+        event.button !== 0 ||
+        event.detail === 0 ||
+        !inReadingArea(article, event.target)
+      )
+        return;
+      excerptDismissed = true;
+      clearExcerpt();
+    };
     const clearExcerpt = () => {
       cancelAnimationFrame(highlightFrame);
+      document.removeEventListener("click", dismissExcerpt, true);
       if (excerptPlaced) globalThis.CSS?.highlights?.delete(excerptHighlight);
     };
     const placeExcerpt = (
@@ -378,6 +398,7 @@ function BookDocument({
         window.scrollTo({ top, behavior: "instant" });
       }
       excerptPlaced = true;
+      document.addEventListener("click", dismissExcerpt, true);
       paintExcerpt();
       return "locator";
     };
@@ -467,7 +488,7 @@ function BookDocument({
         else queueMicrotask(report);
       },
       onRelayout: (bookWide) => {
-        if (excerptPlaced) paintExcerpt();
+        if (excerptPlaced && !excerptDismissed) paintExcerpt();
         onSpreadRef.current(null, bookWide);
         reportSpread(bookWide);
         updateEdges();
