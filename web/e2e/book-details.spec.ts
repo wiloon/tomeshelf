@@ -1,7 +1,8 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { article, bookshelfResume, openBook, test } from "./reader-book";
 
 const title = "A Hand-Made Reading Book";
+const other = { username: "other", password: "fixture password" };
 
 function deferred() {
   let release = () => {};
@@ -10,6 +11,121 @@ function deferred() {
   });
   return { promise, release };
 }
+
+async function switchAccount(page: Page) {
+  expect(
+    (await page.request.post("/api/admin/accounts", { data: other })).status(),
+  ).toBe(201);
+  expect(
+    (await page.request.post("/api/session", { data: other })).status(),
+  ).toBe(204);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+}
+
+test("details show loading while retrying a failed position lookup", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const details = `/books/${id}`;
+  const position = `**/api${details}/position`;
+  const locator = {
+    href: "OEBPS/text/one.xhtml",
+    locations: { progression: 0.42 },
+  };
+  const saved = page.getByText("Document 1 · 42%");
+  const bookmarks = page.getByRole("link", { name: "Bookmarks", exact: true });
+  const back = page.getByRole("link", { name: "Book details", exact: true });
+  await page.route(position, (route) => route.fulfill({ json: locator }), {
+    times: 1,
+  });
+  await page.goto(details);
+  await expect(saved).toBeVisible();
+  await bookmarks.click();
+  await page.route(position, (route) => route.fulfill({ status: 500 }), {
+    times: 1,
+  });
+  await back.click();
+  await expect(
+    page.getByText("Could not load the saved reading position."),
+  ).toBeVisible();
+  await bookmarks.click();
+
+  const held = deferred();
+  await page.route(position, async (route) => {
+    await held.promise;
+    await route.fulfill({ json: locator });
+  });
+  await back.click();
+  await expect(page.getByText("Loading reading position…")).toBeVisible();
+  held.release();
+  await expect(saved).toBeVisible();
+});
+
+test("details hide the previous account's position during an account switch", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const details = `/books/${id}`;
+  const position = `**/api${details}/position`;
+  await page.route(
+    position,
+    (route) =>
+      route.fulfill({
+        json: {
+          href: "OEBPS/text/one.xhtml",
+          locations: { progression: 0.42 },
+        },
+      }),
+    { times: 1 },
+  );
+  await page.goto(details);
+  const saved = page.getByText("Document 1 · 42%");
+  const loading = page.getByText("Loading reading position…");
+  await expect(saved).toBeVisible();
+
+  await page.getByRole("link", { name: "Bookmarks", exact: true }).click();
+  const previousLookup = deferred();
+  await page.route(
+    position,
+    async (route) => {
+      await previousLookup.promise;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  const previousRequest = page.waitForRequest(position);
+  await page.getByRole("link", { name: "Book details", exact: true }).click();
+  await previousRequest;
+
+  const identity = deferred();
+  const lookup = deferred();
+  await page.route(
+    "**/api/me",
+    async (route) => {
+      await identity.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.route(position, async (route) => {
+    await lookup.promise;
+    await route.continue();
+  });
+  const nextRequest = page.waitForRequest(position, { timeout: 5000 });
+  await switchAccount(page);
+  await expect(loading).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  identity.release();
+  await expect(page.getByRole("button", { name: other.username })).toBeVisible();
+  await nextRequest;
+  await expect(loading).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  lookup.release();
+  previousLookup.release();
+  await expect(page.getByText("No saved reading position.")).toBeVisible();
+});
 
 test("details refresh after a departing save and show the durable resume position", async ({
   page,
@@ -137,7 +253,6 @@ test("bookmarks show collection states and isolate accounts", async ({
   await expect(row.getByRole("link").or(row.getByRole("button"))).toHaveCount(
     0,
   );
-  const other = { username: "other", password: "fixture password" };
   const otherList = deferred();
   await page.route(
     `**/api${bookmarks}?expectedAccount=${other.username}`,
@@ -147,15 +262,7 @@ test("bookmarks show collection states and isolate accounts", async ({
     },
     { times: 1 },
   );
-  expect(
-    (await page.request.post("/api/admin/accounts", { data: other })).status(),
-  ).toBe(201);
-  expect(
-    (await page.request.post("/api/session", { data: other })).status(),
-  ).toBe(204);
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await switchAccount(page);
   await expect(
     page.getByRole("button", { name: "other", exact: true }),
   ).toBeVisible();

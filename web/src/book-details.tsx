@@ -15,9 +15,13 @@ import { formatDocumentProgress } from "./progress-line";
 const route = getRouteApi("/books/$id");
 
 function ResumeOverview({ id }: { id: string }) {
+  const me = useIdentity();
+  const identifying = me.isPending || me.isFetching;
+  const account = me.isSuccess && !identifying ? me.data.username : undefined;
   const position = useQuery({
-    queryKey: resumeOverviewKey(id),
+    queryKey: [...resumeOverviewKey(id), account],
     queryFn: ({ signal }) => fetchPosition(id, signal),
+    enabled: Boolean(account),
     retry: false,
   });
   const manifest = useQuery({
@@ -26,10 +30,14 @@ function ResumeOverview({ id }: { id: string }) {
   });
   const locator = position.data;
   let summary: string;
-  if (position.isError || (locator && manifest.isError)) {
-    summary = "Could not load the saved reading position.";
-  } else if (position.isPending || (locator && manifest.isPending)) {
+  if (
+    identifying ||
+    (account && (position.isPending || position.isFetching)) ||
+    (locator && (manifest.isPending || manifest.isFetching))
+  ) {
     summary = "Loading reading position…";
+  } else if (!account || position.isError || (locator && manifest.isError)) {
+    summary = "Could not load the saved reading position.";
   } else if (locator && manifest.data) {
     const label = documentLabel(manifest.data.readingOrder, locator.href);
     summary = formatDocumentProgress(label, locator.locations.progression);

@@ -70,7 +70,6 @@ export function PositionQueueProvider({ children }: { children: ReactNode }) {
           // A lookup started before the write settled could return the old Locator.
           const filters = {
             queryKey: resumeOverviewKey(value.bookId),
-            exact: true,
           };
           await queryClient.cancelQueries(filters);
           void queryClient.invalidateQueries(filters);
