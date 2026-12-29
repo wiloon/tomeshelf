@@ -342,7 +342,7 @@ function CardMenu({
 // The book's cover thumbnail, or its title when the server has no usable
 // cover for it. The thumbnail repeats the title next to it, so it has no alt
 // text.
-function Cover({ book }: { book: Book }) {
+export function Cover({ book }: { book: Book }) {
   const [failed, setFailed] = useState(false);
   return (
     <div className="relative aspect-[2/3] w-full overflow-hidden rounded bg-stone-200 shadow-sm group-hover:shadow-lg">
@@ -379,6 +379,18 @@ function Cover({ book }: { book: Book }) {
         </div>
       )}
     </div>
+  );
+}
+
+export function ResumeLink({ id }: { id: string }) {
+  return (
+    <Link
+      to="/books/$id/read"
+      params={{ id }}
+      className="w-fit rounded bg-[var(--action-accent)] px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-accent)]"
+    >
+      Resume
+    </Link>
   );
 }
 
@@ -600,9 +612,9 @@ function LibraryPage({ shared }: { shared: boolean }) {
             </h2>
             <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
               <Link
-                to="/books/$id/read"
+                to="/books/$id"
                 params={{ id: continuing.id }}
-                aria-label="Resume from cover"
+                aria-label="View book details"
                 className="w-24 shrink-0 sm:w-40"
               >
                 <Cover key={continuing.id} book={continuing} />
@@ -612,7 +624,9 @@ function LibraryPage({ shared }: { shared: boolean }) {
                   className="line-clamp-2 text-xl font-semibold wrap-anywhere"
                   title={continuing.title}
                 >
-                  {continuing.title}
+                  <Link to="/books/$id" params={{ id: continuing.id }}>
+                    {continuing.title}
+                  </Link>
                 </h3>
                 {continuing.authors.length > 0 && (
                   <p
@@ -629,13 +643,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
                     Date.now(),
                   )}
                 </p>
-                <Link
-                  to="/books/$id/read"
-                  params={{ id: continuing.id }}
-                  className="rounded bg-[var(--action-accent)] px-5 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-accent)]"
-                >
-                  Resume
-                </Link>
+                <ResumeLink id={continuing.id} />
               </div>
             </div>
           </section>
@@ -658,7 +666,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
                   className="group flex min-w-0 max-w-[180px] flex-col gap-1"
                 >
                   <Link
-                    to="/books/$id/read"
+                    to={shared ? "/books/$id/read" : "/books/$id"}
                     params={{ id: book.id }}
                     className="flex flex-col gap-1 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-accent)]"
                   >
@@ -680,6 +688,7 @@ function LibraryPage({ shared }: { shared: boolean }) {
                       </span>
                     )}
                   </Link>
+                  {!shared && <ResumeLink id={book.id} />}
                   <CardMenu
                     book={book}
                     showExcerpts={showExcerpts}

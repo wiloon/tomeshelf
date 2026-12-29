@@ -5,6 +5,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import { SetupPage, SignInPage } from "./auth";
+import { BookDetailsPage } from "./book-details";
 import { ExcerptsPage } from "./excerpts-page";
 import { BookshelfPage, SharedLibraryPage } from "./library";
 import { ReaderPage } from "./reader";
@@ -46,6 +47,12 @@ const latestBookResumeRoute = createRoute({
   component: LatestBookResumePage,
 });
 
+const bookDetailsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/books/$id",
+  component: BookDetailsPage,
+});
+
 // Resume address: opens the stored document, or the first at its top (ADR-0005).
 const resumeRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -78,6 +85,7 @@ const routeTree = rootRoute.addChildren([
   setupRoute,
   signInRoute,
   latestBookResumeRoute,
+  bookDetailsRoute,
   resumeRoute,
   readRoute,
   excerptsRoute,

@@ -4,6 +4,7 @@ import { expectQuietControl } from "./control-contrast";
 import {
   article,
   books,
+  bookshelfResume,
   type defaults,
   expectToolbarFit,
   failDocument,
@@ -779,7 +780,7 @@ test("a late-loading font keeps the first visible character on the spread", asyn
   await expect(page.getByRole("status")).toHaveText(
     "Imported A Hand-Made Fonts Book.",
   );
-  await page.getByRole("link", { name: /A Hand-Made Fonts Book/ }).click();
+  await bookshelfResume(page, /A Hand-Made Fonts Book/).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   const id = new URL(page.url()).pathname.split("/")[2];
   await page.goto(`/books/${id}/read/2`);
@@ -865,7 +866,7 @@ async function openSemanticsCommon(page: Page): Promise<string> {
   await expect(page.getByRole("status")).toHaveText(
     `Imported ${semanticsTitle}.`,
   );
-  await page.getByRole("link", { name: new RegExp(semanticsTitle) }).click();
+  await bookshelfResume(page, new RegExp(semanticsTitle)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   const id = new URL(page.url()).pathname.split("/")[2];
   await page.goto(`/books/${id}/read/5`);
@@ -1541,7 +1542,7 @@ async function openSpreadBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "spread-start.epub"));
   await expect(page.getByRole("status")).toHaveText(`Imported ${spreadTitle}.`);
-  await page.getByRole("link", { name: new RegExp(spreadTitle) }).click();
+  await bookshelfResume(page, new RegExp(spreadTitle)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   return new URL(page.url()).pathname.split("/")[2];
 }

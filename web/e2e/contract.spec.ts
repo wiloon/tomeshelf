@@ -1,5 +1,6 @@
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
+import { bookshelfResume } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // The DOM contract for reading extensions (ADR-0006). A test that breaks
@@ -36,7 +37,7 @@ async function importBook(page: Page, file: string, title: string) {
 // Chooses the book in the library and returns its id once its first
 // document shows.
 async function chooseBook(page: Page, title: string, text: string) {
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText(text);
   return new URL(page.url()).pathname.split("/")[2];

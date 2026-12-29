@@ -220,7 +220,7 @@ test("card actions appear on hover without Delete at rest", async ({
 });
 
 async function tabToBook(page: Page) {
-  const link = entry(page).getByRole("link");
+  const link = entry(page).getByRole("link").first();
   for (let i = 0; i < 20; i++) {
     await page.keyboard.press("Tab");
     if (await link.evaluate((el) => el === document.activeElement)) return link;
@@ -245,12 +245,16 @@ test("keyboard focus reveals actions and outlines the book in the accent colour"
   expect(outline.style).not.toBe("none");
   expect(outline.color).toBe(outline.accent);
   await page.keyboard.press("Tab");
+  await expect(
+    entry(page).getByRole("link", { name: "Resume", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(menuButton(page)).toBeFocused();
   await expect(menuButton(page)).toHaveCSS("opacity", "1");
 });
 
 test("hover raises the cover", async ({ page }) => {
-  const cover = entry(page).getByRole("link").locator("div").first();
+  const cover = entry(page).getByRole("link").first().locator("div").first();
   const elevation = () =>
     cover.evaluate((el) => {
       const style = getComputedStyle(el);

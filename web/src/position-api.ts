@@ -18,8 +18,14 @@ export type SavePositionBody = Locator & {
   sequence: number;
 };
 
-export async function fetchPosition(bookId: string): Promise<Locator | null> {
-  const res = await fetch(`/api/books/${bookId}/position`);
+export const resumeOverviewKey = (bookId: string) =>
+  ["resume-overview", bookId] as const;
+
+export async function fetchPosition(
+  bookId: string,
+  signal?: AbortSignal,
+): Promise<Locator | null> {
+  const res = await fetch(`/api/books/${bookId}/position`, { signal });
   if (res.status === 404) {
     return null;
   }

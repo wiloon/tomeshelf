@@ -11,7 +11,12 @@ import {
 import { createHistoryQueue } from "./history-queue";
 import { identityQuery } from "./identity-api";
 import type { Locator } from "./position";
-import { type PositionSave, readingTabId, savePosition } from "./position-api";
+import {
+  type PositionSave,
+  readingTabId,
+  resumeOverviewKey,
+  savePosition,
+} from "./position-api";
 import { createSaveQueue, type SaveQueue } from "./save-queue";
 
 const debounceMs = 500;
@@ -31,7 +36,7 @@ type PositionQueue = {
 const PositionQueueContext = createContext<PositionQueue | null>(null);
 
 // The position save queue lives at app level, so a pending departing save
-// survives the reader unmounting; the library refetches once it settles.
+// survives the reader unmounting; the bookshelf and details can refresh after it settles.
 export function PositionQueueProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [history] = useState(() => createHistoryQueue(readingTabId()));
@@ -55,12 +60,22 @@ export function PositionQueueProvider({ children }: { children: ReactNode }) {
   const [queue] = useState<SaveQueue<PositionSave>>(() =>
     createSaveQueue<PositionSave>({
       delay: debounceMs,
-      send: (value) =>
-        savePosition(value, {
-          keepalive: keepalive.on || document.visibilityState === "hidden",
-        }).then(() => {
+      async send(value) {
+        try {
+          await savePosition(value, {
+            keepalive: keepalive.on || document.visibilityState === "hidden",
+          });
           void queryClient.invalidateQueries({ queryKey: ["books"] });
-        }),
+        } finally {
+          // A lookup started before the write settled could return the old Locator.
+          const filters = {
+            queryKey: resumeOverviewKey(value.bookId),
+            exact: true,
+          };
+          await queryClient.cancelQueries(filters);
+          void queryClient.invalidateQueries(filters);
+        }
+      },
     }),
   );
   const withKeepalive = useCallback(
