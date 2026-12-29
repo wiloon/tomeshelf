@@ -40,11 +40,11 @@ async function bookmarkRequest(
 export function useBookmarkList(
   account: string,
   bookId: string,
-  open: boolean,
+  options: { enabled: boolean; refetchOnMount?: "always" },
 ) {
   return useQuery({
     queryKey: bookmarkKey(account, bookId),
-    enabled: open,
+    ...options,
     retry: false,
     async queryFn({ client, signal }): Promise<Bookmark[]> {
       const isCurrent = () => currentAccount(client) === account;
@@ -192,7 +192,7 @@ export function ReaderBookmarks({
     };
   }, []);
 
-  const list = useBookmarkList(account, bookId, open);
+  const list = useBookmarkList(account, bookId, { enabled: open });
   const disabled = change.isPending || retrySave || opening;
 
   function save(locator: Locator | null) {

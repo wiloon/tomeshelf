@@ -35,10 +35,16 @@ export function BookmarksPage() {
 }
 
 function BookBookmarks({ id, account }: { id: string; account: string }) {
-  const list = useBookmarkList(account, id, true);
+  const list = useBookmarkList(account, id, {
+    enabled: true,
+    refetchOnMount: "always",
+  });
   // Verify the account with the server on this visit before showing cached rows.
   const ready = list.isFetchedAfterMount && list.isSuccess && !list.isFetching;
   const manifest = useQuery({ ...manifestQuery(id), enabled: ready });
+  if (list.isFetching || manifest.isFetching) {
+    return <p role="status">Loading bookmarks…</p>;
+  }
   if (
     list.error instanceof NotFoundError ||
     manifest.error instanceof NotFoundError

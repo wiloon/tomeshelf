@@ -215,6 +215,12 @@ test("bookmarks show collection states and isolate accounts", async ({
   const row = page
     .getByRole("listitem")
     .filter({ hasText: "Document 1 · 42%" });
+  const openBookmarks = page.getByRole("link", {
+    name: "Bookmarks",
+    exact: true,
+  });
+  const back = page.getByRole("link", { name: "Book details", exact: true });
+  const loading = page.getByText("Loading bookmarks…");
   const held = deferred();
   await page.route(
     api,
@@ -225,14 +231,15 @@ test("bookmarks show collection states and isolate accounts", async ({
     { times: 1 },
   );
   await page.goto(details);
-  await page.getByRole("link", { name: "Bookmarks", exact: true }).click();
-  await expect(page.getByText("Loading bookmarks…")).toBeVisible();
+  await openBookmarks.click();
+  await expect(loading).toBeVisible();
   held.release();
   await expect(page.getByText("No bookmarks yet.")).toBeVisible();
+  await back.click();
   await page.route(api, (route) => route.fulfill({ status: 500 }), {
     times: 1,
   });
-  await page.reload();
+  await openBookmarks.click();
   await expect(page.getByText("Could not load bookmarks.")).toBeVisible();
   expect(
     (
@@ -248,7 +255,19 @@ test("bookmarks show collection states and isolate accounts", async ({
       })
     ).status(),
   ).toBe(200);
-  await page.reload();
+  await back.click();
+  const recovery = deferred();
+  await page.route(
+    api,
+    async (route) => {
+      await recovery.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await openBookmarks.click();
+  await expect(loading).toBeVisible();
+  recovery.release();
   await expect(row).toBeVisible();
   await expect(row.getByRole("link").or(row.getByRole("button"))).toHaveCount(
     0,
@@ -266,7 +285,7 @@ test("bookmarks show collection states and isolate accounts", async ({
   await expect(
     page.getByRole("button", { name: "other", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Loading bookmarks…")).toBeVisible();
+  await expect(loading).toBeVisible();
   await expect(row).toHaveCount(0);
   otherList.release();
   await expect(page.getByText("No bookmarks yet.")).toBeVisible();
