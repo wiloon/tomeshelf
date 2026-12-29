@@ -55,8 +55,8 @@ import {
 import {
   bookTitle,
   contentId,
-  documentLabel,
   type DocumentPlace,
+  documentLabel,
   fetchDocument,
   type Link as ManifestLink,
   markReadingPage,
