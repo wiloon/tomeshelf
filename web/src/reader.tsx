@@ -23,6 +23,7 @@ import { createPortal, flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
 import { manifestQuery } from "./book-queries";
+import { createExcerptDeparture } from "./excerpts-page";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
@@ -81,7 +82,6 @@ import {
   type PagesRestore,
   resolveExactBlockRange,
 } from "./position";
-import { createExcerptDeparture } from "./excerpts-page";
 import { fetchPosition } from "./position-api";
 import { type BookmarkSave, ReaderBookmarks } from "./reader-bookmarks";
 import { ReaderExcerpts } from "./reader-excerpts";
