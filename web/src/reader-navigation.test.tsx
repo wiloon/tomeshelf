@@ -354,7 +354,7 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
 
   window.history.replaceState(null, "", `/books/${book}/excerpts`);
   mountApp(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Loading…");
   expect(screen.queryByText("Document Two")).toBeNull();
   expect(window.location.pathname).toBe(read(2));

@@ -202,7 +202,7 @@ async function openExcerpt(page: Page, text: string) {
   if (!new URL(page.url()).pathname.endsWith("/excerpts"))
     await excerptsLink(page).click();
   await excerptRow(page, text)
-    .getByRole("button", { name: "Open source", exact: true })
+    .getByRole("button", { name: "Go to passage", exact: true })
     .click({ timeout: 3000 });
 }
 
@@ -927,9 +927,9 @@ test("revalidates a warm list on account changes and after catalog removal", asy
     expect(response.status()).toBe(404);
     await expect(page.getByText("Loading excerpts…")).toBeVisible();
     await expect(row).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Open source" })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole("button", { name: "Go to passage" }),
+    ).toHaveCount(0);
     await route.fulfill({ response });
   });
   await page.goForward();
