@@ -262,6 +262,11 @@ for (const layout of ["pages", "scroll"] as const) {
       expect(await button.boundingBox()).toEqual(box);
 
       await page.clock.runFor(2500);
+      await expect(feedback).toBeVisible();
+      await page.clock.runFor(600);
+      await expect(feedback).toBeHidden({ timeout: 500 });
+      expect(await button.locator("svg").innerHTML()).toBe(icon);
+
       await button.click();
       await expect(feedback).toHaveText("Already saved.");
       expect(await button.locator("svg").innerHTML()).toBe(icon);
@@ -270,8 +275,8 @@ for (const layout of ["pages", "scroll"] as const) {
       await expect(feedback).toHaveText("Already saved.");
       await page.clock.runFor(2500);
       await expect(feedback).toBeVisible();
-      await page.clock.runFor(1700);
-      await expect(feedback).toBeHidden();
+      await page.clock.runFor(600);
+      await expect(feedback).toBeHidden({ timeout: 500 });
 
       expect(await readPassage()).toEqual(before);
       expect(await readResume()).toEqual(resume);
