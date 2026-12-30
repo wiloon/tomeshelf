@@ -9,11 +9,12 @@ import {
 } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
 import {
-  bookshelfResume,
+  bookshelfBook,
   holdIdentity,
   openHistoryFromBookshelf,
   positionHref,
   positionPuts,
+  resumeBook,
 } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
@@ -77,7 +78,7 @@ async function importChapters(page: Page) {
 }
 
 async function openFromLibrary(page: Page) {
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("CHAPTER I.");
   return new URL(page.url()).pathname.split("/")[2];
@@ -134,7 +135,7 @@ test("location history keeps the original book and account across an in-flight r
   await page.evaluate(() => window.scrollTo(0, 500));
   await expect.poll(() => requests.length).toBe(1);
   await page.getByRole("link", { name: "My Bookshelf" }).click();
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(article(page)).toContainText("Document One");
   const second = new URL(page.url()).pathname.split("/")[2];
   await page.evaluate(() => window.scrollTo(0, 700));
@@ -203,7 +204,7 @@ test("bookmarks retain marked locations after history pruning and across layouts
   await setUp(page);
   await importChapters(page);
   await importReader(page);
-  const bookLink = bookshelfResume(page, /A Hand-Made Reading Book/);
+  const bookLink = bookshelfBook(page, /A Hand-Made Reading Book/);
   const id = (await bookLink.getAttribute("href"))?.split("/")[2] ?? "";
   const first = "OEBPS/text/one.xhtml";
   const second = "OEBPS/text/two.xhtml";
@@ -225,7 +226,7 @@ test("bookmarks retain marked locations after history pruning and across layouts
     ).status(),
   ).toBe(204);
 
-  await bookLink.click();
+  await resumeBook(page, bookLink);
   await expect(article(page)).toContainText("Document One");
   const char = await firstCharacterBox(
     article(page).getByRole("heading", { name: "Document One" }),
@@ -362,7 +363,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
 }) => {
   await setUp(page, "pages");
   await importReader(page);
-  const bookLink = bookshelfResume(page, /A Hand-Made Reading Book/);
+  const bookLink = bookshelfBook(page, /A Hand-Made Reading Book/);
   const id = (await bookLink.getAttribute("href"))?.split("/")[2] ?? "";
   const first = "OEBPS/text/one.xhtml";
   const second = "OEBPS/text/two.xhtml";
@@ -516,7 +517,7 @@ for (const layout of ["pages", "scroll"] as const) {
   }) => {
     await setUp(page, layout);
     await importReader(page);
-    await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+    await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
     await expect(article(page)).toContainText("Document One");
     const id = new URL(page.url()).pathname.split("/")[2];
     const position = `/api/books/${id}/position`;
@@ -696,7 +697,7 @@ test("turning a spread saves a debounced position and the library resumes there"
   });
   const fresh = await other.newPage();
   await fresh.goto("/");
-  await bookshelfResume(fresh, new RegExp(chapters)).click();
+  await resumeBook(fresh, bookshelfBook(fresh, new RegExp(chapters)));
   await expect(fresh).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect(article(fresh)).toContainText("CHAPTER");
   await expect
@@ -767,8 +768,8 @@ test("the same resume URL restores the latest book and Locator without saving", 
 
   await saveAndResume("CHAPTER I.");
   await importReader(page);
-  const book = bookshelfResume(page, /A Hand-Made Reading Book/);
-  await page.goto(`${await book.getAttribute("href")}/2`);
+  const book = bookshelfBook(page, /A Hand-Made Reading Book/);
+  await page.goto(`${await book.getAttribute("href")}/read/2`);
   await expect(page).toHaveURL(/\/read\/2$/);
   await saveAndResume("Document Two");
 });
@@ -804,10 +805,10 @@ test("bookmark sign-in resumes the account that signs in", async ({
   await saveResumeFixture(page, adminBook, "OEBPS/text/book.xhtml");
   await page.goto("/");
   await importReader(page);
-  const memberBook = bookshelfResume(page, /A Hand-Made Reading Book/);
+  const memberBook = bookshelfBook(page, /A Hand-Made Reading Book/);
   await expect(memberBook).toBeVisible();
   const memberBookURL = (await memberBook.getAttribute("href")) ?? "";
-  expect(memberBookURL).toMatch(/^\/books\/[^/]+\/read$/);
+  expect(memberBookURL).toMatch(/^\/books\/[^/]+$/);
 
   expect(
     (await page.request.post("/api/session", { data: member })).status(),
@@ -847,7 +848,7 @@ test("bookmark sign-in resumes the account that signs in", async ({
   await page.goto("/resume");
   await expect(page).toHaveURL("/signin?intent=resume");
   await signIn(member.username, member.password);
-  await expect(page).toHaveURL(`${memberBookURL}/2`);
+  await expect(page).toHaveURL(`${memberBookURL}/read/2`);
   await expect(article(page)).toContainText("Document Two");
 
   for (const path of [
@@ -949,7 +950,7 @@ test("scroll layout saves and restores to the stored text", async ({
   });
   const fresh = await other.newPage();
   await fresh.goto("/");
-  await bookshelfResume(fresh, new RegExp(chapters)).click();
+  await resumeBook(fresh, bookshelfBook(fresh, new RegExp(chapters)));
   await expect(fresh).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect
     .poll(async () => fresh.evaluate(() => window.scrollY))
@@ -1328,7 +1329,7 @@ test("late identity and a resize after restoring or after moving save nothing", 
 
   // Reopen (restore), resize, and nothing is sent.
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect
     .poll(() => page.evaluate(() => window.scrollY))
@@ -1461,7 +1462,7 @@ test("pages layout: a position saved at two pages restores at one page and after
 
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect(article(page)).toContainText("CHAPTER");
   // The page shown at one-page width holds the saved block.
@@ -1489,7 +1490,7 @@ test("choosing the current contents entry, then switching layout, saves nothing"
   await expect(page.getByRole("status")).toHaveText(
     "Imported A Hand-Made Book With Contents.",
   );
-  await bookshelfResume(page, /A Hand-Made Book With Contents/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Book With Contents/));
   await expect(article(page)).toContainText("CHAPTER I.");
   const puts = positionPuts(page);
 
@@ -1584,7 +1585,7 @@ test("restoring a position does not save until the reader moves", async ({
   await saved;
   await page.goto("/");
   const puts = positionPuts(page);
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect
     .poll(() => page.evaluate(() => window.scrollY))
@@ -1605,7 +1606,7 @@ test("a position 404 opens document 1 with no message; a 5xx shows the message",
     }
     await route.continue();
   });
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("CHAPTER I.");
   await expect(
@@ -1621,7 +1622,7 @@ test("a position 404 opens document 1 with no message; a 5xx shows the message",
     }
     await route.continue();
   });
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(
     page.getByText("The reading position could not be loaded."),
@@ -1786,7 +1787,7 @@ test("a nested p in an li is the saved and restored block", async ({
 
   await page.waitForTimeout(700);
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect
     .poll(() =>
@@ -1881,7 +1882,7 @@ test("a contents jump protects resume through fragment Back and Forward", async 
 }) => {
   await setUp(page, "scroll");
   await importToc(page);
-  await bookshelfResume(page, /A Hand-Made Book With Contents/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Book With Contents/));
   await expect(article(page)).toContainText("CHAPTER I.");
   const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
@@ -1904,7 +1905,7 @@ test("a contents jump protects resume through fragment Back and Forward", async 
   await expect(target).toBeInViewport();
   await expect(back).toBeVisible();
   await page.getByRole("link", { name: "My Bookshelf" }).click();
-  await bookshelfResume(page, /A Hand-Made Book With Contents/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Book With Contents/));
   await expect(target).not.toBeInViewport();
   expect(puts).toHaveLength(1);
   expect(await (await page.request.get(resume)).json()).toEqual(saved);
@@ -1915,7 +1916,7 @@ test("an in-book link protects resume and Return restores its document", async (
 }) => {
   await setUp(page, "scroll");
   await importReader(page);
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(article(page)).toContainText("Document One");
   const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
@@ -1962,7 +1963,7 @@ for (const failure of ["missing fragment", "failed document"] as const) {
   }) => {
     await setUp(page, "scroll");
     await importReader(page);
-    await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+    await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
     const id = new URL(page.url()).pathname.split("/")[2];
     const puts = positionPuts(page);
     await article(page).waitFor();
@@ -2019,7 +2020,7 @@ for (const outcome of ["unresolved", "failed", "superseded"] as const) {
   }) => {
     await setUp(page, "scroll");
     await importReader(page);
-    const link = bookshelfResume(page, /A Hand-Made Reading Book/);
+    const link = bookshelfBook(page, /A Hand-Made Reading Book/);
     const id = (await link.getAttribute("href"))?.split("/")[2];
     const first = `/books/${id}/read/1`;
     const puts = positionPuts(page);
@@ -2068,7 +2069,7 @@ test("Contents at the current URL enters temporary mode only if placement change
 }) => {
   await setUp(page, "scroll");
   await importToc(page);
-  await bookshelfResume(page, /A Hand-Made Book With Contents/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Book With Contents/));
   await expect(article(page)).toContainText("CHAPTER I.");
   const puts = positionPuts(page);
   const chooseCurrent = async () => {
@@ -2140,7 +2141,7 @@ test("fresh context resumes in pages layout at the stored text", async ({
   const fresh = await other.newPage();
   await fresh.setViewportSize({ width: 1280, height: 800 });
   await fresh.goto("/");
-  await bookshelfResume(fresh, new RegExp(chapters)).click();
+  await resumeBook(fresh, bookshelfBook(fresh, new RegExp(chapters)));
   await expect(fresh).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect.poll(() => blockOnScreen(fresh, saved)).toBe(true);
   await other.close();
@@ -2219,7 +2220,7 @@ test("a position saved at two pages restores at a larger font size", async ({
 
   await saveSettings(page, { fontSize: 24 });
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect.poll(() => blockOnScreen(page, saved)).toBe(true);
 });
@@ -2249,7 +2250,7 @@ test("a pages position restores the same text after switching to scroll and back
   // Leave and resume in scroll so restore runs after settings settle.
   await saveSettings(page, { layout: "scroll" });
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect
     .poll(() =>
@@ -2267,7 +2268,7 @@ test("a pages position restores the same text after switching to scroll and back
 
   await saveSettings(page, { layout: "pages" });
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect.poll(() => blockOnScreen(page, sel)).toBe(true);
 });
@@ -2288,7 +2289,7 @@ test("scroll layout: end of a long document and a short document save nothing af
 
   await page.goto("/");
   const afterLong = positionPuts(page);
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(100);
@@ -2309,7 +2310,7 @@ test("scroll layout: end of a long document and a short document save nothing af
   await page.waitForTimeout(700);
   await page.goto("/");
   const afterShort = positionPuts(page);
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/2$`));
   await page.waitForTimeout(1000);
   expect(afterShort).toHaveLength(0);
@@ -2320,7 +2321,7 @@ test("a document address replaces the older view; reload and contents stay put",
 }) => {
   await setUp(page, "pages");
   await importToc(page);
-  await bookshelfResume(page, /A Hand-Made Book With Contents/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Book With Contents/));
   await expect(article(page)).toContainText("CHAPTER I.");
   const id = new URL(page.url()).pathname.split("/")[2];
   const puts = positionPuts(page);
@@ -2381,7 +2382,7 @@ test("a cached forward transition sends queued departure saves before the arriva
 }) => {
   await setUp(page, "scroll");
   await importReader(page);
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   const next = page
     .getByRole("navigation", { name: "Reading order" })
     .getByRole("link", { name: "Next" });
@@ -2431,7 +2432,7 @@ test("clicking the current fragment then changing layout does not save", async (
 }) => {
   await setUp(page, "scroll");
   await importReader(page);
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   const id = new URL(page.url()).pathname.split("/")[2];
   await page.goto(`/books/${id}/read/2#second-target`);
   await expect(article(page)).toContainText("Document Two");
@@ -2527,7 +2528,7 @@ test("Pages returns from page 28 to 30 and explicitly promotes page 28", async (
   );
   await page.getByRole("link", { name: "My Bookshelf" }).click();
   expect(puts).toHaveLength(count + 1);
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect
     .poll(() => article(page).evaluate((el) => el.scrollLeft))
     .toBe(page28);
@@ -2622,7 +2623,7 @@ test("a position saved at two pages restores after a font change", async ({
 
   await saveSettings(page, { font: "literata" });
   await page.goto("/");
-  await bookshelfResume(page, new RegExp(chapters)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(chapters)));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await expect.poll(() => blockOnScreen(page, saved)).toBe(true);
 });
@@ -2635,7 +2636,7 @@ test("an image-only odd-page document saves and restores its last spread", async
   await page
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "image-only.epub"));
-  await bookshelfResume(page, /A Hand-Made Image Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Image Book/));
   await expect(article(page).locator("img")).toHaveCount(5);
   const imagePages = await article(page)
     .locator("img")
@@ -2863,7 +2864,7 @@ for (const layout of ["pages", "scroll"] as const) {
     await page.setViewportSize({ width: 800, height: 640 });
     await setUp(page, layout);
     await importChapters(page);
-    const link = bookshelfResume(page, new RegExp(chapters));
+    const link = bookshelfBook(page, new RegExp(chapters));
     const id = (await link.getAttribute("href"))?.split("/")[2] ?? "";
     const position = `/api/books/${id}/position`;
     await saveResumeFixture(page, id, "OEBPS/text/book.xhtml", 0);

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
-import { bookshelfResume } from "./reader-book";
+import { bookshelfBook, resumeBook } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const longTitle =
@@ -213,8 +213,7 @@ test.describe("library layout", () => {
   test("book links retain their full accessible names", async ({ page }) => {
     const links = page
       .getByRole("list", { name: "All books" })
-      .getByRole("link")
-      .filter({ hasNotText: /^Resume$/ });
+      .getByRole("link");
     await expect(links.nth(2)).toHaveAccessibleName("37% Book 3 by A. Writer");
     await expect(links.nth(1)).toHaveAccessibleName(
       "山と海の物語 by A. Writer",
@@ -368,8 +367,10 @@ test.describe("library layout", () => {
       `/books/${books[0].id}`,
     );
     await expect(
-      entry.getByRole("link", { name: "Resume", exact: true }),
-    ).toHaveAttribute("href", `/books/${books[0].id}/read`);
+      page
+        .getByRole("list", { name: "All books" })
+        .getByRole("link", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
       await page.evaluate(
@@ -433,7 +434,7 @@ readingTest(
       await expect(link.getByRole("progressbar")).toHaveCount(0);
       await expect(link).not.toHaveAccessibleName(/%/);
     }
-    await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+    await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
     await expect(page.locator("article#tomeshelf-content")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Reading order" })
@@ -446,7 +447,7 @@ readingTest(
         exact: true,
       }),
     ).toBeVisible();
-    await bookshelfResume(page, /A Hand-Made Book of Chapters/).click();
+    await resumeBook(page, bookshelfBook(page, /A Hand-Made Book of Chapters/));
     await expect(page.locator("article#tomeshelf-content")).toContainText(
       "CHAPTER I.",
     );

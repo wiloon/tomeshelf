@@ -688,7 +688,6 @@ function LibraryPage({ shared }: { shared: boolean }) {
                       </span>
                     )}
                   </Link>
-                  {!shared && <ResumeLink id={book.id} />}
                   <CardMenu
                     book={book}
                     showExcerpts={showExcerpts}

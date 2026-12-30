@@ -2,10 +2,11 @@ import { expect, type Page } from "@playwright/test";
 import type { Manifest } from "../src/navigator";
 import {
   article,
-  bookshelfResume,
+  bookshelfBook,
   openBook,
   openBookDetails,
   openHistoryFromBookshelf,
+  resumeBook,
   test,
 } from "./reader-book";
 
@@ -230,7 +231,7 @@ test("details refresh after a departing save and show the durable resume positio
   await main.getByRole("link", { name: "Resume", exact: true }).click();
   await expectRestored();
   await shelf.click();
-  await bookshelfResume(page, title).click();
+  await resumeBook(page, bookshelfBook(page, title));
   await expectRestored();
   expect(await readPosition()).toEqual(saved);
 });

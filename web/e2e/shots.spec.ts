@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test as base, expect, type Page, type Route } from "@playwright/test";
-import { bookshelfResume } from "./reader-book";
+import { bookshelfBook, resumeBook } from "./reader-book";
 import { importBooks, openShots, type Shots, shoot } from "./shots";
 
 const test = base.extend<{ shotsDir: string; shots: Shots }>({
@@ -86,7 +86,7 @@ test("shoots the reader at 390 and 1280 px", async ({ shots, shotsDir }) => {
   });
   expect(settings.status()).toBe(204);
   await importBooks(page, "reader.epub");
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(page.locator("article#tomeshelf-content")).toContainText(
     "Document One",
   );

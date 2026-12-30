@@ -3,9 +3,10 @@ import { expect, type Page, type Route } from "@playwright/test";
 import {
   article,
   books,
-  bookshelfResume,
+  bookshelfBook,
   failDocument,
   openBook,
+  resumeBook,
   saveSettings,
   test,
 } from "./reader-book";
@@ -121,7 +122,7 @@ test("saves and reopens the full selection after returning from the bookshelf", 
   });
 
   await page.getByRole("link", { name: "My Bookshelf" }).click();
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
   await openExcerpt(page, sample);
   await expect.poll(() => visibleHighlight(page)).toBe(sample);
@@ -1071,7 +1072,7 @@ for (const scope of ["account", "book"] as const) {
       await expect(page.getByRole("status")).toHaveText(
         "Imported A Hand-Made EPUB 3.",
       );
-      await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+      await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
     }
 
     await openExcerpt(page, text);
@@ -1100,10 +1101,10 @@ for (const scope of ["account", "book"] as const) {
       await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
     } else {
       await page.getByRole("link", { name: "My Bookshelf" }).click();
-      const otherBook = bookshelfResume(page, /A Hand-Made EPUB 3/);
+      const otherBook = bookshelfBook(page, /A Hand-Made EPUB 3/);
       const address = await otherBook.getAttribute("href");
-      await otherBook.click();
-      await expect(page).toHaveURL(`${address}/1`);
+      await resumeBook(page, otherBook);
+      await expect(page).toHaveURL(`${address}/read/1`);
     }
 
     await release();

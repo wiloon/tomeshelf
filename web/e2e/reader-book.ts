@@ -2,6 +2,7 @@ import path from "node:path";
 import {
   test as base,
   expect,
+  type Locator,
   type Page,
   type Request,
 } from "@playwright/test";
@@ -51,20 +52,24 @@ export async function saveSettings(
   expect(res.status()).toBe(204);
 }
 
-export function bookshelfResume(page: Page, title: string | RegExp) {
+export function bookshelfBook(page: Page, title: string | RegExp) {
   return page
     .getByRole("list", { name: "All books" })
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name: title }) })
-    .getByRole("link", { name: "Resume", exact: true });
+    .getByRole("link", { name: title });
+}
+
+export async function resumeBook(
+  page: Page,
+  book: Locator,
+  options?: { force: boolean },
+) {
+  await book.click(options);
+  await page.getByRole("link", { name: "Resume", exact: true }).click();
 }
 
 export async function openBookDetails(page: Page, id: string) {
   await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
-  await page
-    .getByRole("list", { name: "All books" })
-    .getByRole("link", { name: new RegExp(title) })
-    .click();
+  await bookshelfBook(page, new RegExp(title)).click();
   await expect(page).toHaveURL(`/books/${id}`);
 }
 
@@ -90,7 +95,7 @@ export async function openBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, book.file));
   await expect(page.getByRole("status")).toHaveText(`Imported ${book.title}.`);
-  await bookshelfResume(page, new RegExp(book.title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(book.title)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("Document One");
   return new URL(page.url()).pathname.split("/")[2];
