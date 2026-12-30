@@ -28,11 +28,12 @@ import {
   historyAccount,
   identityQuery,
 } from "./identity-api";
+import { sameLocation } from "./location-state";
 import { isLatestNavigation, setNavigationIntent } from "./navigation-intent";
 import { bookTitle, documentLabel, sameHref } from "./navigator";
 import type { Locator } from "./position";
 import { usePositionQueue } from "./position-queue";
-import { useBookmarkActions } from "./reader-bookmarks";
+import { useBookmarkActions, useBookmarkList } from "./reader-bookmarks";
 
 type Entry = {
   locator: Locator;
@@ -311,7 +312,7 @@ export function HistoryPage() {
       </h2>
       {failedReturn ? null : account ? (
         <BookHistory
-          key={JSON.stringify([account, id])}
+          key={JSON.stringify([account, id, bookmarkOwner])}
           bookId={id}
           account={account}
           bookmarkOwner={bookmarkOwner}
@@ -362,7 +363,18 @@ function BookHistory({
     enabled: query.isSuccess && query.data !== null,
   });
   const bookmarks = useBookmarkActions(bookmarkOwner, bookId);
-  const bookmarkDisabled = bookmarks.change.isPending || bookmarks.retrySave;
+  const bookmarkList = useBookmarkList(bookmarkOwner ?? "", bookId, {
+    enabled: Boolean(bookmarkOwner),
+    refetchOnMount: "always",
+  });
+  const bookmarkVerified =
+    bookmarkList.isFetchedAfterMount && bookmarkList.isSuccess;
+  const bookmarkReady = bookmarkVerified && !bookmarkList.isFetching;
+  const bookmarkDisabled =
+    !bookmarkReady ||
+    saving ||
+    bookmarks.change.isPending ||
+    bookmarks.retrySave;
   const [feedback, setFeedback] = useState(() =>
     pendingUnavailableBookId === bookId ? locationUnavailable : undefined,
   );
@@ -484,7 +496,27 @@ function BookHistory({
       )}
       {query.isSuccess && query.data?.length === 0 && <p>No locations yet.</p>}
       {feedback && <p role="status">{feedback}</p>}
-      {bookmarkOwner && bookmarks.action?.kind === "save" && bookmarks.feedback}
+      {bookmarkOwner &&
+        !bookmarkReady &&
+        (bookmarkList.isError && !bookmarkList.isFetching ? (
+          <div>
+            <p role="status">Could not load bookmarks.</p>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => void bookmarkList.refetch()}
+            >
+              Retry bookmark lookup
+            </button>
+          </div>
+        ) : (
+          <p role="status">Loading bookmarks…</p>
+        ))}
+      {bookmarkOwner && bookmarks.action?.kind === "save" && (
+        <fieldset disabled={!bookmarkReady || saving}>
+          {bookmarks.feedback}
+        </fieldset>
+      )}
       <ol className="mt-3 divide-y divide-(--page-rule)">
         {query.data?.map((entry) => {
           const text = entry.locator.clicked?.text ?? entry.locator.text;
@@ -492,12 +524,18 @@ function BookHistory({
             ? `${text.before ?? ""}${text.highlight}${text.after ?? ""}`.trim()
             : "";
           const label = documentLabel(readingOrder, entry.locator.href);
+          const saved =
+            bookmarkVerified &&
+            bookmarkList.data.some(({ locator }) =>
+              sameLocation(locator, entry.locator),
+            );
+          const bookmarkLabel = saved ? "Bookmark saved" : "Save bookmark";
           return (
             <li key={entry.writeOrder} className="flex items-start gap-2 py-2">
               <button
                 type="button"
                 disabled={saving || !manifest.data}
-                className="min-w-0 flex-1 rounded px-2 py-2 text-start wrap-anywhere enabled:hover:bg-(--page-rule) focus-visible:outline-2 focus-visible:outline-(--action-accent) disabled:opacity-60"
+                className="min-w-0 flex-1 rounded px-2 py-2 text-start wrap-anywhere enabled:cursor-pointer enabled:hover:bg-(--page-rule) focus-visible:outline-2 focus-visible:outline-(--action-accent) disabled:opacity-60"
                 onClick={() => openRow(entry)}
               >
                 <span className="line-clamp-2 font-medium">
@@ -519,11 +557,26 @@ function BookHistory({
               {bookmarkOwner && (
                 <button
                   type="button"
-                  className="reading-toolbar-control underline"
-                  disabled={saving || bookmarkDisabled}
+                  className="grid size-11 shrink-0 place-items-center rounded enabled:cursor-pointer enabled:hover:bg-(--page-rule) focus-visible:outline-2 focus-visible:outline-(--action-accent)"
+                  aria-label={bookmarkLabel}
+                  title={bookmarkLabel}
+                  disabled={saved || bookmarkDisabled}
                   onClick={() => bookmarks.save(entry.locator)}
                 >
-                  Save bookmark
+                  <svg
+                    aria-hidden="true"
+                    className={
+                      saved
+                        ? "size-5 text-(--action-accent)"
+                        : `size-5 ${bookmarkDisabled ? "opacity-50" : ""}`
+                    }
+                    viewBox="0 0 24 24"
+                    fill={saved ? "currentColor" : "none"}
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path d="M6 3h12v18l-6-4-6 4z" />
+                  </svg>
                 </button>
               )}
             </li>
