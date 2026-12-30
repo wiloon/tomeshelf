@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { controlContrast, expectQuietControl } from "./control-contrast";
 import {
+  bookshelfResume,
   expectToolbarFit,
   failDocument,
   holdIdentity,
@@ -68,7 +69,7 @@ async function openBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, book.file));
   await expect(page.getByRole("status")).toHaveText(`Imported ${book.title}.`);
-  await page.getByRole("link", { name: new RegExp(book.title) }).click();
+  await bookshelfResume(page, new RegExp(book.title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText(book.text);
   const id = new URL(page.url()).pathname.split("/")[2];
@@ -173,7 +174,7 @@ test("a book with a translated title opens in the reader", async ({ page }) => {
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "translated-title.epub"));
   await expect(page.getByRole("status")).toContainText("Imported");
-  await page.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   const manifest = await page.request.get(
     new URL(page.url()).pathname
@@ -210,9 +211,7 @@ test("unknown books and documents show not found", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText(
     "Imported A Book With No Reading Order.",
   );
-  await page
-    .getByRole("link", { name: /A Book With No Reading Order/ })
-    .click();
+  await bookshelfResume(page, /A Book With No Reading Order/).click();
   await expectNotFound(page);
 });
 
@@ -1105,7 +1104,7 @@ test("leaving immersive reading resets it when the bookshelf reopens a book", as
   await page.goBack();
   await expect(page.getByLabel("Import an EPUB")).toBeVisible();
   await expect(page.getByRole("banner")).toBeVisible();
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(enter).toBeVisible();
 });
 

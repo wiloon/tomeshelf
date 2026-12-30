@@ -51,6 +51,31 @@ export async function saveSettings(
   expect(res.status()).toBe(204);
 }
 
+export function bookshelfResume(page: Page, title: string | RegExp) {
+  return page
+    .getByRole("list", { name: "All books" })
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: title }) })
+    .getByRole("link", { name: "Resume", exact: true });
+}
+
+export async function openBookDetails(page: Page, id: string) {
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await page
+    .getByRole("list", { name: "All books" })
+    .getByRole("link", { name: new RegExp(title) })
+    .click();
+  await expect(page).toHaveURL(`/books/${id}`);
+}
+
+export async function openHistoryFromBookshelf(page: Page, id: string) {
+  await openBookDetails(page, id);
+  await page
+    .getByRole("link", { name: "Location history", exact: true })
+    .click();
+  await expect(page).toHaveURL(`/books/${id}/history`);
+}
+
 export async function openBook(
   page: Page,
   book = { file: "reader.epub", title },
@@ -65,7 +90,7 @@ export async function openBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, book.file));
   await expect(page.getByRole("status")).toHaveText(`Imported ${book.title}.`);
-  await page.getByRole("link", { name: new RegExp(book.title) }).click();
+  await bookshelfResume(page, new RegExp(book.title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("Document One");
   return new URL(page.url()).pathname.split("/")[2];

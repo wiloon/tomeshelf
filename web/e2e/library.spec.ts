@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { expectCoverProgress } from "./cover-progress";
+import { bookshelfResume } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const longTitle =
@@ -45,9 +46,18 @@ test.describe("library layout", () => {
     await page.getByRole("link", { name: "Library", exact: true }).click();
     await expect(page).toHaveURL(/\/library$/);
     const search = page.getByRole("searchbox", { name: "Search Library" });
-    const links = page
-      .getByRole("list", { name: "All books" })
-      .getByRole("link");
+    const cards = page.getByRole("list", { name: "All books" });
+    const links = cards.getByRole("link");
+    await expect(
+      cards.getByRole("link", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
+    await expect(links).toHaveCount(books.length);
+    for (const [index, book] of books.entries()) {
+      await expect(links.nth(index)).toHaveAttribute(
+        "href",
+        `/books/${book.id}/read`,
+      );
+    }
     await search.fill("a. WRITER");
     await expect(links).toHaveCount(11);
     await expect(links.first()).toContainText(books[1].title);
@@ -203,7 +213,8 @@ test.describe("library layout", () => {
   test("book links retain their full accessible names", async ({ page }) => {
     const links = page
       .getByRole("list", { name: "All books" })
-      .getByRole("link");
+      .getByRole("link")
+      .filter({ hasNotText: /^Resume$/ });
     await expect(links.nth(2)).toHaveAccessibleName("37% Book 3 by A. Writer");
     await expect(links.nth(1)).toHaveAccessibleName(
       "山と海の物語 by A. Writer",
@@ -343,7 +354,21 @@ test.describe("library layout", () => {
       card.getByRole("link", { name: "Resume", exact: true }),
     ).toHaveAttribute("href", `/books/${books[0].id}/read`);
     await expect(
-      card.getByRole("link", { name: "Resume from cover" }),
+      card.getByRole("link", { name: "View book details" }),
+    ).toHaveAttribute("href", `/books/${books[0].id}`);
+    await expect(
+      card.getByRole("link", { name: longTitle, exact: true }),
+    ).toHaveAttribute("href", `/books/${books[0].id}`);
+    const entry = page
+      .getByRole("list", { name: "All books" })
+      .getByRole("listitem")
+      .first();
+    await expect(entry.getByRole("link", { name: longTitle })).toHaveAttribute(
+      "href",
+      `/books/${books[0].id}`,
+    );
+    await expect(
+      entry.getByRole("link", { name: "Resume", exact: true }),
     ).toHaveAttribute("href", `/books/${books[0].id}/read`);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
@@ -380,7 +405,7 @@ const readingTest = test.extend<{ server: TestServer }>({
 });
 
 readingTest(
-  "continue reading follows the departing save and both card links restore it",
+  "continue reading follows the departing save and both surfaces restore it",
   async ({ page }) => {
     const setup = await page.request.post("/api/setup", {
       data: { username: "reader", password: "reader password" },
@@ -408,7 +433,7 @@ readingTest(
       await expect(link.getByRole("progressbar")).toHaveCount(0);
       await expect(link).not.toHaveAccessibleName(/%/);
     }
-    await grid.getByRole("link", { name: /A Hand-Made Reading Book/ }).click();
+    await bookshelfResume(page, /A Hand-Made Reading Book/).click();
     await expect(page.locator("article#tomeshelf-content")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Reading order" })
@@ -421,9 +446,7 @@ readingTest(
         exact: true,
       }),
     ).toBeVisible();
-    await grid
-      .getByRole("link", { name: /A Hand-Made Book of Chapters/ })
-      .click();
+    await bookshelfResume(page, /A Hand-Made Book of Chapters/).click();
     await expect(page.locator("article#tomeshelf-content")).toContainText(
       "CHAPTER I.",
     );
@@ -462,8 +485,15 @@ readingTest(
       expected,
     );
     await expectCoverProgress(card, expected);
-    for (const name of ["Resume", "Resume from cover"]) {
-      await card.getByRole("link", { name, exact: true }).click();
+    for (const fromDetails of [false, true]) {
+      if (fromDetails) {
+        await card.getByRole("link", { name: "View book details" }).click();
+        await expect(page).toHaveURL(new RegExp(`/books/${id}$`));
+        await expectCoverProgress(page.getByRole("main"), expected);
+      }
+      await (fromDetails ? page : card)
+        .getByRole("link", { name: "Resume", exact: true })
+        .click();
       await expect(page).toHaveURL(new RegExp(`/books/${id}/read/1$`));
       await expect
         .poll(() =>

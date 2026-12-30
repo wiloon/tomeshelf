@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { controlContrast } from "./control-contrast";
+import { bookshelfResume } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Estimated page numbers below the spread (ADR-0010 Page numbers, issue #128).
@@ -49,7 +50,7 @@ async function openBook(page: Page, layout: "pages" | "scroll" = "pages") {
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "reader.epub"));
   await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("Document One");
 }
@@ -255,7 +256,7 @@ test("page numbers count the spread's pages and move with each turn", async ({
   await nav(page).getByRole("progressbar").click();
   expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(left);
   await page.getByRole("link", { name: "My Bookshelf" }).click();
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(pageNumbers(page)).toHaveText(/^3–4 \/ \d+$/);
   expect(await (await page.request.get(positionURL)).json()).toEqual(locator);
 });

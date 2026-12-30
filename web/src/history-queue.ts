@@ -8,14 +8,13 @@ export type HistoryWriter = (locator: Locator, source: HistorySource) => void;
 export type HistoryIdentity = { username?: string; privateHistory?: boolean };
 
 export function recordHistoryJump(
-  writer: HistoryWriter | undefined,
+  writer: HistoryWriter,
   departure: Locator | undefined,
   arrival: Locator,
-): boolean {
-  if (departure && sameLocation(departure, arrival)) return false;
-  if (departure) writer?.(departure, "jump-departure");
-  writer?.(arrival, "jump-arrival");
-  return true;
+): void {
+  if (departure && sameLocation(departure, arrival)) return;
+  if (departure) writer(departure, "jump-departure");
+  writer(arrival, "jump-arrival");
 }
 
 type Write = { locator: Locator; body: string };

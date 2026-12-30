@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { controlContrast } from "./control-contrast";
+import { bookshelfResume } from "./reader-book";
 import { maxBookMB, startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -48,10 +49,9 @@ test("import EPUBs into the library and see the refusals", async ({ page }) => {
   expect(listed.status()).toBe(200);
   const [{ id }] = (await listed.json()) as { id: string }[];
   expect(typeof id).toBe("string");
-  await expect(entries.getByRole("link")).toHaveAttribute(
-    "href",
-    `/books/${id}/read`,
-  );
+  await expect(
+    entries.getByRole("link", { name: "Resume", exact: true }),
+  ).toHaveAttribute("href", `/books/${id}/read`);
 
   await page.reload();
   await expectOneEntry();
@@ -270,9 +270,7 @@ test("file drag overlay leaves with the drag, Escape and the library route", asy
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
   await dragFiles(page, "dragenter");
-  await page
-    .getByRole("link", { name: /A Hand-Made EPUB 3/ })
-    .click({ force: true });
+  await bookshelfResume(page, /A Hand-Made EPUB 3/).click({ force: true });
   await expect(page.locator("article#tomeshelf-content")).toBeVisible();
   await expect(overlay).toHaveCount(0);
 });
@@ -391,7 +389,7 @@ test("reader cancels file drops without importing or showing an overlay", async 
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "epub3.epub"));
   await expect(page.getByRole("status")).toBeVisible();
-  await page.getByRole("link", { name: /A Hand-Made EPUB 3/ }).click();
+  await bookshelfResume(page, /A Hand-Made EPUB 3/).click();
   await expect(page.locator("article#tomeshelf-content")).toBeVisible();
   const url = page.url();
   let requests = 0;

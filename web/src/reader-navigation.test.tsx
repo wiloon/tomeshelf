@@ -144,7 +144,12 @@ if (!HTMLDialogElement.prototype.showModal) {
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
 let failManifest = false;
-type TestHistory = { href: string; progression: number; source?: string }[];
+type TestHistory = {
+  href: string;
+  progression: number;
+  source?: string;
+  writeOrder?: number;
+}[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let bookmarkAPI:
@@ -154,6 +159,7 @@ let waitForHistory: Promise<void> | undefined;
 let failHistory = false;
 let retentionEvidence = true;
 let retentionSave: (() => Response | Promise<Response>) | undefined;
+let positionResponse: (() => Response | Promise<Response>) | undefined;
 
 const failedDocuments = new Set<string>();
 let holdPath: string | null = null;
@@ -171,6 +177,7 @@ afterEach(() => {
   failHistory = false;
   retentionEvidence = true;
   retentionSave = undefined;
+  positionResponse = undefined;
   failedDocuments.clear();
   releaseHeld?.();
   releaseHeld = null;
@@ -236,9 +243,9 @@ function installFetch(
         await waitForHistory;
         if (failHistory) return new Response(null, { status: 500 });
         return Response.json(
-          history?.map(({ href, progression }, i) => ({
+          history?.map(({ href, progression, writeOrder }, i) => ({
             locator: { href: `text/${href}.xhtml`, locations: { progression } },
-            writeOrder: i + 1,
+            writeOrder: writeOrder ?? i + 1,
             acceptedAt: "2026-01-01T00:00:00Z",
             source: "page-turn",
           })),
@@ -260,9 +267,11 @@ function installFetch(
       }
       if (url === `/api/books/${book}/position`) {
         if (method === "PUT") return new Response(null, { status: 204 });
-        return source?.position
-          ? source.position.then((res) => res.clone())
-          : new Response(null, { status: 404 });
+        return (
+          positionResponse?.() ??
+          source?.position.then((response) => response.clone()) ??
+          new Response(null, { status: 404 })
+        );
       }
       if (url === `/api/books/${book}/manifest`) {
         if (failManifest) return new Response(null, { status: 500 });
@@ -351,7 +360,7 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
 
   window.history.replaceState(null, "", `/books/${book}/excerpts`);
   mountApp(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Loading…");
   expect(screen.queryByText("Document Two")).toBeNull();
   expect(window.location.pathname).toBe(read(2));
@@ -419,7 +428,7 @@ test("records jump-departure and jump-arrival from the reader Excerpts link", as
   mountApp();
   await screen.findByText("Document One");
   fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Temporary navigation");
 
   await waitFor(() => {
@@ -456,7 +465,7 @@ test("captures settled departure from the reader Excerpts link while position is
   mountApp();
   await screen.findByText("Document One");
   fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   releasePosition(
     Response.json({
       href: "text/one.xhtml",
@@ -522,7 +531,7 @@ test("ignores excerpt departure copied from another tab's history state", async 
     `/books/${book}/excerpts`,
   );
   mountApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Temporary navigation");
 
   await waitFor(() => {
@@ -563,7 +572,7 @@ test("skips history for a known no-op excerpt jump from the reader", async () =>
   mountApp();
   await screen.findByText("Document One");
   fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Temporary navigation");
   await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -610,7 +619,7 @@ test("records jump-arrival alone without a valid scoped departure", async () => 
     `/books/${book}/excerpts`,
   );
   mountApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Temporary navigation");
 
   await waitFor(() => {
@@ -661,7 +670,7 @@ test("writes no history when an excerpt jump fails or is cancelled while loading
   await screen.findByText("Document One");
   fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
   const buttons = await screen.findAllByRole("button", {
-    name: "Open source",
+    name: "Go to passage",
   });
   fireEvent.click(buttons[0]);
   await screen.findByText("Could not reopen the excerpt.");
@@ -669,7 +678,7 @@ test("writes no history when an excerpt jump fails or is cancelled while loading
 
   holdPath = "/text/two.xhtml";
   const retryButtons = await screen.findAllByRole("button", {
-    name: "Open source",
+    name: "Go to passage",
   });
   fireEvent.click(retryButtons[1]);
   await screen.findByText("Loading…");
@@ -716,7 +725,7 @@ test("carries temporary viewing departure separately from protected resume", asy
   await screen.findByText("Temporary navigation");
 
   fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open source" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
   await screen.findByText("Temporary navigation");
 
   await waitFor(() => {
@@ -1166,12 +1175,14 @@ test.each(["cancel", "invalid offset", "stale identity", "navigation"])(
   },
 );
 
+async function openHistoryPage() {
+  await act(() => appRouter.navigate({ href: `/books/${book}/history` }));
+  await screen.findByRole("heading", { name: "Location history" });
+}
+
 async function chooseHistory(name: RegExp) {
-  await chooseHistoryDialog();
-  const dialog = within(
-    screen.getByRole("dialog", { name: "Location history" }),
-  );
-  fireEvent.click(await dialog.findByRole("button", { name }));
+  await openHistoryPage();
+  fireEvent.click(await screen.findByRole("button", { name }));
 }
 
 async function openBookmarks() {
@@ -1182,7 +1193,9 @@ async function openBookmarks() {
 test("an older server leaves reading and history usable without bookmark controls or requests", async () => {
   open("scroll", 1, [{ href: "one", progression: 0 }]);
   await screen.findByText("Document One");
-  await chooseHistoryDialog();
+  expect(screen.queryByRole("button", { name: "Location history" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Location history" })).toBeNull();
+  await openHistoryPage();
   await screen.findByRole("button", { name: /One ·/ });
   expect(screen.queryByRole("button", { name: "Save bookmark" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Bookmarks" })).toBeNull();
@@ -1241,7 +1254,7 @@ test.each(["account", "book"])(
     await screen.findByText("Document One");
     await openBookmarks();
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-    await changeHistoryScope(changed);
+    await changeCollectionScope(changed, "bookmarks");
     const dialog = await openBookmarks();
     await dialog.findByText("No bookmarks yet.");
     await act(() =>
@@ -1275,6 +1288,10 @@ async function openSavedLocation(
           },
         },
       ]);
+  }
+  if (source === "history") {
+    positionResponse = () =>
+      Response.json({ href: "text/one.xhtml", locations: { progression: 0 } });
   }
   open(
     "scroll",
@@ -1329,16 +1346,17 @@ test.each([
           expect(screen.getByRole("button", { name: "other" })).toBeVisible(),
         );
         releaseHeld?.();
-      } else if (source === "bookmark") {
+      } else {
         await screen.findByText("Could not open that location.");
       }
-      await waitFor(() => expect(window.location.pathname).toBe(read(1)));
-      await screen.findByText("Document One");
-      expect(screen.queryByText("Temporary navigation")).toBeNull();
       if (source === "history") {
-        expect(
-          screen.getByRole("button", { name: "Location Forward" }),
-        ).toBeDisabled();
+        await waitFor(() =>
+          expect(window.location.pathname).toBe(`/books/${book}/history`),
+        );
+      } else {
+        await waitFor(() => expect(window.location.pathname).toBe(read(1)));
+        await screen.findByText("Document One");
+        expect(screen.queryByText("Temporary navigation")).toBeNull();
       }
       expect(
         vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
@@ -1354,87 +1372,52 @@ test.each([
   },
 );
 
-test("an accepted append refreshes an open list and a coalesced move still cuts off Forward", async () => {
-  open("scroll", 1, []);
+test("restoring a standalone history row preserves recorded moves", async () => {
+  const entries: TestHistory = [];
+  open("scroll", 1, entries);
   await screen.findByText("Document One");
-  const trigger = await screen.findByRole("button", {
-    name: "Location history",
-  });
-  const log = reports();
   fireEvent.click(order("Next"));
   await screen.findByText("Document Two");
-  fireEvent.click(order("Previous"));
-  await screen.findByText("Document One");
-  const posts = () =>
-    vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
-  await waitFor(() => expect(posts()).toHaveLength(2));
-  fireEvent.click(trigger);
-  const dialog = within(
-    screen.getByRole("dialog", { name: "Location history" }),
-  );
-  await dialog.findByRole("button", { name: /One/ });
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
-  const back = screen.getByRole("button", { name: "Location Back" });
-  const forward = screen.getByRole("button", { name: "Location Forward" });
-  fireEvent.click(back);
-  await screen.findByText("Document Two");
-  await waitFor(() => expect(forward).toBeEnabled());
-  fireEvent.click(order("Previous"));
-  await screen.findByText("Document One");
-  expect(forward).toBeDisabled();
-  expect(posts()).toHaveLength(2);
-
-  fireEvent.click(trigger);
   fireEvent.click(order("Next"));
+  await screen.findByText("Document Three");
+  await waitFor(() => expect(entries).toHaveLength(2));
+  const recorded = entries.slice();
+  await chooseHistory(/Two ·/);
   await screen.findByText("Document Two");
-  await waitFor(() =>
-    expect(dialog.getAllByRole("button", { name: /Two/ })).toHaveLength(2),
-  );
-  expect(
-    log.filter(
-      (report) => report.source === "history" && report.outcome === "complete",
-    ),
-  ).toHaveLength(1);
+  expect(entries).toEqual(recorded);
+  await act(() => appRouter.history.back());
+  await screen.findByRole("button", { name: /Three ·/ });
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(entries).toEqual(recorded);
 });
 
-test("the location history dialog hides the empty state after a failed refresh", async () => {
+test("the location history page hides the empty state after a failed refresh", async () => {
   open("scroll", 1, []);
-  const trigger = await screen.findByRole("button", {
-    name: "Location history",
-  });
-  fireEvent.click(trigger);
-  const dialog = within(
-    screen.getByRole("dialog", { name: "Location history" }),
-  );
-  await dialog.findByText("No locations yet.");
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await openHistoryPage();
+  await screen.findByText("No locations yet.");
+  await act(() => appRouter.history.back());
+  await screen.findByText("Document One");
 
   failHistory = true;
-  fireEvent.click(trigger);
-  await dialog.findByText("Could not load location history.");
-  expect(dialog.queryByText("No locations yet.")).not.toBeInTheDocument();
+  await openHistoryPage();
+  await screen.findByText("Could not load location history.");
+  expect(screen.queryByText("No locations yet.")).not.toBeInTheDocument();
 });
 
 test("location history without retention account evidence cannot be edited", async () => {
   retentionEvidence = false;
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
-  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
+  await openHistoryPage();
   await screen.findByText("Could not load the history limit.");
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Two/ })).toBeEnabled();
 });
 
-test("a saved history limit blocks stale placements until the list is refreshed", async () => {
-  holdPath = "/text/two.xhtml";
+test("a saved history limit validates input, handles errors, and refreshes rows", async () => {
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
-  const log = reports();
-  const back = screen.getByRole("button", { name: "Location Back" });
-  await waitFor(() => expect(back).toBeEnabled());
-  fireEvent.click(back);
-  await waitFor(() => expect(releaseHeld).not.toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
+  await openHistoryPage();
   const input = await screen.findByRole("spinbutton", {
     name: "History limit",
   });
@@ -1477,45 +1460,11 @@ test("a saved history limit blocks stale placements until the list is refreshed"
   );
   expect(input).toHaveValue(1);
   expect(screen.queryByRole("button", { name: /Two/ })).not.toBeInTheDocument();
-  expect(back).toBeDisabled();
-  releaseHeld?.();
-  await waitFor(() =>
-    expect(log).toContainEqual(
-      expect.objectContaining({ source: "history", outcome: "cancel" }),
-    ),
-  );
-  await screen.findByText("Document One");
   failHistory = false;
   fireEvent.click(
     screen.getByRole("button", { name: "Retry history refresh" }),
   );
-  await waitFor(() => expect(back).toBeEnabled());
-});
-
-test("a retention save removes evicted moves from the tab's Back path", async () => {
-  const entries: TestHistory = [];
-  open("scroll", 1, entries);
-  await screen.findByText("Document One");
-  fireEvent.click(order("Next"));
-  await screen.findByText("Document Two");
-  fireEvent.click(order("Next"));
-  await screen.findByText("Document Three");
-  await waitFor(() => expect(entries.length).toBeGreaterThan(1));
-  const back = screen.getByRole("button", { name: "Location Back" });
-  expect(back).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "Location history" }));
-  const input = await screen.findByRole("spinbutton", {
-    name: "History limit",
-  });
-  retentionSave = () => {
-    entries.splice(0, entries.length - 1);
-    return new Response(null, { status: 204 });
-  };
-  fireEvent.change(input, { target: { value: "1" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
-  fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
-  await screen.findByText("History limit saved.");
-  expect(back).toBeDisabled();
+  await screen.findByRole("button", { name: /Two/ });
 });
 
 test.each(["account", "book"])(
@@ -1527,7 +1476,7 @@ test.each(["account", "book"])(
         release = resolve;
       });
     open("scroll", 1, []);
-    await chooseHistoryDialog();
+    await openHistoryPage();
     fireEvent.change(
       await screen.findByRole("spinbutton", { name: "History limit" }),
       {
@@ -1537,8 +1486,7 @@ test.each(["account", "book"])(
     fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
     await screen.findByText("Saving history limit…");
-    await changeHistoryScope(changed);
-    await chooseHistoryDialog();
+    await changeCollectionScope(changed, "history");
     expect(
       await screen.findByRole("spinbutton", { name: "History limit" }),
     ).toHaveValue(42);
@@ -1550,21 +1498,22 @@ test.each(["account", "book"])(
   },
 );
 
-async function chooseHistoryDialog() {
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Location history" }),
-  );
-}
-
-async function changeHistoryScope(changed: string) {
+async function changeCollectionScope(
+  changed: string,
+  collection: "history" | "bookmarks",
+) {
   if (changed === "account") {
     historyOwner = "other";
     fireEvent(window, new Event("visibilitychange"));
+    await screen.findByRole("button", { name: /^other$/ });
   } else {
-    await act(() =>
-      appRouter.navigate({ href: read(1).replace("/book/", "/other-book/") }),
-    );
+    const dest =
+      collection === "history"
+        ? "/books/other-book/history"
+        : read(1).replace("/book/", "/other-book/");
+    await act(() => appRouter.navigate({ href: dest }));
   }
+  if (collection === "bookmarks") return;
   const next =
     changed === "account"
       ? `${book}/history?expectedAccount=other`
@@ -1583,18 +1532,154 @@ test.each(["account", "book"])(
     });
     open("scroll", 1, [{ href: "two", progression: 0 }]);
     await screen.findByText("Document One");
-    await chooseHistoryDialog();
+    await openHistoryPage();
     await screen.findByText("Loading location history…");
     await screen.findByText("Loading history limit…");
-    await changeHistoryScope(scope);
+    await changeCollectionScope(scope, "history");
     await act(async () => release());
-    await chooseHistoryDialog();
     await screen.findByText("No locations yet.");
     expect(
       await screen.findByRole("spinbutton", { name: "History limit" }),
     ).toHaveValue(42);
-    expect(
-      screen.getByRole("button", { name: "Location Back" }),
-    ).toBeDisabled();
   },
 );
+
+test("direct entry on the history page waits for resume lookup before placing a row", async () => {
+  let releasePosition!: (response: Response) => void;
+  positionResponse = () =>
+    new Promise<Response>((resolve) => {
+      releasePosition = resolve;
+    });
+  window.history.replaceState(null, "", `/books/${book}/history`);
+  installFetch("scroll", [
+    { href: "one", progression: 0 },
+    { href: "two", progression: 0 },
+  ]);
+  mountApp(true);
+  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  await screen.findByText("Loading…");
+  expect(screen.queryByText("Document Two")).toBeNull();
+  expect(window.location.pathname).toBe(read(2));
+
+  await act(() =>
+    releasePosition(
+      Response.json({ href: "text/one.xhtml", locations: { progression: 0 } }),
+    ),
+  );
+  await screen.findByText("Document Two");
+  await screen.findByText("Temporary navigation");
+  expect(
+    vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
+  ).toEqual([]);
+});
+
+test("direct entry with confirmed absent resume starts ordinary reading", async () => {
+  positionResponse = () => new Response(null, { status: 404 });
+  window.history.replaceState(null, "", `/books/${book}/history`);
+  installFetch("scroll", [
+    { href: "one", progression: 0 },
+    { href: "two", progression: 0 },
+  ]);
+  mountApp();
+  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  await screen.findByText("Document Two");
+  expect(screen.queryByText("Temporary navigation")).toBeNull();
+  expect(
+    vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
+  ).toEqual([]);
+});
+
+async function expectForwardStaysOnHistory(row: RegExp) {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      appRouter.history.forward();
+    });
+  });
+  await screen.findByRole("button", { name: row });
+  expect(window.location.pathname).toBe(`/books/${book}/history`);
+  expect(screen.queryByText("Document Two")).toBeNull();
+}
+
+test("direct entry with failed resume lookup returns to the history page with feedback", async () => {
+  positionResponse = () => new Response(null, { status: 500 });
+  window.history.replaceState(null, "", `/books/${book}/history`);
+  installFetch("scroll", [{ href: "two", progression: 0 }]);
+  mountApp();
+  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  await waitFor(() =>
+    expect(window.location.pathname).toBe(`/books/${book}/history`),
+  );
+  await screen.findByText("Could not open that location.");
+  expect(window.history.state?.historyUnavailable).toBeFalsy();
+  positionResponse = () => new Response(null, { status: 404 });
+  await expectForwardStaysOnHistory(/Two ·/);
+  expect(
+    vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
+  ).toEqual([]);
+});
+
+test("a failed history row open returns to the original history entry so Forward stays on history and one Back restores the reader", async () => {
+  open("scroll", 1, [{ href: "two", progression: 0 }]);
+  await screen.findByText("Document One");
+  await openHistoryPage();
+  failedDocuments.add("/text/two.xhtml");
+  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  await screen.findByText("Could not open that location.");
+  expect(window.history.state?.historyUnavailable).toBeFalsy();
+  expect(window.location.pathname).toBe(`/books/${book}/history`);
+  failedDocuments.delete("/text/two.xhtml");
+  await expectForwardStaysOnHistory(/Two ·/);
+  await act(() => appRouter.history.back());
+  await waitFor(() => expect(window.location.pathname).toBe(read(1)));
+  await screen.findByText("Document One");
+});
+
+test("returning from Location history preserves later same-document fragment navigation and traversal", async () => {
+  const seen = reports();
+  open("scroll", 1, []);
+  await screen.findByText("Document One");
+  await openHistoryPage();
+  await act(() => appRouter.history.back());
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Jump local" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "local-target" }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Jump other" }));
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("link", read(1), { fragment: "other-target" }),
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+    window.history.back();
+  });
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(
+      complete("traversal", read(1), { fragment: "local-target" }),
+    ),
+  );
+});
+
+test("direct entry on the history page shows a manifest failure with retry and unlocks rows on recovery", async () => {
+  failManifest = true;
+  window.history.replaceState(null, "", `/books/${book}/history`);
+  installFetch("scroll", [{ href: "two", progression: 0 }]);
+  mountApp();
+  await screen.findByText("Could not load book details.");
+  expect(
+    screen.getByRole("button", { name: /Unavailable document ·/ }),
+  ).toBeDisabled();
+
+  failManifest = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry book details" }));
+  const row = await screen.findByRole("button", { name: /Two ·/ });
+  expect(row).toBeEnabled();
+  expect(
+    screen.queryByText("Could not load book details."),
+  ).not.toBeInTheDocument();
+});

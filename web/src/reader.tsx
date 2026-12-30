@@ -38,12 +38,13 @@ import {
   finishNavigationArrival,
   isCurrentNavigationAddress,
   isLatestNavigation,
-  type LocatorMove,
+  type NavigationCancelReason,
   type NavigationCompletion,
   type NavigationPlacement,
   navigationDocumentPath,
   pendingNavigationAt,
   pendingNavigationExcerpt,
+  pendingNavigationHistory,
   pendingNavigationLocator,
   pendingNavigationToken,
   reportResolvedTurn,
@@ -54,6 +55,7 @@ import {
   bookTitle,
   contentId,
   type DocumentPlace,
+  documentLabel,
   fetchDocument,
   type Link as ManifestLink,
   markReadingPage,
@@ -83,9 +85,8 @@ import {
   resolveExactBlockRange,
 } from "./position";
 import { fetchPosition } from "./position-api";
-import { type BookmarkSave, ReaderBookmarks } from "./reader-bookmarks";
+import { ReaderBookmarks } from "./reader-bookmarks";
 import { ReaderExcerpts } from "./reader-excerpts";
-import { ReaderHistory, useReaderHistory } from "./reader-history";
 import {
   applyToPage,
   changesLayout,
@@ -191,6 +192,7 @@ function BookDocument({
   pagesRef,
   restore,
   excerptArrival,
+  historyArrival,
   applyRestore,
   withoutCapture,
   markProgrammatic,
@@ -212,6 +214,7 @@ function BookDocument({
   pagesRef: RefObject<PagesController | null>;
   restore: Locator | null;
   excerptArrival?: { token: number; target: ExcerptTarget };
+  historyArrival?: { token: number; locator: Locator };
   applyRestore: (content: HTMLElement, locator: Locator) => LocatorPlacement;
   withoutCapture: (fn: () => void) => void;
   markProgrammatic: () => void;
@@ -269,6 +272,15 @@ function BookDocument({
     )
       return excerptArrival.target;
   });
+  const reportArrival = useEffectEvent(noteArrival);
+  const historyForPlacement = useEffectEvent((token: number | null) => {
+    if (
+      historyArrival &&
+      (token === historyArrival.token ||
+        (token === null && isLatestNavigation(historyArrival.token)))
+    )
+      return historyArrival.locator;
+  });
 
   useLayoutEffect(() => markReadingPage(bookId), [bookId]);
 
@@ -294,10 +306,13 @@ function BookDocument({
       state.__TSR_key === window.history.state?.__TSR_key &&
       fragmentId === decodeFragment(window.location.hash);
     const navigationToken = atThisAddress ? pendingNavigationToken(path) : null;
+    const historyLocator = atThisAddress
+      ? historyForPlacement(navigationToken)
+      : undefined;
     const returning =
       navigationToken !== null
         ? pendingNavigationLocator(navigationToken)
-        : undefined;
+        : historyLocator;
     const pending =
       returning ?? (navigationToken === null ? restoreRef.current : null);
     const excerpt = atThisAddress
@@ -322,11 +337,11 @@ function BookDocument({
             fragmentFound: fragmentTarget !== null,
             placed,
           },
-          (completion, onPlaced) => noteArrival(kind, completion, onPlaced),
+          (completion, onPlaced) => reportArrival(kind, completion, onPlaced),
         );
         if (outcome === "cancel") recoverDeparture(navigationToken);
-      } else if (!excerpt) {
-        noteArrival(kind);
+      } else if (!excerpt && !historyLocator) {
+        reportArrival(kind);
       }
     };
 
@@ -566,7 +581,6 @@ function BookDocument({
     applyRestore,
     withoutCapture,
     markProgrammatic,
-    noteArrival,
     recoverDeparture,
     rememberView,
   ]);
@@ -955,12 +969,20 @@ function BookReader() {
     requestedToken === null
       ? undefined
       : pendingNavigationExcerpt(requestedToken);
+  const historyTarget =
+    requestedToken === null
+      ? undefined
+      : pendingNavigationHistory(requestedToken);
+  const historyLocator =
+    historyTarget && requestedToken !== null
+      ? pendingNavigationLocator(requestedToken)
+      : undefined;
   const bookmarkOwner = me.isSuccess ? bookmarkAccount(me.data) : undefined;
   const historyOwner = me.isSuccess ? historyAccount(me.data) : undefined;
-  const locationHistory = useReaderHistory(id, historyOwner);
+  const currentAddress = new URL(routerHref, window.location.href).href;
   const [pending] = useState(() => {
     const resume = takePendingRestore(id);
-    return excerptTarget ? null : resume;
+    return excerptTarget || historyTarget ? null : resume;
   });
   const [restore, setRestore] = useState<Locator | null>(
     () => pending?.locator ?? null,
@@ -970,6 +992,10 @@ function BookReader() {
     queryFn: () => fetchPosition(id),
     enabled: pending === null,
     retry: false,
+    ...(historyTarget && {
+      staleTime: 0,
+      refetchOnMount: "always" as const,
+    }),
   });
   const positionError = pending?.error ?? durablePosition.isError;
   const manifest = useQuery({ ...manifestQuery(id), enabled: n > 0 });
@@ -979,13 +1005,21 @@ function BookReader() {
     readingOrder.findIndex((link) => sameHref(link.href, target));
   const doc = useQuery({
     ...documentQuery(id, href),
-    ...(excerptTarget && { staleTime: 0, refetchOnMount: "always" as const }),
+    ...((excerptTarget || historyTarget) && {
+      staleTime: 0,
+      refetchOnMount: "always" as const,
+    }),
   });
   const excerptArrival =
     excerptTarget && requestedToken !== null
       ? { token: requestedToken, target: excerptTarget }
       : undefined;
+  const historyArrival =
+    historyTarget && historyLocator && requestedToken !== null
+      ? { token: requestedToken, locator: historyLocator }
+      : undefined;
   const excerptToken = excerptArrival?.token ?? null;
+  const historyToken = historyArrival?.token ?? null;
   useLayoutEffect(
     () => () => {
       // Strict Mode replays this cleanup while the destination is still current.
@@ -994,8 +1028,13 @@ function BookReader() {
         navigationDocumentPath(history.location.href) !== requestedPath
       )
         cancelNavigationLoad(requestedPath, excerptToken);
+      if (
+        historyToken !== null &&
+        navigationDocumentPath(history.location.href) !== requestedPath
+      )
+        cancelNavigationLoad(requestedPath, historyToken);
     },
-    [excerptToken, history, requestedPath],
+    [excerptToken, history, historyToken, requestedPath],
   );
   const [immersive, setImmersive] = useState(false);
   const immersiveButton = useRef<HTMLButtonElement>(null);
@@ -1100,17 +1139,11 @@ function BookReader() {
           ? undefined
           : durablePosition.data,
     resumeFailed: positionError,
-    onSettled: historyOwner ? locationHistory.settled : undefined,
     compareToDocument: (resume) => {
       const target = documentIndex(resume);
       return target >= 0 ? n - 1 - target : undefined;
     },
   });
-  const seedHistory = locationHistory.settled;
-  useLayoutEffect(() => {
-    const location = getLocation();
-    if (location) seedHistory(location.viewing, false);
-  }, [getLocation, seedHistory]);
   const locateRef = useRef<ReturnType<typeof attachReaderExtensions> | null>(
     null,
   );
@@ -1186,25 +1219,40 @@ function BookReader() {
     (me.isError ||
       (me.isSuccess && account !== excerptTarget.account) ||
       positionError);
+  const accountChangedHistory = Boolean(
+    historyTarget && me.isSuccess && historyOwner !== historyTarget.account,
+  );
+  const deniedHistory =
+    historyTarget && (me.isError || accountChangedHistory || positionError);
   const failedToken =
     n > 0 &&
     (manifest.isError ||
       (doc.isError && !doc.isFetching) ||
       (manifest.isSuccess && !href) ||
-      deniedExcerpt)
+      deniedExcerpt ||
+      deniedHistory)
       ? requestedToken
       : null;
+  const failedReason: NavigationCancelReason = accountChangedHistory
+    ? "account-changed"
+    : "failed-load";
   useEffect(() => {
     if (
       failedToken !== null &&
       requestedPath === navigationDocumentPath(window.location.href) &&
-      cancelNavigationLoad(requestedPath, failedToken)
+      cancelNavigationLoad(requestedPath, failedToken, failedReason)
     ) {
       // Losing the whole book also makes the departure unavailable.
       if (!manifest.isSuccess) return;
       recoverDeparture(failedToken);
     }
-  }, [failedToken, manifest.isSuccess, recoverDeparture, requestedPath]);
+  }, [
+    failedReason,
+    failedToken,
+    manifest.isSuccess,
+    recoverDeparture,
+    requestedPath,
+  ]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const [tooltipTrigger, setTooltipTrigger] =
@@ -1369,11 +1417,7 @@ function BookReader() {
     },
     [],
   );
-  const goToLocator = (
-    locator: Locator,
-    source: "history" | "bookmark",
-    placement: LocatorMove,
-  ) => {
+  const goToBookmark = (locator: Locator, valid: () => boolean) => {
     const index = documentIndex(locator.href);
     if (
       index < 0 ||
@@ -1381,21 +1425,18 @@ function BookReader() {
       getDeparture().address !== window.location.href ||
       !getLocation() ||
       !canNavigate() ||
-      !placement.valid()
+      !valid()
     )
       return false;
     locateRef.current?.end("discard");
-    if (source === "bookmark") syncLocator();
+    syncLocator();
     const target = `/books/${encodeURIComponent(id)}/read/${index + 1}`;
     const token = setNavigationIntent("move", target, {
-      source,
+      source: "bookmark",
       force: true,
       locator,
-      locatorPlacement: placement,
-      recordJump:
-        source === "bookmark"
-          ? captureJump((arrival) => locationHistory.settled(arrival, true))
-          : undefined,
+      locatorPlacement: { valid },
+      recordJump: captureJump(),
     });
     if (token !== null) locatorMove.current = { target, token };
     followJump(target);
@@ -1440,8 +1481,7 @@ function BookReader() {
   const pages = settings.layout === "pages";
   const recovery = rollback.current;
   const requestedRestore =
-    recovery?.address === new URL(routerHref, window.location.href).href &&
-    isLatestNavigation(recovery.token)
+    recovery?.address === currentAddress && isLatestNavigation(recovery.token)
       ? recovery.locator
       : restore;
   const restoreToApply =
@@ -1461,11 +1501,20 @@ function BookReader() {
       !doc.isSuccess ||
       doc.fetchStatus !== "idle" ||
       account !== excerptTarget.account);
+  const waitingForHistory =
+    historyTarget &&
+    (!loadSettled ||
+      !doc.isSuccess ||
+      doc.fetchStatus !== "idle" ||
+      historyOwner !== historyTarget.account ||
+      !durablePosition.isSuccess ||
+      durablePosition.fetchStatus !== "idle");
   const showDocument =
     settingsReady &&
     doc.data !== undefined &&
     !waitingForRestore &&
-    !waitingForExcerpt;
+    !waitingForExcerpt &&
+    !waitingForHistory;
 
   const title = bookTitle(manifest.data);
 
@@ -1499,28 +1548,8 @@ function BookReader() {
   );
 
   const locationControls = document.getElementById("reader-location-controls");
-  const documentLabel = (target: string) => {
-    const index = documentIndex(target);
-    return index < 0
-      ? "Unavailable document"
-      : readingOrder[index]?.title || `Document ${index + 1}`;
-  };
-  const historyControls = (bookmark?: BookmarkSave) =>
-    historyOwner && (
-      <ReaderHistory
-        key={historyOwner}
-        history={locationHistory}
-        label={documentLabel}
-        go={(point, selected) =>
-          goToLocator(
-            point.locator,
-            "history",
-            locationHistory.placement(point, selected),
-          )
-        }
-        bookmark={bookmark}
-      />
-    );
+  const labelForDocument = (target: string) =>
+    documentLabel(readingOrder, target);
 
   const positionActions = (
     <div className="reading-position-actions">
@@ -1548,22 +1577,16 @@ function BookReader() {
       className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
     >
       {locationControls &&
+        bookmarkOwner &&
         createPortal(
-          bookmarkOwner ? (
-            <ReaderBookmarks
-              key={bookmarkOwner}
-              bookId={id}
-              account={bookmarkOwner}
-              label={documentLabel}
-              capture={() => (showDocument ? captureViewing() : null)}
-              go={(locator, valid) =>
-                goToLocator(locator, "bookmark", { valid })
-              }
-              history={historyControls}
-            />
-          ) : (
-            historyControls()
-          ),
+          <ReaderBookmarks
+            key={bookmarkOwner}
+            bookId={id}
+            account={bookmarkOwner}
+            label={labelForDocument}
+            capture={() => (showDocument ? captureViewing() : null)}
+            go={goToBookmark}
+          />,
           locationControls,
         )}
       <div className="reading-chrome flex flex-col gap-1">
@@ -1573,7 +1596,7 @@ function BookReader() {
               to="/"
               className="reading-toolbar-control"
               aria-label="My Bookshelf"
-              onClick={() => flushNavigation()}
+              onClick={flushNavigation}
             >
               <svg
                 aria-hidden="true"
@@ -1695,7 +1718,9 @@ function BookReader() {
       {doc.isError && (
         <Problem text="This document could not be loaded. Please try again." />
       )}
-      {(doc.isPending || waitingForExcerpt) && <p role="status">Loading…</p>}
+      {(doc.isPending || waitingForExcerpt || waitingForHistory) && (
+        <p role="status">Loading…</p>
+      )}
       {showDocument && (
         <BookDocument
           key={placementKey}
@@ -1705,6 +1730,7 @@ function BookReader() {
           pagesRef={pagesRef}
           restore={restoreToApply}
           excerptArrival={excerptArrival}
+          historyArrival={historyArrival}
           applyRestore={applyRestoreOnce}
           withoutCapture={withoutCapture}
           markProgrammatic={markProgrammatic}
@@ -1775,9 +1801,13 @@ function BookReader() {
           }}
         />
       )}
-      {!pages && (account || temporary) && (
+      {!pages && (excerpts || temporary) && (
         <div className="reading-scroll-dock">
-          {excerpts}
+          {excerpts && (
+            <div className="reading-scroll-tools flex items-center">
+              {excerpts}
+            </div>
+          )}
           {temporary && positionActions}
         </div>
       )}

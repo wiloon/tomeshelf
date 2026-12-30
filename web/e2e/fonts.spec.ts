@@ -6,6 +6,7 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
+import { bookshelfResume } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const test = base.extend<{ server: TestServer }>({
@@ -111,7 +112,7 @@ async function setupReader(page: Page, font: string = "default") {
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "fonts.epub"));
   await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await bookshelfResume(page, new RegExp(title)).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("A regular paragraph");
   return new URL(page.url()).pathname.split("/")[2];

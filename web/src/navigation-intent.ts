@@ -65,15 +65,20 @@ export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
   onUnavailable?: (token: number) => void;
 };
 
+export type HistoryTarget = {
+  account: string;
+  onUnavailable?: (token: number) => void;
+};
+
 export type LocatorMove = {
   valid: () => boolean;
-  commit?: (locator: Locator) => void;
 };
 
 type Pending = NavigationCompletion & {
   token: number;
   locator?: Locator;
   excerpt?: ExcerptTarget;
+  history?: HistoryTarget;
   locatorPlacement?: LocatorMove;
   recordJump?: (arrival: Locator) => void;
 };
@@ -171,6 +176,7 @@ export function setNavigationIntent(
     at?: "start" | "end";
     locator?: Locator;
     excerpt?: ExcerptTarget;
+    history?: HistoryTarget;
     locatorPlacement?: LocatorMove;
     recordJump?: (arrival: Locator) => void;
   },
@@ -196,6 +202,7 @@ export function setNavigationIntent(
       },
       locator: opts.locator,
       excerpt: opts.excerpt,
+      history: opts.history,
       locatorPlacement: opts.locatorPlacement,
       recordJump: opts.recordJump,
     };
@@ -240,6 +247,12 @@ export function pendingNavigationExcerpt(
   return pending?.token === token ? pending.excerpt : undefined;
 }
 
+export function pendingNavigationHistory(
+  token: number,
+): HistoryTarget | undefined {
+  return pending?.token === token ? pending.history : undefined;
+}
+
 // Where the pending move opens this document. A fragment is placed on its
 // own. Nothing pending leaves placement to the caller. Does not consume it,
 // so cancelling the move discards the placement with it.
@@ -282,12 +295,10 @@ export function finishNavigationArrival(
   if (failure) {
     emit({ outcome: "cancel", reason: failure, ...completion });
     current.excerpt?.onUnavailable?.(token);
+    current.history?.onUnavailable?.(token);
     return "cancel";
   }
-  onComplete?.(
-    completion,
-    current.locatorPlacement?.commit ?? current.recordJump,
-  );
+  onComplete?.(completion, current.recordJump);
   emit({ outcome: "complete", ...completion });
   return "complete";
 }
@@ -307,15 +318,20 @@ export function reportResolvedTurn(
 // A document that failed to load never arrives. Another document's intent
 // stays pending. A token limits this to the intent that requested the
 // failure, so a newer move to the same document is left alone.
-export function cancelNavigationLoad(href: string, token?: number): boolean {
+export function cancelNavigationLoad(
+  href: string,
+  token?: number,
+  reason: NavigationCancelReason = "failed-load",
+): boolean {
   const current = pending;
   if (!current || current.destination.path !== placePath(href)) return false;
   if (token !== undefined && current.token !== token) return false;
   intent = "address";
   target = null;
   pending = null;
-  emit({ outcome: "cancel", reason: "failed-load", ...described(current) });
+  emit({ outcome: "cancel", reason, ...described(current) });
   current.excerpt?.onUnavailable?.(current.token);
+  current.history?.onUnavailable?.(current.token);
   return true;
 }
 
