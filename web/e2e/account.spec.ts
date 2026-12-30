@@ -1,6 +1,6 @@
 import path from "node:path";
 import { test as base, expect } from "@playwright/test";
-import { bookshelfResume } from "./reader-book";
+import { bookshelfBook, resumeBook } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 const test = base.extend<{ server: TestServer }>({
@@ -58,7 +58,7 @@ for (const width of [390, 1280]) {
         .setInputFiles(
           path.resolve(import.meta.dirname, "../../testdata/books/reader.epub"),
         );
-      await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+      await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
       await expect(page.locator("article#tomeshelf-content")).toBeVisible();
       await expect(button).toBeVisible();
       await button.focus();
@@ -303,7 +303,7 @@ test("switching members on one page keeps reading state personal", async ({
   };
   await switchTo("admin", "alice");
   await importBook();
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(article).toBeVisible();
   await openSettings();
   await settings.getByRole("radio", { name: "Scroll" }).check();

@@ -7,7 +7,7 @@ import {
 } from "@playwright/test";
 import { controlContrast, expectQuietControl } from "./control-contrast";
 import {
-  bookshelfResume,
+  bookshelfBook,
   expectToolbarFit,
   failDocument,
   holdIdentity,
@@ -15,6 +15,7 @@ import {
   positionHref,
   positionPuts,
   restoreDocument,
+  resumeBook,
   saveSettings,
 } from "./reader-book";
 import { startServer, type TestServer } from "./server";
@@ -69,7 +70,7 @@ async function openBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, book.file));
   await expect(page.getByRole("status")).toHaveText(`Imported ${book.title}.`);
-  await bookshelfResume(page, new RegExp(book.title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(book.title)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText(book.text);
   const id = new URL(page.url()).pathname.split("/")[2];
@@ -174,7 +175,7 @@ test("a book with a translated title opens in the reader", async ({ page }) => {
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "translated-title.epub"));
   await expect(page.getByRole("status")).toContainText("Imported");
-  await bookshelfResume(page, /A Hand-Made Reading Book/).click();
+  await resumeBook(page, bookshelfBook(page, /A Hand-Made Reading Book/));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   const manifest = await page.request.get(
     new URL(page.url()).pathname
@@ -211,7 +212,7 @@ test("unknown books and documents show not found", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText(
     "Imported A Book With No Reading Order.",
   );
-  await bookshelfResume(page, /A Book With No Reading Order/).click();
+  await resumeBook(page, bookshelfBook(page, /A Book With No Reading Order/));
   await expectNotFound(page);
 });
 
@@ -1104,7 +1105,7 @@ test("leaving immersive reading resets it when the bookshelf reopens a book", as
   await page.goBack();
   await expect(page.getByLabel("Import an EPUB")).toBeVisible();
   await expect(page.getByRole("banner")).toBeVisible();
-  await bookshelfResume(page, new RegExp(title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(title)));
   await expect(enter).toBeVisible();
 });
 

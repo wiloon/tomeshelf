@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
-import { bookshelfResume, holdIdentity } from "./reader-book";
+import { bookshelfBook, holdIdentity, resumeBook } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // The clicked character and the reading mark (ADR-0005 Clicked character,
@@ -68,7 +68,7 @@ async function openBook(
     .getByLabel("Import an EPUB")
     .setInputFiles(path.join(books, "clicked-line.epub"));
   await expect(page.getByRole("status")).toHaveText(`Imported ${title}.`);
-  await bookshelfResume(page, new RegExp(title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(title)));
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\/1$/);
   await expect(article(page)).toContainText("Clicked Lines");
   return new URL(page.url()).pathname.split("/")[2];

@@ -245,10 +245,6 @@ test("keyboard focus reveals actions and outlines the book in the accent colour"
   expect(outline.style).not.toBe("none");
   expect(outline.color).toBe(outline.accent);
   await page.keyboard.press("Tab");
-  await expect(
-    entry(page).getByRole("link", { name: "Resume", exact: true }),
-  ).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(menuButton(page)).toBeFocused();
   await expect(menuButton(page)).toHaveCSS("opacity", "1");
 });

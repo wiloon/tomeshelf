@@ -6,7 +6,7 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
-import { bookshelfResume } from "./reader-book";
+import { bookshelfBook, resumeBook } from "./reader-book";
 import { startServer, type TestServer } from "./server";
 
 // Each attempt gets its own server, so the library starts empty.
@@ -163,8 +163,8 @@ test("Library removal confirms membership changes and preserves the catalog", as
   await signedIn(page);
   await importTimeMachine(page);
   const id = await entry(page)
-    .getByRole("link", { name: "Resume", exact: true })
-    .evaluate((a: HTMLAnchorElement) => /\/books\/([^/]+)\//.exec(a.href)?.[1]);
+    .getByRole("link", { name: title })
+    .evaluate((a: HTMLAnchorElement) => new URL(a.href).pathname.split("/")[2]);
   const endpoint = `**/api/bookshelf/${id}`;
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.route(endpoint, (route) =>
@@ -212,8 +212,8 @@ test("a book the server no longer has leaves the library", async ({ page }) => {
   await signedIn(page);
   await importTimeMachine(page);
   const id = await entry(page)
-    .getByRole("link", { name: "Resume", exact: true })
-    .evaluate((a: HTMLAnchorElement) => /\/books\/([^/]+)\//.exec(a.href)?.[1]);
+    .getByRole("link", { name: title })
+    .evaluate((a: HTMLAnchorElement) => new URL(a.href).pathname.split("/")[2]);
   const gone = await page.request.delete(`/api/library/books/${id}`);
   expect(gone.status()).toBe(204);
 
@@ -247,7 +247,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   const article = page.locator("article#tomeshelf-content");
 
   await importFile(a);
-  await bookshelfResume(page, new RegExp(a.title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(a.title)));
   await expect(article).toContainText("CHAPTER I.");
   const idA = new URL(page.url()).pathname.split("/")[2];
   await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
@@ -266,7 +266,7 @@ test("a book imported after another was deleted never shows the deleted book's t
   await expect(item(a.title)).toHaveCount(0);
 
   await importFile(b);
-  await bookshelfResume(page, new RegExp(b.title)).click();
+  await resumeBook(page, bookshelfBook(page, new RegExp(b.title)));
   await expect(article).toContainText("Document One");
   await expect(article).not.toContainText("CHAPTER I.");
   const idB = new URL(page.url()).pathname.split("/")[2];
@@ -285,7 +285,7 @@ test("removing from My Bookshelf keeps catalog discovery, progress and resume", 
     await expect(page.getByRole("status")).toHaveText(`Imported ${bookTitle}.`);
   };
   await importBook();
-  await bookshelfResume(page, bookTitle).click();
+  await resumeBook(page, bookshelfBook(page, bookTitle));
   await expect(page).toHaveURL(/\/read\/1$/);
   const id = new URL(page.url()).pathname.split("/")[2];
   const saved = page.waitForResponse(
@@ -410,10 +410,11 @@ for (const status of [204, 404]) {
     await page
       .getByLabel("Import an EPUB")
       .setInputFiles(path.join(books, "reader.epub"));
-    const book = bookshelfResume(page, bookTitle);
-    const resume = await book.getAttribute("href");
+    const book = bookshelfBook(page, bookTitle);
+    const details = await book.getAttribute("href");
+    const resume = `${details}/read`;
     const article = page.locator("article#tomeshelf-content");
-    await book.click();
+    await resumeBook(page, book);
     await expect(article).toContainText("Document One");
     const first = page.url();
     await page.getByRole("button", { name: "Settings" }).click();
@@ -469,7 +470,7 @@ for (const status of [204, 404]) {
     } else {
       await expect(entry(page, bookTitle)).toHaveCount(0);
     }
-    for (const url of [first, second, resume ?? ""]) {
+    for (const url of [first, second, resume]) {
       // Popstate exercises the router within the same document.
       await page.evaluate((address) => {
         history.pushState(null, "", address);
