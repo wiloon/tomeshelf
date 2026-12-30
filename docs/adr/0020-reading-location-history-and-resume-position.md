@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0023
 ---
 
 # Reading locations distinguish resume position, temporary navigation, history and bookmarks
