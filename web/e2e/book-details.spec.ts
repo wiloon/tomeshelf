@@ -259,9 +259,8 @@ test("Location history refreshes after a queued reader move finishes saving", as
   await expect(article(page)).toHaveCount(0);
   await expect(page.getByText("No locations yet.")).toBeVisible();
   held.release();
-  await expect(
-    page.getByRole("button", { name: /Document 1 · .*Page turn/ }),
-  ).toBeVisible();
+  const row = page.getByRole("button", { name: /\bDocument 1\b/ });
+  await expect(row.getByText("Page turn", { exact: true })).toBeVisible();
 });
 
 const collections = [
