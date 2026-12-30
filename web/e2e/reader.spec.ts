@@ -1103,6 +1103,7 @@ test("leaving immersive reading resets it when the bookshelf reopens a book", as
   });
   await enter.click();
   await page.goBack();
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(page.getByLabel("Import an EPUB")).toBeVisible();
   await expect(page.getByRole("banner")).toBeVisible();
   await resumeBook(page, bookshelfBook(page, new RegExp(title)));
