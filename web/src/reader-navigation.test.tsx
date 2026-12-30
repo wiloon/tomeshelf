@@ -1184,6 +1184,10 @@ async function openHistoryPage() {
   await screen.findByRole("heading", { name: "Location history" });
 }
 
+function openHistorySettings() {
+  fireEvent.click(screen.getByText("History settings"));
+}
+
 async function chooseHistory(name: RegExp) {
   await openHistoryPage();
   fireEvent.click(await screen.findByRole("button", { name }));
@@ -1200,7 +1204,7 @@ test("an older server leaves reading and history usable without bookmark control
   expect(screen.queryByRole("button", { name: "Location history" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "Location history" })).toBeNull();
   await openHistoryPage();
-  await screen.findByRole("button", { name: /One ·/ });
+  await screen.findByRole("button", { name: /^One\b/ });
   expect(screen.queryByRole("button", { name: "Save bookmark" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Bookmarks" })).toBeNull();
   expect(
@@ -1386,11 +1390,11 @@ test("restoring a standalone history row preserves recorded moves", async () => 
   await screen.findByText("Document Three");
   await waitFor(() => expect(entries).toHaveLength(2));
   const recorded = entries.slice();
-  await chooseHistory(/Two ·/);
+  await chooseHistory(/^Two\b/);
   await screen.findByText("Document Two");
   expect(entries).toEqual(recorded);
   await act(() => appRouter.history.back());
-  await screen.findByRole("button", { name: /Three ·/ });
+  await screen.findByRole("button", { name: /^Three\b/ });
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
   expect(entries).toEqual(recorded);
 });
@@ -1413,6 +1417,7 @@ test("location history without retention account evidence cannot be edited", asy
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
   await openHistoryPage();
+  openHistorySettings();
   await screen.findByText("Could not load the history limit.");
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Two/ })).toBeEnabled();
@@ -1422,6 +1427,10 @@ test("a saved history limit validates input, handles errors, and refreshes rows"
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
   await openHistoryPage();
+  const settings = screen.getByText("History settings");
+  expect(settings.closest("details")).not.toHaveAttribute("open");
+  openHistorySettings();
+  expect(settings.closest("details")).toHaveAttribute("open");
   const input = await screen.findByRole("spinbutton", {
     name: "History limit",
   });
@@ -1481,6 +1490,7 @@ test.each(["account", "book"])(
       });
     open("scroll", 1, []);
     await openHistoryPage();
+    openHistorySettings();
     fireEvent.change(
       await screen.findByRole("spinbutton", { name: "History limit" }),
       {
@@ -1491,6 +1501,7 @@ test.each(["account", "book"])(
     fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
     await screen.findByText("Saving history limit…");
     await changeCollectionScope(changed, "history");
+    openHistorySettings();
     expect(
       await screen.findByRole("spinbutton", { name: "History limit" }),
     ).toHaveValue(42);
@@ -1537,9 +1548,11 @@ test.each(["account", "book"])(
     open("scroll", 1, [{ href: "two", progression: 0 }]);
     await screen.findByText("Document One");
     await openHistoryPage();
+    openHistorySettings();
     await screen.findByText("Loading location history…");
     await screen.findByText("Loading history limit…");
     await changeCollectionScope(scope, "history");
+    openHistorySettings();
     await act(async () => release());
     await screen.findByText("No locations yet.");
     expect(
@@ -1560,7 +1573,7 @@ test("direct entry on the history page waits for resume lookup before placing a 
     { href: "two", progression: 0 },
   ]);
   mountApp(true);
-  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Two\b/ }));
   await screen.findByText("Loading…");
   expect(screen.queryByText("Document Two")).toBeNull();
   expect(window.location.pathname).toBe(read(2));
@@ -1585,7 +1598,7 @@ test("direct entry with confirmed absent resume starts ordinary reading", async 
     { href: "two", progression: 0 },
   ]);
   mountApp();
-  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Two\b/ }));
   await screen.findByText("Document Two");
   expect(screen.queryByText("Temporary navigation")).toBeNull();
   expect(
@@ -1610,14 +1623,14 @@ test("direct entry with failed resume lookup returns to the history page with fe
   window.history.replaceState(null, "", `/books/${book}/history`);
   installFetch("scroll", [{ href: "two", progression: 0 }]);
   mountApp();
-  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Two\b/ }));
   await waitFor(() =>
     expect(window.location.pathname).toBe(`/books/${book}/history`),
   );
   await screen.findByText("Could not open that location.");
   expect(window.history.state?.historyUnavailable).toBeFalsy();
   positionResponse = () => new Response(null, { status: 404 });
-  await expectForwardStaysOnHistory(/Two ·/);
+  await expectForwardStaysOnHistory(/^Two\b/);
   expect(
     vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method),
   ).toEqual([]);
@@ -1628,12 +1641,12 @@ test("a failed history row open returns to the original history entry so Forward
   await screen.findByText("Document One");
   await openHistoryPage();
   failedDocuments.add("/text/two.xhtml");
-  fireEvent.click(await screen.findByRole("button", { name: /Two ·/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Two\b/ }));
   await screen.findByText("Could not open that location.");
   expect(window.history.state?.historyUnavailable).toBeFalsy();
   expect(window.location.pathname).toBe(`/books/${book}/history`);
   failedDocuments.delete("/text/two.xhtml");
-  await expectForwardStaysOnHistory(/Two ·/);
+  await expectForwardStaysOnHistory(/^Two\b/);
   await act(() => appRouter.history.back());
   await waitFor(() => expect(window.location.pathname).toBe(read(1)));
   await screen.findByText("Document One");
@@ -1679,12 +1692,12 @@ test("direct entry on the history page shows a manifest failure with retry and u
   mountApp();
   await screen.findByText("Could not load book details.");
   expect(
-    screen.getByRole("button", { name: /Unavailable document ·/ }),
+    screen.getByRole("button", { name: /^Unavailable document\b/ }),
   ).toBeDisabled();
 
   failManifest = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry book details" }));
-  const row = await screen.findByRole("button", { name: /Two ·/ });
+  const row = await screen.findByRole("button", { name: /^Two\b/ });
   expect(row).toBeEnabled();
   expect(
     screen.queryByText("Could not load book details."),
