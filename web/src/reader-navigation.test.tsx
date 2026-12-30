@@ -341,22 +341,9 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
       },
     ],
   });
-  const highlights = new Map<string, Set<Range>>();
-  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
-  vi.stubGlobal(
-    "Highlight",
-    class extends Set<Range> {
-      constructor(...ranges: Range[]) {
-        super(ranges);
-      }
-    },
+  const { highlights, scroll } = stubExcerptGeometry(
+    (range) => new DOMRect(0, range.startOffset === 9 ? 120 : 0, 10, 16),
   );
-  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(function (
-    this: Range,
-  ) {
-    return new DOMRect(0, this.startOffset === 9 ? 120 : 0, 10, 16);
-  });
-  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 
   window.history.replaceState(null, "", `/books/${book}/excerpts`);
   mountApp(true);
@@ -380,7 +367,9 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
   expect(window.location.pathname).toBe(read(2));
 });
 
-function stubExcerptGeometry() {
+function stubExcerptGeometry(
+  rectForRange: (range: Range) => DOMRect = () => new DOMRect(0, 10, 10, 16),
+) {
   const highlights = new Map<string, Set<Range>>();
   vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
   vi.stubGlobal(
@@ -391,10 +380,13 @@ function stubExcerptGeometry() {
       }
     },
   );
-  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, 10, 10, 16),
-  );
-  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(function (
+    this: Range,
+  ) {
+    return rectForRange(this);
+  });
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  return { highlights, scroll };
 }
 
 test("records jump-departure and jump-arrival from the reader Excerpts link", async () => {
@@ -632,6 +624,7 @@ test("records jump-arrival alone without a valid scoped departure", async () => 
 test("writes no history when an excerpt jump fails or is cancelled while loading", async () => {
   stubExcerptGeometry();
   const recorded: TestHistory = [];
+  const seen = reports();
   installFetch("scroll", recorded, {
     position: Promise.resolve(
       Response.json({
@@ -655,11 +648,11 @@ test("writes no history when an excerpt jump fails or is cancelled while loading
       },
       {
         id: 2,
-        href: "text/two.xhtml",
-        text: "Two",
+        href: "text/three.xhtml",
+        text: "Three",
         range: {
           start: { block: 1, offset: 9 },
-          end: { block: 1, offset: 12 },
+          end: { block: 1, offset: 14 },
         },
       },
     ],
@@ -676,18 +669,29 @@ test("writes no history when an excerpt jump fails or is cancelled while loading
   await screen.findByText("Could not reopen the excerpt.");
   expect(recorded).toEqual([]);
 
-  holdPath = "/text/two.xhtml";
+  seen.length = 0;
+  holdPath = "/text/three.xhtml";
   const retryButtons = await screen.findAllByRole("button", {
     name: "Go to passage",
   });
   fireEvent.click(retryButtons[1]);
   await screen.findByText("Loading…");
+  await waitFor(() => expect(releaseHeld).not.toBeNull());
+  const release = releaseHeld;
+  if (!release) throw new Error("Expected held document request");
   await act(async () => {
     appRouter.history.back();
   });
   await screen.findByRole("heading", { name: "Excerpts" });
-  releaseHeld?.();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(seen).toContainEqual(
+    expect.objectContaining({
+      source: "excerpt",
+      outcome: "cancel",
+    }),
+  );
+  await act(async () => {
+    release();
+  });
   expect(recorded).toEqual([]);
 });
 
