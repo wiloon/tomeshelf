@@ -67,15 +67,11 @@ export type ExcerptTarget = Pick<ReadingExcerpt, "range" | "text"> & {
 
 export type HistoryTarget = {
   account: string;
-  bookId: string;
-  writeOrder: number;
-  directEntry: boolean;
   onUnavailable?: (token: number) => void;
 };
 
 export type LocatorMove = {
   valid: () => boolean;
-  commit?: (locator: Locator) => void;
 };
 
 type Pending = NavigationCompletion & {
@@ -257,12 +253,6 @@ export function pendingNavigationHistory(
   return pending?.token === token ? pending.history : undefined;
 }
 
-export function clearTraversalIntent(path: string): void {
-  if (pending?.source === "traversal" && pending.destination.path === path) {
-    pending = null;
-  }
-}
-
 // Where the pending move opens this document. A fragment is placed on its
 // own. Nothing pending leaves placement to the caller. Does not consume it,
 // so cancelling the move discards the placement with it.
@@ -308,10 +298,7 @@ export function finishNavigationArrival(
     current.history?.onUnavailable?.(token);
     return "cancel";
   }
-  onComplete?.(
-    completion,
-    current.locatorPlacement?.commit ?? current.recordJump,
-  );
+  onComplete?.(completion, current.recordJump);
   emit({ outcome: "complete", ...completion });
   return "complete";
 }

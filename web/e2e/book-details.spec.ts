@@ -1,6 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import type { Manifest } from "../src/navigator";
-import { article, bookshelfResume, openBook, test } from "./reader-book";
+import {
+  article,
+  bookshelfResume,
+  openBook,
+  openBookDetails,
+  openHistoryFromBookshelf,
+  test,
+} from "./reader-book";
 
 const title = "A Hand-Made Reading Book";
 const other = { username: "other", password: "fixture password" };
@@ -177,15 +184,7 @@ test("details refresh after a departing save and show the durable resume positio
     expect
       .poll(() => article(page).evaluate((el) => el.scrollLeft))
       .toBeGreaterThan(0);
-  const openDetails = async () => {
-    await shelf.click();
-    await page
-      .getByRole("list", { name: "All books" })
-      .getByRole("link", { name: new RegExp(title) })
-      .click();
-    await expect(page).toHaveURL(details);
-  };
-  await openDetails();
+  await openBookDetails(page, id);
   await expect(main.getByText("No saved reading position.")).toBeVisible();
   await main.getByRole("link", { name: "Resume", exact: true }).click();
   await expect(article(page)).toContainText("Document One");
@@ -198,7 +197,7 @@ test("details refresh after a departing save and show the durable resume positio
     await route.continue();
   });
   await order.getByRole("button", { name: "Next" }).click();
-  await openDetails();
+  await openBookDetails(page, id);
   await expect(main.getByText("No saved reading position.")).toBeVisible();
   const savedResponse = page.waitForResponse(
     (res) => res.url().endsWith(position) && res.request().method() === "PUT",
@@ -217,7 +216,7 @@ test("details refresh after a departing save and show the durable resume positio
   await expect(
     page.getByRole("button", { name: "Return to reading position" }),
   ).toBeVisible();
-  await openDetails();
+  await openBookDetails(page, id);
   await expect(main.getByText(summary, { exact: true })).toBeVisible();
   for (const [name, path] of collections) {
     await main.getByRole("link", { name, exact: true }).click();
@@ -234,6 +233,34 @@ test("details refresh after a departing save and show the durable resume positio
   await bookshelfResume(page, title).click();
   await expectRestored();
   expect(await readPosition()).toEqual(saved);
+});
+
+test("Location history refreshes after a queued reader move finishes saving", async ({
+  page,
+}) => {
+  const id = await openBook(page);
+  const history = `/books/${id}/history`;
+  const held = deferred();
+  await page.route(`**/api${history}`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await held.promise;
+    await route.continue();
+  });
+  const append = page.waitForRequest(
+    (req) => req.url().endsWith(`/api${history}`) && req.method() === "POST",
+  );
+  await page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByRole("button", { name: "Next" })
+    .click();
+  await append;
+  await openHistoryFromBookshelf(page, id);
+  await expect(article(page)).toHaveCount(0);
+  await expect(page.getByText("No locations yet.")).toBeVisible();
+  held.release();
+  await expect(
+    page.getByRole("button", { name: /Document 1 · .*Page turn/ }),
+  ).toBeVisible();
 });
 
 const collections = [
