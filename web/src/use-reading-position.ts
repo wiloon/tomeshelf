@@ -7,7 +7,7 @@ import {
 } from "react";
 import { useIdentity } from "./auth";
 import type { BeginLocate } from "./extension-locate";
-import type { HistorySource } from "./history-queue";
+import { type HistorySource, recordHistoryJump } from "./history-queue";
 import {
   initialLocation,
   type LocationAction,
@@ -296,9 +296,7 @@ export function useReadingPosition({
         : currentView.current;
     if (!departure) return;
     return (arrival: Locator) => {
-      if (sameLocation(departure, arrival)) return;
-      writer(departure, "jump-departure");
-      writer(arrival, "jump-arrival");
+      recordHistoryJump(writer, departure, arrival);
     };
   }, [capture, history]);
 

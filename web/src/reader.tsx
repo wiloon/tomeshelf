@@ -23,6 +23,7 @@ import { createPortal, flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
 import { manifestQuery } from "./book-queries";
+import { createExcerptDeparture } from "./excerpts-page";
 import { attachReaderExtensions } from "./extension-bridge";
 import type { BeginLocate } from "./extension-locate";
 import {
@@ -1525,7 +1526,23 @@ function BookReader() {
       address={routerHref}
       href={showDocument ? href : undefined}
       onLeave={(event) => {
-        if (isPlainClick(event)) flushNavigation();
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        flushNavigation();
+        const departure = getDeparture();
+        const locator =
+          showDocument &&
+          departure.address === window.location.href &&
+          departure.locator
+            ? captureViewing()
+            : null;
+        void navigate({
+          to: "/books/$id/excerpts",
+          params: { id },
+          state: locator
+            ? { excerptDeparture: createExcerptDeparture(account, id, locator) }
+            : undefined,
+        });
       }}
     />
   );

@@ -59,6 +59,7 @@ vi.mock("./spread-layout", () => {
 
 import { App } from "./app";
 import type { ReadingExcerpt } from "./excerpts-api";
+import { createExcerptDeparture } from "./excerpts-page";
 import {
   type NavigationReport,
   setNavigationIntent,
@@ -143,7 +144,12 @@ if (!HTMLDialogElement.prototype.showModal) {
 const stops: Array<() => void> = [];
 let closeMounted: (() => void) | null = null;
 let failManifest = false;
-type TestHistory = { href: string; progression: number; writeOrder?: number }[];
+type TestHistory = {
+  href: string;
+  progression: number;
+  source?: string;
+  writeOrder?: number;
+}[];
 let appRouter: ReturnType<typeof createAppRouter>;
 let historyOwner = "reader";
 let bookmarkAPI:
@@ -246,10 +252,11 @@ function installFetch(
         );
       }
       if (url === `/api/books/${book}/history` && method === "POST") {
-        const { href, locations } = JSON.parse(String(init?.body));
+        const body = JSON.parse(String(init?.body));
         history?.push({
-          href: href.split("/").at(-1).replace(".xhtml", ""),
-          progression: locations.progression,
+          href: body.href.split("/").at(-1).replace(".xhtml", ""),
+          progression: body.locations.progression,
+          source: body.source,
         });
         return new Response(null, { status: 204 });
       }
@@ -262,7 +269,7 @@ function installFetch(
         if (method === "PUT") return new Response(null, { status: 204 });
         return (
           positionResponse?.() ??
-          source?.position ??
+          source?.position.then((response) => response.clone()) ??
           new Response(null, { status: 404 })
         );
       }
@@ -334,22 +341,9 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
       },
     ],
   });
-  const highlights = new Map<string, Set<Range>>();
-  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
-  vi.stubGlobal(
-    "Highlight",
-    class extends Set<Range> {
-      constructor(...ranges: Range[]) {
-        super(ranges);
-      }
-    },
+  const { highlights, scroll } = stubExcerptGeometry(
+    (range) => new DOMRect(0, range.startOffset === 9 ? 120 : 0, 10, 16),
   );
-  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(function (
-    this: Range,
-  ) {
-    return new DOMRect(0, this.startOffset === 9 ? 120 : 0, 10, 16);
-  });
-  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 
   window.history.replaceState(null, "", `/books/${book}/excerpts`);
   mountApp(true);
@@ -371,6 +365,385 @@ test("opens an exact excerpt source in Strict Mode after the resume lookup", asy
   });
   expect(scroll).toHaveBeenLastCalledWith({ top: 120, behavior: "instant" });
   expect(window.location.pathname).toBe(read(2));
+});
+
+function stubExcerptGeometry(
+  rectForRange: (range: Range) => DOMRect = () => new DOMRect(0, 10, 10, 16),
+) {
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  vi.stubGlobal(
+    "Highlight",
+    class extends Set<Range> {
+      constructor(...ranges: Range[]) {
+        super(ranges);
+      }
+    },
+  );
+  vi.spyOn(rangeProto, "getBoundingClientRect").mockImplementation(function (
+    this: Range,
+  ) {
+    return rectForRange(this);
+  });
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  return { highlights, scroll };
+}
+
+test("records jump-departure and jump-arrival from the reader Excerpts link", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "one", progression: 1, source: "jump-departure" },
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("captures settled departure from the reader Excerpts link while position is pending", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  let releasePosition!: (response: Response) => void;
+  const position = new Promise<Response>((resolve) => {
+    releasePosition = resolve;
+  });
+  installFetch("scroll", recorded, {
+    position,
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  releasePosition(
+    Response.json({
+      href: "text/one.xhtml",
+      locations: {
+        progression: 0,
+        cssSelector: '[data-tomeshelf-block="1"]',
+        characterOffset: 0,
+      },
+    }),
+  );
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "one", progression: 1, source: "jump-departure" },
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("ignores excerpt departure copied from another tab's history state", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: { progression: 0 },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(
+    {
+      __TSR_key: "copied-tab",
+      key: "copied-tab",
+      excerptDeparture: {
+        tabId: "other-tab",
+        account: "reader",
+        bookId: book,
+        locator: {
+          href: "text/one.xhtml",
+          locations: {
+            progression: 0,
+            cssSelector: '[data-tomeshelf-block="1"]',
+            characterOffset: 0,
+          },
+        },
+      },
+    },
+    "",
+    `/books/${book}/excerpts`,
+  );
+  mountApp();
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("skips history for a known no-op excerpt jump from the reader", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/one.xhtml",
+        text: "Document One",
+        range: {
+          start: { block: 1, offset: 0 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  await screen.findByText("Temporary navigation");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(recorded).toEqual([]);
+});
+
+test("records jump-arrival alone without a valid scoped departure", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: { progression: 0 },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(
+    {
+      __TSR_key: "other-account",
+      key: "other-account",
+      excerptDeparture: createExcerptDeparture("other", book, {
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    },
+    "",
+    `/books/${book}/excerpts`,
+  );
+  mountApp();
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+});
+
+test("writes no history when an excerpt jump fails or is cancelled while loading", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  const seen = reports();
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/one.xhtml",
+        locations: {
+          progression: 0,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Wrong text",
+        range: {
+          start: { block: 1, offset: 0 },
+          end: { block: 1, offset: 10 },
+        },
+      },
+      {
+        id: 2,
+        href: "text/three.xhtml",
+        text: "Three",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 14 },
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  const buttons = await screen.findAllByRole("button", {
+    name: "Go to passage",
+  });
+  fireEvent.click(buttons[0]);
+  await screen.findByText("Could not reopen the excerpt.");
+  expect(recorded).toEqual([]);
+
+  seen.length = 0;
+  holdPath = "/text/three.xhtml";
+  const retryButtons = await screen.findAllByRole("button", {
+    name: "Go to passage",
+  });
+  fireEvent.click(retryButtons[1]);
+  await screen.findByText("Loading…");
+  await waitFor(() => expect(releaseHeld).not.toBeNull());
+  const release = releaseHeld;
+  if (!release) throw new Error("Expected held document request");
+  await act(async () => {
+    appRouter.history.back();
+  });
+  await screen.findByRole("heading", { name: "Excerpts" });
+  expect(seen).toContainEqual(
+    expect.objectContaining({
+      source: "excerpt",
+      outcome: "cancel",
+    }),
+  );
+  await act(async () => {
+    release();
+  });
+  expect(recorded).toEqual([]);
+});
+
+test("carries temporary viewing departure separately from protected resume", async () => {
+  stubExcerptGeometry();
+  const recorded: TestHistory = [];
+  installFetch("scroll", recorded, {
+    position: Promise.resolve(
+      Response.json({
+        href: "text/three.xhtml",
+        locations: {
+          progression: 1,
+          cssSelector: '[data-tomeshelf-block="1"]',
+          characterOffset: 0,
+        },
+      }),
+    ),
+    excerpts: [
+      {
+        id: 1,
+        href: "text/two.xhtml",
+        text: "Two",
+        range: {
+          start: { block: 1, offset: 9 },
+          end: { block: 1, offset: 12 },
+        },
+      },
+    ],
+  });
+
+  // Opening an earlier document enters temporary navigation without writing history.
+  window.history.replaceState(null, "", read(1));
+  mountApp();
+  await screen.findByText("Document One");
+  await screen.findByText("Temporary navigation");
+
+  fireEvent.click(screen.getByRole("link", { name: "Excerpts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to passage" }));
+  await screen.findByText("Temporary navigation");
+
+  await waitFor(() => {
+    expect(recorded).toEqual([
+      { href: "one", progression: 1, source: "jump-departure" },
+      { href: "two", progression: 1, source: "jump-arrival" },
+    ]);
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Return to reading position" }),
+  );
+  await screen.findByText("Document Three");
+  expect(window.location.pathname).toBe(read(3));
 });
 
 function order(name: "Previous" | "Next", role: "link" | "button" = "link") {
@@ -1273,6 +1646,9 @@ test("returning from Location history preserves later same-document fragment nav
   await openHistoryPage();
   await act(() => appRouter.history.back());
   await screen.findByText("Document One");
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(complete("traversal", read(1))),
+  );
   fireEvent.click(screen.getByRole("link", { name: "Jump local" }));
   await waitFor(() =>
     expect(seen.at(-1)).toEqual(

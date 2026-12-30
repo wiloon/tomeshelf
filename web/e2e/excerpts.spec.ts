@@ -191,6 +191,7 @@ async function seedExcerpt(
     },
   });
   expect(response.status()).toBe(201);
+  expect(await response.json()).toMatchObject({ created: true });
 }
 
 const excerptRow = (page: Page, text: string) =>
@@ -646,6 +647,256 @@ for (const layout of ["pages", "scroll"] as const) {
 
     await excerptsLink(page).click();
     await expect(excerptRow(page, excerptText)).toBeVisible();
+  });
+
+  test(`records excerpt jump history and preserves resume in ${layout}`, async ({
+    page,
+  }) => {
+    const { id, endpoint, resume, resumeOffset, readResume } =
+      await setupResumedReader(page, layout);
+    type HistoryRow = {
+      writeOrder: number;
+      source: string;
+      locator: {
+        href: string;
+        locations: {
+          progression: number;
+          cssSelector?: string;
+          characterOffset?: number;
+        };
+      };
+    };
+    const readHistory = async (): Promise<HistoryRow[]> => {
+      const response = await page.request.get(`/api/books/${id}/history`);
+      expect(response.ok()).toBe(true);
+      const rows: HistoryRow[] = await response.json();
+      return rows.sort((a, b) => a.writeOrder - b.writeOrder);
+    };
+
+    await seedExcerpt(page, endpoint, "one", "Document One", 12);
+    await seedExcerpt(page, endpoint, "two", "Document Two", 12);
+    await seedExcerpt(page, endpoint, "three", "Document Three", 14);
+    await seedExcerpt(page, endpoint, "one", "Wrong saved text", 11);
+
+    await expect
+      .poll(async () => (await readHistory()).length)
+      .toBeGreaterThan(0);
+    const initialHistory = await readHistory();
+
+    // Reader Excerpts link when departure already matches the last history
+    // entry coalesces jump-departure and appends jump-arrival.
+    await openExcerpt(page, "Document Two");
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => visibleHighlight(page)).toBe("Document Two");
+    await expect
+      .poll(async () => (await readHistory()).slice(initialHistory.length))
+      .toMatchObject([
+        {
+          source: "jump-arrival",
+          locator: {
+            href: "OEBPS/text/two.xhtml",
+            locations: {
+              cssSelector: '[data-tomeshelf-block="1"]',
+              characterOffset: 0,
+            },
+          },
+        },
+      ]);
+    expect(await readResume()).toEqual(resume);
+
+    // Temporary move inside the jumped document preserves resume.
+    const afterFirstJump = await readHistory();
+    if (layout === "pages") await page.keyboard.press("ArrowRight");
+    else await page.mouse.wheel(0, 1800);
+    await expect
+      .poll(async () => (await readHistory()).length)
+      .toBeGreaterThan(afterFirstJump.length);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    expect(await readResume()).toEqual(resume);
+
+    // Known no-op from a settled view that differs from the history tail writes
+    // nothing: a direct open of document 1 settles at block 1 without writing
+    // history while the persisted history tail stays in document 2.
+    const beforeNoOp = await readHistory();
+    expect(beforeNoOp.at(-1)?.locator.href).toBe("OEBPS/text/two.xhtml");
+    await page.goto(`/books/${id}/read/1`);
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect(article(page)).toContainText("Document One");
+    expect(await readHistory()).toEqual(beforeNoOp);
+    await openExcerpt(page, "Document One");
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => visibleHighlight(page)).toBe("Document One");
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    expect(await readHistory()).toEqual(beforeNoOp);
+    expect(await readResume()).toEqual(resume);
+
+    // Return to reading position restores resume without writing history.
+    await expectReturnToResume(page, resumeOffset);
+    expect(await readResume()).toEqual(resume);
+    const beforeDistinctJump = await readHistory();
+
+    // Reader Excerpts link from a departure distinct from the last history
+    // entry records jump-departure then jump-arrival in order.
+    await openExcerpt(page, "Document One");
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => visibleHighlight(page)).toBe("Document One");
+    await expect
+      .poll(async () => (await readHistory()).slice(beforeDistinctJump.length))
+      .toMatchObject([
+        {
+          source: "jump-departure",
+          locator: {
+            href: "OEBPS/text/one.xhtml",
+            locations: {
+              cssSelector: resume.locations.cssSelector,
+              characterOffset: resume.locations.characterOffset,
+            },
+          },
+        },
+        {
+          source: "jump-arrival",
+          locator: {
+            href: "OEBPS/text/one.xhtml",
+            locations: {
+              cssSelector: '[data-tomeshelf-block="1"]',
+              characterOffset: 0,
+            },
+          },
+        },
+      ]);
+    const afterDistinctJump = await readHistory();
+    expect(
+      afterDistinctJump[beforeDistinctJump.length].locator.locations
+        .progression,
+    ).toBeGreaterThan(0);
+    expect(
+      afterDistinctJump[beforeDistinctJump.length + 1].locator.locations
+        .progression,
+    ).toBeLessThan(resume.locations.progression);
+    expect(await readResume()).toEqual(resume);
+
+    // Failed placement writes nothing.
+    await openExcerpt(page, "Wrong saved text");
+    await expect(
+      page.getByText("Could not reopen the excerpt.", { exact: true }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(`/books/${id}/excerpts`);
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    expect(await readHistory()).toEqual(afterDistinctJump);
+
+    // Cancellation while loading writes nothing.
+    let captureDoc!: (route: Route) => void;
+    const heldDoc = new Promise<Route>((resolve) => {
+      captureDoc = resolve;
+    });
+    await page.route("**/package/OEBPS/text/three.xhtml", captureDoc, {
+      times: 1,
+    });
+    await openExcerpt(page, "Document Three");
+    const heldRoute = await heldDoc;
+    const docResponse = await heldRoute.fetch();
+    expect(docResponse.ok()).toBe(true);
+    await expect(page).toHaveURL(new RegExp(`/books/${id}/read/3$`));
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    const docRequest = heldRoute.request();
+    const docSettled = new Promise<void>((resolve) => {
+      const done = (req: typeof docRequest) => {
+        if (req !== docRequest) return;
+        page.off("requestfinished", done);
+        page.off("requestfailed", done);
+        resolve();
+      };
+      page.on("requestfinished", done);
+      page.on("requestfailed", done);
+    });
+    await page.goBack();
+    await expect(
+      page.getByRole("heading", { name: "Excerpts", exact: true }),
+    ).toBeVisible();
+    await heldRoute.fulfill({ response: docResponse }).catch(() => {});
+    await docSettled;
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    expect(await readHistory()).toEqual(afterDistinctJump);
+
+    // My Bookshelf entry has no known departure and records jump-arrival alone.
+    await page.getByRole("link", { name: "My Bookshelf" }).click();
+    await page
+      .getByRole("button", {
+        name: /More actions for A Hand-Made Reading Book/,
+      })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Excerpts", exact: true })
+      .click({ timeout: 3500 });
+    await expect(page).toHaveURL(`/books/${id}/excerpts`);
+    await openExcerpt(page, "Document Two");
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => visibleHighlight(page)).toBe("Document Two");
+    await expect
+      .poll(async () => (await readHistory()).slice(afterDistinctJump.length))
+      .toMatchObject([
+        {
+          source: "jump-arrival",
+          locator: {
+            href: "OEBPS/text/two.xhtml",
+            locations: {
+              cssSelector: '[data-tomeshelf-block="1"]',
+              characterOffset: 0,
+            },
+          },
+        },
+      ]);
+    expect(await readResume()).toEqual(resume);
+
+    // Move within the temporary view before promotion; only Continue reading
+    // here promotes that moved view to resume.
+    const beforePromoteMove = await readHistory();
+    if (layout === "pages") await page.keyboard.press("ArrowRight");
+    else await page.mouse.wheel(0, 1800);
+    await expect
+      .poll(async () => (await readHistory()).length)
+      .toBeGreaterThan(beforePromoteMove.length);
+    const movedView = (await readHistory()).at(-1)?.locator;
+    expect(movedView).toMatchObject({
+      href: "OEBPS/text/two.xhtml",
+    });
+    expect(movedView?.locations.progression).toBeGreaterThan(0);
+    expect(await readResume()).toEqual(resume);
+
+    await page
+      .getByRole("button", { name: "Continue reading here", exact: true })
+      .click();
+    await expect(
+      page.getByText("Temporary navigation", { exact: true }),
+    ).not.toBeVisible();
+    await expect.poll(readResume).toEqual(movedView);
   });
 }
 

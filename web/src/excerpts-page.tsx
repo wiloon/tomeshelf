@@ -13,16 +13,37 @@ import {
   excerptsQuery,
   type ReadingExcerpt,
 } from "./excerpts-api";
+import { recordHistoryJump } from "./history-queue";
 import { currentExcerptAccount, excerptAccount } from "./identity-api";
 import { isLatestNavigation, setNavigationIntent } from "./navigation-intent";
 import { bookTitle, sameHref } from "./navigator";
+import type { Locator } from "./position";
+import { readingTabId } from "./position-api";
+import { usePositionQueue } from "./position-queue";
+import { validLocator } from "./position-recovery";
 
 const route = getRouteApi("/books/$id/excerpts");
 const sourceUnavailable = "Could not reopen the excerpt.";
 
+export type ExcerptDeparture = {
+  tabId: string;
+  account: string;
+  bookId: string;
+  locator: Locator;
+};
+
+export function createExcerptDeparture(
+  account: string,
+  bookId: string,
+  locator: Locator,
+): ExcerptDeparture {
+  return { tabId: readingTabId(), account, bookId, locator };
+}
+
 declare module "@tanstack/react-router" {
   interface HistoryState {
     excerptUnavailable?: boolean;
+    excerptDeparture?: ExcerptDeparture;
   }
 }
 
@@ -65,9 +86,21 @@ function BookExcerpts({
 }) {
   const client = useQueryClient();
   const router = useRouter();
+  const { history } = usePositionQueue();
   const unavailable = useLocation({
     select: (location) => location.state.excerptUnavailable,
   });
+  const rawDeparture = useLocation({
+    select: (location) => location.state.excerptDeparture,
+  });
+  const departure =
+    rawDeparture &&
+    rawDeparture.tabId === readingTabId() &&
+    rawDeparture.account === account &&
+    rawDeparture.bookId === bookId &&
+    validLocator(rawDeparture.locator)
+      ? rawDeparture.locator
+      : undefined;
   const query = excerptsQuery(bookId, account);
   const excerpts = useQuery({ ...query, refetchOnMount: "always" });
   // An earlier response in the cache does not authorize this page entry.
@@ -97,6 +130,7 @@ function BookExcerpts({
       to: "/books/$id/read/$n",
       params,
     }).pathname;
+    const writer = history.writer(bookId);
     setNavigationIntent("move", target, {
       source: "excerpt",
       excerpt: {
@@ -114,10 +148,24 @@ function BookExcerpts({
               to: "/books/$id/excerpts",
               params: { id: bookId },
               replace: true,
-              state: { excerptUnavailable: true },
+              state: {
+                excerptUnavailable: true,
+                ...(departure && {
+                  excerptDeparture: createExcerptDeparture(
+                    account,
+                    bookId,
+                    departure,
+                  ),
+                }),
+              },
             });
           }),
       },
+      recordJump: writer
+        ? (arrival) => {
+            recordHistoryJump(writer, departure, arrival);
+          }
+        : undefined,
     });
     void router.navigate({
       to: "/books/$id/read/$n",
