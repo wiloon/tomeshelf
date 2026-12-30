@@ -1136,7 +1136,7 @@ async function changeCollectionScope(
   if (changed === "account") {
     historyOwner = "other";
     fireEvent(window, new Event("visibilitychange"));
-    await screen.findByRole("button", { name: "other", exact: true });
+    await screen.findByRole("button", { name: /^other$/ });
   } else {
     const dest =
       collection === "history"
