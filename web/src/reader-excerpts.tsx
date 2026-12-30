@@ -13,7 +13,12 @@ import { subscribeNavigationReports } from "./navigation-intent";
 import { contentId } from "./navigator";
 import { captureBlockRange } from "./position";
 
-type Feedback = { text: string; created?: boolean; retry?: boolean };
+type Feedback = {
+  text: string;
+  created?: boolean;
+  retry?: boolean;
+  durationMs?: number;
+};
 
 export function ReaderExcerpts({
   bookId,
@@ -73,7 +78,7 @@ export function ReaderExcerpts({
     if (!status || status.retry) return;
     const timer = window.setTimeout(
       () => setStatus((current) => (current === status ? null : current)),
-      3000,
+      status.durationMs ?? 4000,
     );
     return () => window.clearTimeout(timer);
   }, [status]);
@@ -105,6 +110,7 @@ export function ReaderExcerpts({
       setStatus({
         text: result.created === false ? "Already saved." : "Excerpt saved.",
         created: result.created,
+        durationMs: 3000,
       });
     } else {
       setStatus({
