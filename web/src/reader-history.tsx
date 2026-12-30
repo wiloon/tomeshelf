@@ -432,7 +432,12 @@ function BookHistory({
           {bookTitle(manifest.data)}
         </h3>
       )}
-      <HistoryLimit retention={retention} />
+      <details>
+        <summary className="w-fit cursor-pointer rounded px-2 py-1 text-sm hover:bg-(--page-rule) focus-visible:outline-2 focus-visible:outline-(--action-accent)">
+          History settings
+        </summary>
+        <HistoryLimit retention={retention} />
+      </details>
       {savedLimit && (
         <p role="status">
           {refreshing

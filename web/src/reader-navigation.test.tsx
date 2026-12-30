@@ -1184,6 +1184,10 @@ async function openHistoryPage() {
   await screen.findByRole("heading", { name: "Location history" });
 }
 
+function openHistorySettings() {
+  fireEvent.click(screen.getByText("History settings"));
+}
+
 async function chooseHistory(name: RegExp) {
   await openHistoryPage();
   fireEvent.click(await screen.findByRole("button", { name }));
@@ -1413,6 +1417,7 @@ test("location history without retention account evidence cannot be edited", asy
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
   await openHistoryPage();
+  openHistorySettings();
   await screen.findByText("Could not load the history limit.");
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Two/ })).toBeEnabled();
@@ -1422,6 +1427,10 @@ test("a saved history limit validates input, handles errors, and refreshes rows"
   open("scroll", 1, [{ href: "two", progression: 0 }]);
   await screen.findByText("Document One");
   await openHistoryPage();
+  const settings = screen.getByText("History settings");
+  expect(settings.closest("details")).not.toHaveAttribute("open");
+  openHistorySettings();
+  expect(settings.closest("details")).toHaveAttribute("open");
   const input = await screen.findByRole("spinbutton", {
     name: "History limit",
   });
@@ -1481,6 +1490,7 @@ test.each(["account", "book"])(
       });
     open("scroll", 1, []);
     await openHistoryPage();
+    openHistorySettings();
     fireEvent.change(
       await screen.findByRole("spinbutton", { name: "History limit" }),
       {
@@ -1491,6 +1501,7 @@ test.each(["account", "book"])(
     fireEvent.click(screen.getByRole("button", { name: "Confirm save" }));
     await screen.findByText("Saving history limit…");
     await changeCollectionScope(changed, "history");
+    openHistorySettings();
     expect(
       await screen.findByRole("spinbutton", { name: "History limit" }),
     ).toHaveValue(42);
@@ -1537,9 +1548,11 @@ test.each(["account", "book"])(
     open("scroll", 1, [{ href: "two", progression: 0 }]);
     await screen.findByText("Document One");
     await openHistoryPage();
+    openHistorySettings();
     await screen.findByText("Loading location history…");
     await screen.findByText("Loading history limit…");
     await changeCollectionScope(scope, "history");
+    openHistorySettings();
     await act(async () => release());
     await screen.findByText("No locations yet.");
     expect(
