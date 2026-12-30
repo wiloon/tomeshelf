@@ -1642,6 +1642,9 @@ test("returning from Location history preserves later same-document fragment nav
   await openHistoryPage();
   await act(() => appRouter.history.back());
   await screen.findByText("Document One");
+  await waitFor(() =>
+    expect(seen.at(-1)).toEqual(complete("traversal", read(1))),
+  );
   fireEvent.click(screen.getByRole("link", { name: "Jump local" }));
   await waitFor(() =>
     expect(seen.at(-1)).toEqual(
