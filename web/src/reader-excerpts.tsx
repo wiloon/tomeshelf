@@ -73,7 +73,7 @@ export function ReaderExcerpts({
     if (!status || status.retry) return;
     const timer = window.setTimeout(
       () => setStatus((current) => (current === status ? null : current)),
-      4000,
+      3000,
     );
     return () => window.clearTimeout(timer);
   }, [status]);
