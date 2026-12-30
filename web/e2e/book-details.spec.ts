@@ -362,32 +362,26 @@ test("bookmarks show collection states and isolate accounts", async ({
   await openBookmarks.click();
   await expect(page.getByText("Bookmarks are unavailable.")).toBeVisible();
 
-  for (const [name, , capability] of collections) {
-    await page.route(
-      "**/api/me",
-      async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          json: { ...(await response.json()), [capability]: false },
-        });
-      },
-      { times: 1 },
-    );
-    await page.goto(details);
-    for (const [label] of collections) {
-      await expect(
-        page.getByRole("link", { name: label, exact: true }),
-      ).toHaveCount(label === name ? 0 : 1);
-    }
-  }
+  let disabledCapability: (typeof collections)[number][2] = "privateBookmarks";
   await page.route("**/api/me", async (route) => {
+    const capability = disabledCapability;
     const response = await route.fetch();
     await route.fulfill({
       response,
-      json: { ...(await response.json()), privateBookmarks: false },
+      json: { ...(await response.json()), [capability]: false },
     });
   });
+  const collectionLinks = page
+    .getByRole("navigation", { name: "Saved material" })
+    .getByRole("link");
+  for (const [name, , capability] of collections) {
+    disabledCapability = capability;
+    await page.goto(details);
+    await expect(collectionLinks).toHaveText(
+      collections.map(([label]) => label).filter((label) => label !== name),
+    );
+  }
+  disabledCapability = "privateBookmarks";
   await page.goto(bookmarks);
   await expect(page.getByText("Bookmarks are unavailable.")).toBeVisible();
 });
