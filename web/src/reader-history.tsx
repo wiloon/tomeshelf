@@ -273,6 +273,12 @@ const sources: Record<HistorySource, string> = {
   "jump-arrival": "Jump arrival",
 };
 
+const documentProgress = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function HistoryPage() {
   const { id } = route.useParams();
   const router = useRouter();
@@ -366,8 +372,6 @@ function BookHistory({
   const refreshing = savedLimit && query.data == null && query.isFetching;
   const refreshFailed = savedLimit && query.data == null && !query.isFetching;
   const readingOrder = manifest.data?.readingOrder ?? [];
-
-  const label = (target: string) => documentLabel(readingOrder, target);
 
   function openRow(entry: Entry) {
     if (currentHistoryAccount(client) !== account || saving) return;
@@ -481,30 +485,36 @@ function BookHistory({
       {query.isSuccess && query.data?.length === 0 && <p>No locations yet.</p>}
       {feedback && <p role="status">{feedback}</p>}
       {bookmarkOwner && bookmarks.action?.kind === "save" && bookmarks.feedback}
-      <ol className="mt-3 flex flex-col gap-3">
+      <ol className="mt-3 divide-y divide-(--page-rule)">
         {query.data?.map((entry) => {
           const text = entry.locator.clicked?.text ?? entry.locator.text;
+          const quote = text?.highlight
+            ? `${text.before ?? ""}${text.highlight}${text.after ?? ""}`.trim()
+            : "";
+          const label = documentLabel(readingOrder, entry.locator.href);
           return (
-            <li key={entry.writeOrder}>
+            <li key={entry.writeOrder} className="flex items-start gap-2 py-2">
               <button
                 type="button"
                 disabled={saving || !manifest.data}
-                className="block w-full text-start wrap-anywhere underline"
+                className="min-w-0 flex-1 rounded px-2 py-2 text-start wrap-anywhere enabled:hover:bg-(--page-rule) focus-visible:outline-2 focus-visible:outline-(--action-accent) disabled:opacity-60"
                 onClick={() => openRow(entry)}
               >
-                {label(entry.locator.href)} ·{" "}
-                {Math.round(entry.locator.locations.progression * 100)}% ·{" "}
-                {sources[entry.source]}
-                <time className="block text-sm" dateTime={entry.acceptedAt}>
-                  {new Date(entry.acceptedAt).toLocaleString()}
-                </time>
-                {text?.highlight && (
-                  <span className="block text-sm">
-                    {text.before}
-                    {text.highlight}
-                    {text.after}
-                  </span>
-                )}
+                <span className="line-clamp-2 font-medium">
+                  {quote || label}
+                </span>{" "}
+                <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-(--reading-progress-label)">
+                  {quote && <span>{label}</span>}{" "}
+                  <span>
+                    {documentProgress.format(
+                      entry.locator.locations.progression,
+                    )}
+                  </span>{" "}
+                  <time dateTime={entry.acceptedAt}>
+                    {new Date(entry.acceptedAt).toLocaleString()}
+                  </time>{" "}
+                  <span>{sources[entry.source]}</span>
+                </span>
               </button>
               {bookmarkOwner && (
                 <button

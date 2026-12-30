@@ -197,6 +197,58 @@ test("location history skips an older provider and still saves resume", async ({
   expect(await historyEntries(page, id)).toEqual([]);
 });
 
+test("history prioritizes two lines of quote and precise document progress at both widths", async ({
+  page,
+}) => {
+  await setUp(page);
+  await importReader(page);
+  const link = bookshelfBook(page, /A Hand-Made Reading Book/);
+  const id = (await link.getAttribute("href"))?.split("/")[2] ?? "";
+  const quote = "A long quote from the book. ".repeat(16).trim();
+  for (const [index, locator] of [
+    { href: "OEBPS/text/one.xhtml", locations: { progression: 0.5912 } },
+    {
+      href: "OEBPS/text/two.xhtml",
+      locations: { progression: 0.5937 },
+      text: { highlight: quote },
+    },
+  ].entries()) {
+    const response = await page.request.post(`/api/books/${id}/history`, {
+      data: {
+        ...locator,
+        source: "scroll",
+        sequence: index + 1,
+        tabId: "fixture",
+      },
+    });
+    expect(response.status()).toBe(204);
+  }
+
+  await link.click();
+  await page
+    .getByRole("link", { name: "Location history", exact: true })
+    .click();
+  const rows = page.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  const preview = rows.first().getByText(quote, { exact: true });
+  await expect(rows.first()).toContainText("59.37%", { timeout: 2000 });
+  await expect(rows.first()).toContainText("Document 2");
+  await expect(rows.last()).toContainText("59.12%");
+  await expect(
+    rows.last().getByRole("button", { name: /^Document 1\b/ }),
+  ).toBeVisible();
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(preview).toHaveCSS("-webkit-line-clamp", "2");
+    expect(
+      await preview.evaluate((el) => el.scrollHeight > el.clientHeight),
+    ).toBe(true);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+  }
+});
+
 test("bookmarks retain marked locations after history pruning and across layouts", async ({
   page,
 }) => {
@@ -269,6 +321,7 @@ test("bookmarks retain marked locations after history pruning and across layouts
   expect(await readResume()).toEqual(resume);
 
   await expect(page.getByRole("listitem")).toHaveCount(2);
+  await page.getByText("History settings", { exact: true }).click();
   await page.getByRole("spinbutton", { name: "History limit" }).fill("1");
   await page.getByRole("button", { name: "Save limit" }).click();
   await page.getByRole("button", { name: "Confirm save" }).click();
@@ -412,7 +465,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
       : route.continue(),
   );
   await page.goto(`/books/${id}/history`);
-  await page.getByRole("button", { name: /Document 2 ·/ }).click();
+  await page.getByRole("button", { name: /^Document 2\b/ }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/history$`));
   await expect(page.getByText("Could not open that location.")).toBeVisible();
   expect(await historyEntries(page, id)).toEqual(beforeHistory);
@@ -420,14 +473,14 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await expectForwardStaysOnHistory(
     page,
     id,
-    page.getByRole("button", { name: /Document 2 ·/ }),
+    page.getByRole("button", { name: /^Document 2\b/ }),
   );
 
   // Failed placement (document fetch failure) returns with feedback.
   await page.route(`**/api/books/${id}/package/**two.xhtml`, (route) =>
     route.fulfill({ status: 500 }),
   );
-  await page.getByRole("button", { name: /Document 2 ·/ }).click();
+  await page.getByRole("button", { name: /^Document 2\b/ }).click();
   await expect(page).toHaveURL(new RegExp(`/books/${id}/history$`));
   await expect(page.getByText("Could not open that location.")).toBeVisible();
   expect(await historyEntries(page, id)).toEqual(beforeHistory);
@@ -435,12 +488,12 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   await expectForwardStaysOnHistory(
     page,
     id,
-    page.getByRole("button", { name: /Document 2 ·/ }),
+    page.getByRole("button", { name: /^Document 2\b/ }),
   );
 
   // Confirmed absent resume starts ordinary reading with exact placement.
   await page.goto(`/books/${id}/history`);
-  await page.getByRole("button", { name: /Document 2 ·/ }).click();
+  await page.getByRole("button", { name: /^Document 2\b/ }).click();
   await expect(article(page)).toContainText("Document Two");
   await expect(page.locator('[data-reading-mode="normal"]')).toBeVisible();
   await expect(page.getByText("Temporary navigation")).toBeHidden();
@@ -480,7 +533,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
     await lookupGate;
     await route.continue();
   });
-  await page.getByRole("button", { name: /Document 2 ·/ }).click();
+  await page.getByRole("button", { name: /^Document 2\b/ }).click();
   await expect(page.getByText("Loading…")).toBeVisible();
   await expect(article(page)).toHaveCount(0);
 
@@ -500,7 +553,7 @@ test("direct entry on Location history handles delayed, saved, absent, and faile
   expect(await (await page.request.get(position)).json()).toEqual(savedResume);
 
   await openHistoryFromBookshelf(page, id);
-  await page.getByRole("button", { name: /Document 2 ·/ }).click();
+  await page.getByRole("button", { name: /^Document 2\b/ }).click();
   await expect(article(page)).toContainText("Document Two");
   await expect(page.getByText("Temporary navigation")).toBeVisible();
   await page.getByRole("button", { name: "Continue reading here" }).click();
