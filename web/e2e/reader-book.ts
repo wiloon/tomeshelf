@@ -59,6 +59,23 @@ export function bookshelfResume(page: Page, title: string | RegExp) {
     .getByRole("link", { name: "Resume", exact: true });
 }
 
+export async function openBookDetails(page: Page, id: string) {
+  await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
+  await page
+    .getByRole("list", { name: "All books" })
+    .getByRole("link", { name: new RegExp(title) })
+    .click();
+  await expect(page).toHaveURL(`/books/${id}`);
+}
+
+export async function openHistoryFromBookshelf(page: Page, id: string) {
+  await openBookDetails(page, id);
+  await page
+    .getByRole("link", { name: "Location history", exact: true })
+    .click();
+  await expect(page).toHaveURL(`/books/${id}/history`);
+}
+
 export async function openBook(
   page: Page,
   book = { file: "reader.epub", title },

@@ -12,7 +12,6 @@ import {
   initialLocation,
   type LocationAction,
   type LocationState,
-  type ReadingLocation,
   sameLocation,
   transitionLocation,
 } from "./location-state";
@@ -42,7 +41,7 @@ function contentEl(): HTMLElement | null {
 
 export type NavigationKind = "restore" | "address" | "move";
 
-// Tracks and restores the reading position for the open book (ADR-0020).
+// Tracks and restores the reading position for the open book (ADR-0023).
 export function useReadingPosition({
   bookId,
   href,
@@ -52,10 +51,7 @@ export function useReadingPosition({
   loadSettled,
   durableResume,
   resumeFailed = false,
-  restoredLocation = null,
-  savedResume,
   compareToDocument,
-  onSettled,
 }: {
   bookId: string;
   href: string;
@@ -65,15 +61,10 @@ export function useReadingPosition({
   loadSettled: boolean;
   durableResume: Locator | null | undefined;
   resumeFailed?: boolean;
-  restoredLocation?: ReadingLocation | null;
-  savedResume?: Locator | null;
   compareToDocument?: (resume: string) => number | undefined;
-  onSettled?: (locator: Locator, moved: boolean) => void;
 }) {
   const queue = usePositionQueue();
   const { history } = queue;
-  const settled = useRef(onSettled);
-  settled.current = onSettled;
   const me = useIdentity();
   const user = useRef(me.data?.username);
   user.current = me.isSuccess ? me.data.username : undefined;
@@ -87,8 +78,6 @@ export function useReadingPosition({
   const initialization = useRef({
     durableResume,
     resumeFailed,
-    restoredLocation,
-    savedResume,
     loadSettled,
     compareToDocument,
     identityFailed: me.isError,
@@ -96,8 +85,6 @@ export function useReadingPosition({
   initialization.current = {
     durableResume,
     resumeFailed,
-    restoredLocation,
-    savedResume,
     loadSettled,
     compareToDocument,
     identityFailed: me.isError,
@@ -152,8 +139,7 @@ export function useReadingPosition({
   const scrollHistory = useRef<{
     timer: number;
     start: Locator | null;
-    record?: (locator: Locator, source: HistorySource) => void;
-    notify: typeof onSettled;
+    record: (locator: Locator, source: HistorySource) => void;
     end: Locator;
   } | null>(null);
   const settleScroll = useCallback(() => {
@@ -162,9 +148,7 @@ export function useReadingPosition({
     window.clearTimeout(gesture.timer);
     scrollHistory.current = null;
     if (!gesture.start || !sameLocation(gesture.start, gesture.end)) {
-      gesture.record?.(gesture.end, "scroll");
-      if (currentView.current && sameLocation(currentView.current, gesture.end))
-        gesture.notify?.(gesture.end, true);
+      gesture.record(gesture.end, "scroll");
     }
   }, []);
   const hrefRef = useRef(href);
@@ -259,23 +243,19 @@ export function useReadingPosition({
             gesture.end = locator;
             gesture.timer = window.setTimeout(settleScroll, 150);
           } else if (
-            (writer || settled.current) &&
+            writer &&
             (!previous || !sameLocation(previous, locator))
           ) {
             scrollHistory.current = {
               timer: window.setTimeout(settleScroll, 150),
               start: previous,
               record: writer,
-              notify: settled.current,
               end: locator,
             };
           }
         } else if (!previous || !sameLocation(previous, locator)) {
           settleScroll();
           writer?.(locator, source);
-          settled.current?.(locator, true);
-        } else if (source === "page-turn") {
-          settled.current?.(locator, true);
         }
       }
       if (source && source !== "click" && layoutRef.current === "pages") {
@@ -307,24 +287,20 @@ export function useReadingPosition({
     return capture();
   }, [capture]);
 
-  const captureJump = useCallback(
-    (onDistinct?: (locator: Locator) => void) => {
-      const writer = history.writer(bookIdRef.current);
-      if (!writer && !onDistinct) return;
-      const departure =
-        address.current === window.location.href
-          ? capture()
-          : currentView.current;
-      if (!departure) return;
-      return (arrival: Locator) => {
-        if (sameLocation(departure, arrival)) return;
-        writer?.(departure, "jump-departure");
-        writer?.(arrival, "jump-arrival");
-        onDistinct?.(arrival);
-      };
-    },
-    [capture, history],
-  );
+  const captureJump = useCallback(() => {
+    const writer = history.writer(bookIdRef.current);
+    if (!writer) return;
+    const departure =
+      address.current === window.location.href
+        ? capture()
+        : currentView.current;
+    if (!departure) return;
+    return (arrival: Locator) => {
+      if (sameLocation(departure, arrival)) return;
+      writer(departure, "jump-departure");
+      writer(arrival, "jump-arrival");
+    };
+  }, [capture, history]);
 
   const getLocation = useCallback(() => location.current, []);
   const getDeparture = useCallback(
@@ -388,7 +364,6 @@ export function useReadingPosition({
             markProgrammatic();
             navigateLocation({ kind: "success", token, locator });
             recordJump?.(locator);
-            settled.current?.(locator, true);
             return;
           }
         } else if (outcome === "cancel") {
@@ -484,16 +459,14 @@ export function useReadingPosition({
       return;
 
     if (recovery.current && !user.current && !options.identityFailed) return;
-    const recovered =
-      options.restoredLocation ??
-      (user.current
-        ? recoveryLocation(
-            recovery.current,
-            user.current,
-            address.current,
-            viewing.href,
-          )
-        : null);
+    const recovered = user.current
+      ? recoveryLocation(
+          recovery.current,
+          user.current,
+          address.current,
+          viewing.href,
+        )
+      : null;
     recovery.current = null;
     if (!recovered && options.durableResume === undefined) return;
 
@@ -532,8 +505,7 @@ export function useReadingPosition({
       withoutCapture(() => window.scrollTo(0, arrivalScrollY.current));
     }
     earlyMove.current = false;
-    const placed = rememberView() ?? viewing;
-    settled.current?.(placed, false);
+    rememberView();
   }, [applyRestore, rememberView, updateLocation, withoutCapture]);
 
   const noteArrival = useCallback(
@@ -548,8 +520,7 @@ export function useReadingPosition({
       arrived.current = true;
       if (completion?.source === "return") {
         navigateLocation({ kind: "return" });
-        const locator = rememberView();
-        if (locator) settled.current?.(locator, true);
+        rememberView();
         return;
       }
       if (kind !== "move" && !completion) {
@@ -571,9 +542,7 @@ export function useReadingPosition({
         completion?.source === "bookmark"
       ) {
         if (!previous && completion.source === "history") {
-          const { durableResume: fetchedResume, savedResume: priorResume } =
-            initialization.current;
-          const protectedResume = priorResume ?? fetchedResume ?? null;
+          const protectedResume = initialization.current.durableResume;
           updateLocation(
             protectedResume
               ? { viewing: locator, resume: protectedResume, mode: "temporary" }
@@ -591,7 +560,6 @@ export function useReadingPosition({
         return;
       }
       onPlaced?.(locator);
-      settled.current?.(locator, true);
       if (
         completion?.source === "turn" &&
         (!previous || !sameLocation(previous.viewing, locator))

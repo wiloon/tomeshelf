@@ -28,25 +28,14 @@ import {
   historyAccount,
   identityQuery,
 } from "./identity-api";
-import { sameLocation } from "./location-state";
-import {
-  isLatestNavigation,
-  setNavigationIntent,
-  subscribeNavigationReports,
-} from "./navigation-intent";
+import { isLatestNavigation, setNavigationIntent } from "./navigation-intent";
 import { bookTitle, documentLabel, sameHref } from "./navigator";
-import {
-  clearHistoryReturn,
-  type HistoryPath,
-  type HistoryPoint,
-  markHistoryReturnPruned,
-  peekHistoryReturn,
-} from "./pending-restore";
 import type { Locator } from "./position";
 import { usePositionQueue } from "./position-queue";
 import { useBookmarkActions } from "./reader-bookmarks";
 
-type Entry = HistoryPoint & {
+type Entry = {
+  locator: Locator;
   writeOrder: number;
   acceptedAt: string;
   source: HistorySource;
@@ -61,13 +50,6 @@ declare module "@tanstack/react-router" {
     historyUnavailable?: boolean;
   }
 }
-const pruneListeners = new Set<(account: string, bookId: string) => void>();
-
-function notifyHistoryPruned(account: string, bookId: string) {
-  markHistoryReturnPruned(account, bookId);
-  for (const listener of pruneListeners) listener(account, bookId);
-}
-
 const retentionURL = (bookId: string) => `${historyURL(bookId)}/retention`;
 function isHistoryLimit(limit: unknown): limit is number {
   return (
@@ -78,7 +60,7 @@ function isHistoryLimit(limit: unknown): limit is number {
   );
 }
 
-export function historyQueryKey(account: string | undefined, bookId: string) {
+function historyQueryKey(account: string | undefined, bookId: string) {
   return ["location-history", account, bookId] as const;
 }
 
@@ -107,44 +89,6 @@ function historyQueryOptions(bookId: string, account: string | undefined) {
       return entries.sort((a, b) => b.writeOrder - a.writeOrder);
     },
   });
-}
-
-type ScopedHistoryPath = HistoryPath & {
-  scope: ReturnType<typeof historyQueryKey>;
-};
-
-function settleHistoryPath(
-  previous: ScopedHistoryPath | undefined,
-  scope: ReturnType<typeof historyQueryKey>,
-  locator: Locator,
-  moved: boolean,
-): ScopedHistoryPath | undefined {
-  const current = previous?.scope === scope ? previous : undefined;
-  if (current && !moved) return previous;
-  const prefix = current?.points.slice(0, current.cursor + 1) ?? [];
-  const base = moved
-    ? prefix.map((point) =>
-        point.endpoint ? { locator: point.locator } : point,
-      )
-    : prefix;
-  const points = join(base, locator, moved ? undefined : true);
-  return {
-    scope,
-    points,
-    cursor: points.length - 1,
-    seeded: current?.seeded ?? false,
-  };
-}
-
-function join(
-  points: HistoryPoint[],
-  locator: Locator,
-  endpoint?: true,
-): HistoryPoint[] {
-  const last = points.at(-1);
-  return last && sameLocation(last.locator, locator)
-    ? [...points.slice(0, -1), { ...last, locator }]
-    : [...points, endpoint ? { locator, endpoint } : { locator }];
 }
 
 function useHistoryRetention(bookId: string, account: string | undefined) {
@@ -189,9 +133,6 @@ function useHistoryRetention(bookId: string, account: string | undefined) {
       });
       if (res.status !== 204)
         throw new Error("Could not save the history limit.");
-      if (account !== undefined && currentHistoryAccount(client) === account) {
-        notifyHistoryPruned(account, bookId);
-      }
       // Reset cancels reads started before pruning and removes their cached rows.
       void client.resetQueries({ queryKey: scope, exact: true });
       await client.cancelQueries({ queryKey: retentionKey, exact: true });
@@ -218,199 +159,6 @@ function useHistoryRetention(bookId: string, account: string | undefined) {
         save.mutate({ limit, scope });
       }
     },
-  };
-}
-
-export function useReaderHistory(
-  bookId: string,
-  account: string | undefined,
-  initialReturn?: { path?: HistoryPath; pruned: boolean } | null,
-) {
-  const client = useQueryClient();
-  const { history } = usePositionQueue();
-  const revision = useRef(0);
-  const reconcileRetention = useRef<
-    ReturnType<typeof historyQueryKey> | undefined
-  >(undefined);
-  const retention = useHistoryRetention(bookId, account);
-  const { scope, mutationKey, saving, isCurrent } = retention;
-  useLayoutEffect(() => {
-    const onPruned = (owner: string, id: string) => {
-      if (owner === account && id === bookId) {
-        revision.current++;
-        reconcileRetention.current = scope;
-      }
-    };
-    pruneListeners.add(onPruned);
-    return () => {
-      pruneListeners.delete(onPruned);
-    };
-  }, [account, bookId, scope]);
-  const query = useQuery(historyQueryOptions(bookId, account));
-  useEffect(
-    () =>
-      history.subscribe((owner, id) => {
-        if (owner === account && id === bookId)
-          void client.invalidateQueries({ queryKey: scope, exact: true });
-      }),
-    [account, bookId, client, history, scope],
-  );
-
-  const [saved, setSaved] = useState<HistoryPath & { scope: typeof scope }>(
-    () => {
-      if (initialReturn?.path) {
-        if (initialReturn.pruned) reconcileRetention.current = scope;
-        return { scope, ...initialReturn.path };
-      }
-      return undefined as unknown as HistoryPath & { scope: typeof scope };
-    },
-  );
-  const appliedReturn = useRef(Boolean(initialReturn?.path));
-  useLayoutEffect(() => {
-    if (appliedReturn.current || !initialReturn?.path || !account) return;
-    appliedReturn.current = true;
-    if (initialReturn.pruned) reconcileRetention.current = scope;
-    setSaved({ scope, ...initialReturn.path });
-  }, [account, initialReturn, scope]);
-
-  const path = saved?.scope === scope ? saved : undefined;
-  const pathRef = useRef(path);
-  pathRef.current = path;
-  const rows = query.data;
-  const hasPath = path !== undefined;
-  useLayoutEffect(() => {
-    if (!hasPath || !rows) return;
-    const pruned = reconcileRetention.current === scope;
-    if (pruned) reconcileRetention.current = undefined;
-    setSaved((previous) => {
-      if (previous?.scope !== scope) return previous;
-      const { points, cursor, seeded } = previous;
-      if (!seeded) {
-        // The tab starts at the placed view, after any retained locations.
-        const [first, ...rest] = points;
-        const combined = [
-          ...join([...rows].reverse(), first.locator, first.endpoint),
-          ...rest,
-        ];
-        return {
-          scope,
-          points: combined,
-          cursor: combined.length - 1,
-          seeded: true,
-        };
-      }
-      // Refresh removes evicted targets without incorporating new rows into
-      // this path. An evicted current row becomes a tab-local viewing point.
-      const retained = new Set(rows.map((row) => row.writeOrder));
-      const keep = ({ locator, writeOrder, endpoint }: HistoryPoint) =>
-        writeOrder === undefined
-          ? Boolean(endpoint) ||
-            !pruned ||
-            rows.some((row) => sameLocation(row.locator, locator))
-          : retained.has(writeOrder);
-      const before = points.slice(0, cursor).filter(keep);
-      const current = points[cursor];
-      const after = points.slice(cursor + 1).filter(keep);
-      if (before.length + after.length === points.length - 1 && keep(current))
-        return previous;
-      return {
-        ...previous,
-        cursor: before.length,
-        points: [
-          ...before,
-          keep(current)
-            ? current
-            : { locator: current.locator, endpoint: true },
-          ...after,
-        ],
-      };
-    });
-  }, [hasPath, rows, scope]);
-
-  const settled = useCallback(
-    (locator: Locator, moved: boolean) => {
-      if (!account || !isCurrent()) return;
-      const next = settleHistoryPath(pathRef.current, scope, locator, moved);
-      if (next && next !== pathRef.current) pathRef.current = next;
-      setSaved(
-        (previous) =>
-          settleHistoryPath(previous, scope, locator, moved) ?? previous,
-      );
-    },
-    [account, isCurrent, scope],
-  );
-
-  const commitSelected = useCallback(
-    (writeOrder: number, locator: Locator) => {
-      const latest = client.getQueryData<Entry[] | null>(scope);
-      setSaved((previous) => {
-        const points: HistoryPoint[] = (latest ?? [])
-          .filter((row) => row.writeOrder <= writeOrder)
-          .reverse();
-        const cursor = points.findIndex((p) => p.writeOrder === writeOrder);
-        if (cursor < 0) return previous;
-        points[cursor] = { writeOrder, locator };
-        return { scope, points, cursor, seeded: true };
-      });
-    },
-    [client, scope],
-  );
-
-  function placement(point: HistoryPoint, selected: boolean) {
-    const started = revision.current;
-    return {
-      valid: () => {
-        const latest = client.getQueryData<Entry[] | null>(scope);
-        return (
-          isCurrent() &&
-          started === revision.current &&
-          !client.isMutating({ mutationKey, exact: true }) &&
-          !!latest &&
-          (point.writeOrder === undefined ||
-            latest.some((row) => row.writeOrder === point.writeOrder))
-        );
-      },
-      commit(locator: Locator) {
-        if (selected && point.writeOrder !== undefined) {
-          commitSelected(point.writeOrder, locator);
-          return;
-        }
-        setSaved((previous) => {
-          const current = previous?.scope === scope ? previous : undefined;
-          const points = (current?.points ?? []).slice();
-          const cursor = points.findIndex(
-            (p) =>
-              p === point ||
-              (point.writeOrder !== undefined &&
-                p.writeOrder === point.writeOrder),
-          );
-          if (cursor < 0) return previous;
-          points[cursor] = { ...point, locator };
-          return { scope, points, cursor, seeded: true };
-        });
-      },
-    };
-  }
-
-  const snapshot = useCallback((): HistoryPath | undefined => {
-    const current = pathRef.current;
-    if (!current) return undefined;
-    return {
-      points: current.points.slice(),
-      cursor: current.cursor,
-      seeded: current.seeded,
-    };
-  }, []);
-
-  return {
-    settled,
-    commitSelected,
-    placement,
-    snapshot,
-    query,
-    saving,
-    back: path?.points[path.cursor - 1],
-    forward: path?.points[path.cursor + 1],
   };
 }
 
@@ -525,64 +273,6 @@ const sources: Record<HistorySource, string> = {
   "jump-arrival": "Jump arrival",
 };
 
-export function ReaderHistory({
-  history,
-  go,
-}: {
-  history: ReturnType<typeof useReaderHistory>;
-  go: (point: HistoryPoint) => boolean;
-}) {
-  const { query, back, forward, saving } = history;
-  const [failed, setFailed] = useState(false);
-  useEffect(
-    () =>
-      subscribeNavigationReports((report) => {
-        if (report.source === "history")
-          setFailed(
-            report.outcome === "cancel" && report.reason !== "superseded",
-          );
-      }),
-    [],
-  );
-  function choose(point: HistoryPoint) {
-    const started = go(point);
-    setFailed(!started);
-  }
-  const directionButton = (
-    point: HistoryPoint | undefined,
-    direction: string,
-    arrow: string,
-  ) => (
-    <button
-      type="button"
-      className="reading-toolbar-control"
-      disabled={!point || !query.data || saving}
-      aria-label={`Location ${direction}`}
-      title={`Location ${direction}`}
-      onClick={() => point && choose(point)}
-    >
-      {arrow}
-    </button>
-  );
-  return (
-    <fieldset
-      className="relative flex justify-center"
-      aria-label="Location navigation"
-    >
-      {directionButton(back, "Back", "←")}
-      {directionButton(forward, "Forward", "→")}
-      {failed && (
-        <p
-          role="status"
-          className="absolute top-full z-10 rounded bg-(--page-bg) p-2 shadow"
-        >
-          {locationUnavailable}
-        </p>
-      )}
-    </fieldset>
-  );
-}
-
 export function HistoryPage() {
   const { id } = route.useParams();
   const router = useRouter();
@@ -607,7 +297,7 @@ export function HistoryPage() {
       aria-labelledby="location-history-heading"
       className="mx-auto max-w-[70ch] space-y-4"
     >
-      <Link to="/" className="underline" onClick={() => clearHistoryReturn()}>
+      <Link to="/" className="underline">
         My Bookshelf
       </Link>
       <h2 id="location-history-heading" className="text-2xl font-semibold">
@@ -644,6 +334,19 @@ function BookHistory({
   const router = useRouter();
   const retention = useHistoryRetention(bookId, account);
   const { scope, mutationKey, saving, savedLimit } = retention;
+  const { history } = usePositionQueue();
+  useLayoutEffect(
+    () =>
+      history.subscribe((owner, id) => {
+        if (owner !== account || id !== bookId) return;
+        const filters = { queryKey: scope, exact: true };
+        // A first fetch may still be reading the list from before the append.
+        void client
+          .cancelQueries(filters)
+          .then(() => client.invalidateQueries(filters));
+      }),
+    [account, bookId, client, history, scope],
+  );
   const query = useQuery({
     ...historyQueryOptions(bookId, account),
     refetchOnMount: "always",
@@ -681,16 +384,12 @@ function BookHistory({
       to: "/books/$id/read/$n",
       params,
     }).pathname;
-    const directEntry = peekHistoryReturn(account, bookId) === null;
     setNavigationIntent("move", target, {
       source: "history",
       force: true,
       locator: entry.locator,
       history: {
         account,
-        bookId,
-        writeOrder: entry.writeOrder,
-        directEntry,
         onUnavailable: (token) =>
           queueMicrotask(() => {
             if (
