@@ -142,7 +142,13 @@ export function ReaderExcerpts({
           {status?.created ? (
             <path d="m5 12 4 4L19 6" />
           ) : (
-            <path d="M6 4h12v16l-6-4-6 4zM9 9h6m-3-3v6" />
+            <>
+              <path
+                d="m10 10 7-7 4 4-7 7m-4-4 4 4-4 4-4-4 4-4Zm-4 4-3 5 5-3"
+                strokeLinejoin="round"
+              />
+              <line x1="3" y1="22" x2="12" y2="22" strokeLinecap="round" />
+            </>
           )}
         </svg>
       </button>
@@ -161,7 +167,8 @@ export function ReaderExcerpts({
           stroke="currentColor"
           strokeWidth="2"
         >
-          <path d="M8 5h12M8 12h12M8 19h12M3 5h2m-2 7h2m-2 7h2" />
+          <path d="M10 6a6 6 0 0 0-6 6v5h6v-5H4" strokeLinejoin="round" />
+          <path d="M20 6a6 6 0 0 0-6 6v5h6v-5h-6" strokeLinejoin="round" />
         </svg>
       </Link>
       <span
