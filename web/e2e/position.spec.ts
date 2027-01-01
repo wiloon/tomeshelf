@@ -410,7 +410,9 @@ test("bookmarks retain marked locations after history pruning and across layouts
   const readResume = async () => (await page.request.get(position)).json();
   await expect.poll(async () => (await readResume()).clicked).toBeDefined();
   const resume = await readResume();
-  const trigger = page.getByRole("button", { name: "Bookmarks", exact: true });
+  const trigger = page
+    .locator(".reading-toolbar")
+    .getByRole("button", { name: "Bookmarks", exact: true });
   const dialog = page.getByRole("dialog", { name: "Bookmarks" });
   await trigger.press("Enter");
   await expect(dialog.getByText("No bookmarks yet.")).toBeVisible();
@@ -465,6 +467,7 @@ test("bookmarks retain marked locations after history pruning and across layouts
     await dialog.getByRole("button", { name: /Document 2 ·/ }).click();
     await expect(article(page)).toContainText("Document Two");
     await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
   };
   await jump();
   await expect

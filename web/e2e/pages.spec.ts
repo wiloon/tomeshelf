@@ -2438,7 +2438,7 @@ test("long book titles and late account names fit in both reading layouts", asyn
   await overrideBookTitle(page, title);
   for (const layout of ["pages", "scroll"] as const) {
     await saveSettings(page, { layout });
-    for (const width of [390, 768, 800, 900, 1280]) {
+    for (const width of [320, 390, 600, 768, 900, 1024, 1280]) {
       await resize(page, { width, height: 800 });
       const release = await holdIdentity(page, username);
       await page.goto(`/books/${id}/read/1`);
@@ -2463,7 +2463,22 @@ test("long book titles and late account names fit in both reading layouts", asyn
       release();
       const account = page.getByRole("button", { name: username });
       await expect(account).toBeVisible();
+      const toolbar = page.locator(".reading-toolbar");
+      await expect(
+        toolbar.getByRole("button", { name: "Bookmarks" }),
+      ).toBeVisible();
+      await expectToolbarFit(page, title, width);
       expect(await article(page).boundingBox()).toEqual(before);
+      const actions = await toolbar
+        .getByRole("link")
+        .or(toolbar.getByRole("button"))
+        .all();
+      await actions[0].focus();
+      for (const action of actions) {
+        await expect(action).toBeFocused();
+        await action.click({ trial: true });
+        await page.keyboard.press("Tab");
+      }
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);

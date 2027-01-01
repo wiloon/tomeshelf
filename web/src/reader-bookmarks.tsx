@@ -158,12 +158,21 @@ export function ReaderBookmarks({
   capture,
   go,
   label,
+  tooltipEvents,
 }: {
   account: string;
   bookId: string;
   capture: () => Locator | null;
   go: (locator: Locator, valid: () => boolean) => boolean;
   label: (href: string) => string;
+  tooltipEvents: Pick<
+    ComponentProps<"button">,
+    | "onPointerEnter"
+    | "onPointerLeave"
+    | "onFocus"
+    | "onBlur"
+    | "onClickCapture"
+  >;
 }) {
   const {
     isCurrent,
@@ -210,7 +219,7 @@ export function ReaderBookmarks({
         className="reading-toolbar-control"
         aria-haspopup="dialog"
         aria-label="Bookmarks"
-        title="Bookmarks"
+        {...tooltipEvents}
         onClick={() => {
           setLocationError(undefined);
           setOpen(true);
@@ -226,7 +235,7 @@ export function ReaderBookmarks({
         >
           <path d="M6 3h12v18l-6-4-6 4z" />
         </svg>
-        <span className="hidden lg:inline">Bookmarks</span>
+        <span>Bookmarks</span>
       </button>
       <ReaderDialog
         dialog={dialog}

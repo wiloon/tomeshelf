@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { flushSync } from "react-dom";
 import { keepingAnchor } from "./anchor";
 import { useIdentity } from "./auth";
 import { manifestQuery } from "./book-queries";
@@ -1547,7 +1547,6 @@ function BookReader() {
     />
   );
 
-  const locationControls = document.getElementById("reader-location-controls");
   const labelForDocument = (target: string) =>
     documentLabel(readingOrder, target);
 
@@ -1576,19 +1575,6 @@ function BookReader() {
       data-reading-mode={temporary ? "temporary" : "normal"}
       className={`${pages ? "reading-pages" : "flex flex-col gap-2"} ${immersive ? "reading-immersive" : ""}`}
     >
-      {locationControls &&
-        bookmarkOwner &&
-        createPortal(
-          <ReaderBookmarks
-            key={bookmarkOwner}
-            bookId={id}
-            account={bookmarkOwner}
-            label={labelForDocument}
-            capture={() => (showDocument ? captureViewing() : null)}
-            go={goToBookmark}
-          />,
-          locationControls,
-        )}
       <div className="reading-chrome flex flex-col gap-1">
         <div className="reading-toolbar">
           <div className="reading-toolbar-start flex items-center">
@@ -1622,6 +1608,17 @@ function BookReader() {
             {title}
           </h2>
           <div className="reading-toolbar-actions flex justify-end gap-1">
+            {bookmarkOwner && (
+              <ReaderBookmarks
+                key={bookmarkOwner}
+                bookId={id}
+                account={bookmarkOwner}
+                label={labelForDocument}
+                capture={() => (showDocument ? captureViewing() : null)}
+                go={goToBookmark}
+                tooltipEvents={tooltipEvents}
+              />
+            )}
             <button
               type="button"
               onClick={() => setContentsOpen(true)}
