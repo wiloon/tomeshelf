@@ -32,12 +32,6 @@ export function Shell() {
           {reading && <img src="/brand.svg" alt="" width={24} height={24} />}
           Tomeshelf
         </h1>
-        {reading && (
-          <div
-            id="reader-location-controls"
-            className="flex items-center empty:hidden"
-          />
-        )}
         {pathname !== "/signin" && pathname !== "/setup" && (
           <AccountMenu compact={reading} />
         )}

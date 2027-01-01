@@ -853,6 +853,9 @@ test("reader toolbar controls remain readable and operable across layouts and th
         ).toBe(true);
         const controls = [
           page.getByRole("link", { name: "My Bookshelf", exact: true }),
+          page
+            .locator(".reading-toolbar")
+            .getByRole("button", { name: "Bookmarks", exact: true }),
           page.getByRole("button", { name: "Contents", exact: true }),
           page.getByRole("button", { name: "Settings", exact: true }),
         ];
@@ -878,8 +881,11 @@ test("reader toolbar controls remain readable and operable across layouts and th
           });
           expect(fit).toBe(true);
         }
-        const contents = controls[1];
-        await contents.focus();
+        const [, bookmarks, contents] = controls;
+        expect(await bookmarks.getAttribute("title")).toBeNull();
+        await bookmarks.focus();
+        await page.keyboard.press("Tab");
+        await expect(contents).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(
           page.getByRole("dialog", { name: "Contents" }),
@@ -911,6 +917,9 @@ test("reader toolbar controls remain readable and operable across layouts and th
           name: username,
           exact: true,
         });
+        const header = page.getByRole("banner");
+        await expect(header.locator(":scope > *")).toHaveCount(2);
+        await expect(header.getByRole("button")).toHaveCount(1);
         await expectQuietControl(account);
         expect((await account.boundingBox())!.width).toBeGreaterThanOrEqual(44);
         await expect(account).toHaveCSS("text-overflow", "ellipsis");
@@ -926,9 +935,7 @@ test("reader toolbar controls remain readable and operable across layouts and th
         const exit = page.getByRole("button", { name: "Exit immersive mode" });
         await expect(exit).toBeInViewport();
         await expect(heading).toBeHidden();
-        await expect(controls[0]).toBeHidden();
-        await expect(controls[1]).toBeHidden();
-        await expect(controls[2]).toBeHidden();
+        for (const control of controls) await expect(control).toBeHidden();
         await expect(page.getByRole("tooltip")).toBeHidden();
         await expectQuietControl(exit);
 
@@ -967,6 +974,39 @@ test("reader toolbar controls remain readable and operable across layouts and th
   await page.setViewportSize({ width: 768, height: 800 });
   await page.getByRole("link", { name: "My Bookshelf", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("the reader omits Bookmarks when the account lacks the capability", async ({
+  page,
+}) => {
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), privateBookmarks: false },
+    });
+  });
+  const id = await openBook(page);
+  for (const layout of ["pages", "scroll"] as const) {
+    await saveSettings(page, { layout });
+    await page.goto(`/books/${id}/read/1`);
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("button", { name: "reader" })).toBeVisible();
+    await expect(header.locator(":scope > *")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Bookmarks" })).toHaveCount(
+      0,
+    );
+    const actions = page.locator(".reading-toolbar-actions");
+    const contents = actions.getByRole("button", { name: "Contents" });
+    const immersive = actions.getByRole("button", { name: "Immersive mode" });
+    await expect(actions.getByRole("button")).toHaveCount(3);
+    const first = await contents.boundingBox();
+    const last = await immersive.boundingBox();
+    const group = await actions.boundingBox();
+    if (!first || !last || !group) throw new Error("Expected toolbar actions");
+    expect(first.x).toBe(group.x);
+    expect(last.x + last.width).toBe(group.x + group.width);
+  }
 });
 
 test("switching immersive mode dismisses the visible tooltip in both directions", async ({

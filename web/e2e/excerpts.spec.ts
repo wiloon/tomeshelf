@@ -241,6 +241,12 @@ for (const layout of ["pages", "scroll"] as const) {
       );
 
       const button = saveButton(page);
+      const highlighter = button.locator("svg line");
+      await expect(highlighter).toHaveCount(1);
+      const quoteMarks = excerptsLink(page).locator("svg path");
+      await expect(quoteMarks).toHaveCount(2);
+      for (const mark of await quoteMarks.all())
+        await expect(mark).toBeVisible();
       const feedback = saveFeedback(page);
       const readResume = async () =>
         (await page.request.get(`/api/books/${id}/position`)).json();

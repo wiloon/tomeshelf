@@ -176,7 +176,7 @@ export async function expectToolbarFit(
   const toolbar = page.locator(".reading-toolbar");
   const titleBox = (await heading.boundingBox())!;
   const toolbarBox = (await toolbar.boundingBox())!;
-  if (width >= 768) {
+  if (width >= 600) {
     const header = page.locator(".reader-shell > header");
     await expect(
       header.getByRole("heading", { name: "Tomeshelf" }),
@@ -204,13 +204,15 @@ export async function expectToolbarFit(
     )),
   ];
   for (const [index, box] of boxes.entries()) {
-    if (width >= 768) {
+    if (width >= 600) {
       expect(
         Math.abs(box.y + box.height / 2 - titleBox.y - titleBox.height / 2),
       ).toBeLessThan(2);
     }
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.x).toBeGreaterThanOrEqual(toolbarBox.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      toolbarBox.x + toolbarBox.width,
+    );
     for (const other of boxes.slice(index + 1)) {
       expect(
         box.x + box.width <= other.x ||

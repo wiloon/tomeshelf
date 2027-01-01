@@ -467,13 +467,17 @@
 /* Equal outer tracks keep the title centered independently of the controls. */
 .reading-toolbar {
   display: grid;
-  grid-template-columns: minmax(20rem, 1fr) minmax(0, 2fr) minmax(20rem, 1fr);
+  grid-template-columns: minmax(24rem, 1fr) minmax(0, 2fr) minmax(24rem, 1fr);
   align-items: center;
   gap: 0.5rem;
 }
 
 .reading-toolbar-start {
   justify-self: start;
+}
+
+.reading-toolbar-actions {
+  justify-self: end;
 }
 
 .reading-toolbar svg {
@@ -498,7 +502,7 @@
 
 @media (max-width: 1023px) {
   .reading-toolbar {
-    grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr) minmax(10rem, 1fr);
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
   }
 
   .reading-wide-label,
@@ -533,6 +537,13 @@
   .reading-toolbar-actions {
     margin-inline-start: auto;
     gap: 0;
+  }
+}
+
+@media (max-width: 374px) {
+  /* Keep both groups on one row with their narrowest touch targets. */
+  .reading-pages .reading-toolbar-start > .reading-toolbar-control > span {
+    display: none;
   }
 }
 
@@ -1144,12 +1155,6 @@
   :root[data-reading-layout="scroll"] .reading-excerpt-status {
     /* Leave room for the reading-order controls beside the status. */
     max-width: clamp(7rem, calc(100vw - 16rem), 16rem);
-  }
-}
-
-@media (min-width: 600px) and (max-width: 1023px) {
-  .reading-toolbar:has(.reading-excerpts) {
-    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) minmax(12rem, 1fr);
   }
 }
 
