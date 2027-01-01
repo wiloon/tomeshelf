@@ -87,15 +87,6 @@ async function numbers(page: Page) {
   const text = (await pageNumbers(page).textContent()) ?? "";
   const [, first, last, total] =
     text.match(/^(\d+)(?:–(\d+))? \/ (\d+)$/) ?? [];
-  const progress = nav(page).getByRole("progressbar", {
-    name: "Estimated reading progress",
-  });
-  await expect(progress).toHaveAccessibleDescription(hint);
-  await expect(progress).toHaveAttribute(
-    "value",
-    String(Number(last ?? first)),
-  );
-  await expect(progress).toHaveAttribute("max", String(Number(total)));
   return {
     first: Number(first),
     last: Number(last ?? first),
@@ -107,6 +98,120 @@ async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error(`Missing bounding box for ${locator}`);
   return box;
+}
+
+for (const width of [768, 1280]) {
+  test(`the pages footer follows the article with only the layout gap at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openBook(page);
+    await expect(pageNumbers(page)).toBeVisible();
+    const content = await boxOf(article(page));
+    const footer = await boxOf(nav(page));
+    const gap = await nav(page)
+      .locator("..")
+      .evaluate((layout) => Number.parseFloat(getComputedStyle(layout).rowGap));
+    expect(footer.y - (content.y + content.height)).toBeCloseTo(gap, 1);
+  });
+}
+
+for (const width of [768, 1280]) {
+  for (const immersive of [false, true]) {
+    test(`temporary controls preserve the pages footer at ${width}px in ${immersive ? "immersive" : "normal"} mode`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openBook(page);
+      if (immersive) {
+        await page.getByRole("button", { name: "Immersive mode" }).click();
+      }
+      const footer = nav(page);
+      const previous = footer.getByRole("button", { name: "Previous" });
+      const next = footer.getByRole("button", { name: "Next" });
+      const resume = footer.getByRole("button", {
+        name: "Return to reading position",
+      });
+      const promote = footer.getByRole("button", {
+        name: "Continue reading here",
+      });
+      const progress = footer.getByRole("progressbar");
+      const status = footer.getByRole("status");
+      const geometry = async () => [
+        await boxOf(article(page)),
+        await boxOf(footer),
+      ];
+      const spreadStart = () => article(page).evaluate((el) => el.scrollLeft);
+
+      await expect(progress).toBeVisible();
+      await expect(status).toBeEmpty();
+      const liveStatus = await status.elementHandle();
+      const before = await geometry();
+      const initial = await pageNumbers(page).textContent();
+      await next.click();
+      await expect(pageNumbers(page)).not.toHaveText(initial ?? "");
+      const reviewed = (await pageNumbers(page).textContent()) ?? "";
+      await next.click();
+      await expect(pageNumbers(page)).not.toHaveText(reviewed);
+      await previous.click();
+      await expect(pageNumbers(page)).toHaveText(reviewed);
+      await expect(resume).toBeVisible();
+      await expect(promote).toBeVisible();
+      await expect(progress).toHaveCount(0);
+      await expect
+        .poll(() => liveStatus.textContent())
+        .toBe("Temporary navigation");
+      expect(await geometry()).toEqual(before);
+
+      const footerBox = before[1];
+      expect(footerBox.x).toBeGreaterThanOrEqual(0);
+      expect(footerBox.x + footerBox.width).toBeLessThanOrEqual(width);
+      const boxes = await Promise.all(
+        [previous, pageNumbers(page), resume, promote, next].map(boxOf),
+      );
+      for (const [i, box] of boxes.entries()) {
+        const left =
+          i === 0 ? footerBox.x : boxes[i - 1].x + boxes[i - 1].width;
+        expect(box.x).toBeGreaterThanOrEqual(left);
+        expect(box.x + box.width).toBeLessThanOrEqual(
+          footerBox.x + footerBox.width,
+        );
+        expect(box.y).toBeGreaterThanOrEqual(footerBox.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(
+          footerBox.y + footerBox.height,
+        );
+      }
+
+      const start = await spreadStart();
+      expect(start).toBeGreaterThan(0);
+      await resume.focus();
+      await page.keyboard.press("Tab");
+      await expect(promote).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(progress).toBeVisible();
+      await expect.poll(() => liveStatus.textContent()).toBe("");
+      expect(await geometry()).toEqual(before);
+      await expect(pageNumbers(page)).toHaveText(reviewed);
+      expect(await spreadStart()).toBe(start);
+
+      await previous.click();
+      await expect(resume).toBeVisible();
+      await readTo(page, 2);
+      await expect(page).toHaveURL(/\/read\/2$/);
+      await expect(article(page)).toContainText("Document Two");
+      await expect(resume).toBeVisible();
+      await expect
+        .poll(() => liveStatus.textContent())
+        .toBe("Temporary navigation");
+      expect(await geometry()).toEqual(before);
+      await resume.click();
+      await expect(page).toHaveURL(/\/read\/1$/);
+      await expect(progress).toBeVisible();
+      await expect.poll(() => spreadStart()).toBe(start);
+      await expect.poll(() => liveStatus.textContent()).toBe("");
+      expect(await geometry()).toEqual(before);
+    });
+  }
 }
 
 test("reading progress has a slim contrasting track and readable labels in every theme", async ({
@@ -211,7 +316,7 @@ test("progress stays centered and footer controls stay aligned through turns and
     }
     return buttons;
   }
-  for (const width of [900, 1280, 375]) {
+  for (const width of [768, 900, 1280, 375]) {
     await resize(page, { width, height: 800 });
     const before = await geometry(width);
     const shown = await pageNumbers(page).textContent();
@@ -220,6 +325,9 @@ test("progress stays centered and footer controls stay aligned through turns and
     expect(await geometry(width)).toEqual(before);
     await previous.click();
     await expect(pageNumbers(page)).toHaveText(shown ?? "");
+    await nav(page)
+      .getByRole("button", { name: "Continue reading here" })
+      .click();
     const { total } = await numbers(page);
     await page.getByRole("button", { name: "Settings" }).click();
     for (let i = 0; i < 3; i++) {
@@ -240,6 +348,12 @@ test("page numbers count the spread's pages and move with each turn", async ({
   await resize(page, { width: 1280, height: 800 });
   await expect(pageNumbers(page)).toHaveText(/^1–2 \/ \d+$/);
   const before = await numbers(page);
+  const progress = nav(page).getByRole("progressbar", {
+    name: "Estimated reading progress",
+  });
+  await expect(progress).toHaveAccessibleDescription(hint);
+  await expect(progress).toHaveAttribute("value", String(before.last));
+  await expect(progress).toHaveAttribute("max", String(before.total));
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" &&
@@ -247,13 +361,16 @@ test("page numbers count the spread's pages and move with each turn", async ({
   );
   await nav(page).getByRole("button", { name: "Next" }).click();
   await expect(pageNumbers(page)).toHaveText(/^3–4 \/ \d+$/);
-  expect((await numbers(page)).total).toBeGreaterThanOrEqual(before.total - 2);
+  const after = await numbers(page);
+  expect(after.total).toBeGreaterThanOrEqual(before.total - 2);
+  await expect(progress).toHaveAttribute("value", String(after.last));
+  await expect(progress).toHaveAttribute("max", String(after.total));
   const response = await saved;
   expect(response.ok()).toBe(true);
   const positionURL = response.url();
   const locator = await (await page.request.get(positionURL)).json();
   const left = await article(page).evaluate((el) => el.scrollLeft);
-  await nav(page).getByRole("progressbar").click();
+  await progress.click();
   expect(await article(page).evaluate((el) => el.scrollLeft)).toBe(left);
   await page.getByRole("link", { name: "My Bookshelf" }).click();
   await resumeBook(page, bookshelfBook(page, new RegExp(title)));
@@ -482,7 +599,9 @@ for (const scenario of ["success", "failure", "resize"] as const) {
       } else {
         await readTo(page, 2);
       }
-      await expect(page.getByRole("status")).toHaveText("Loading…");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Loading…" }),
+      ).toBeVisible();
       await expect(pageNumbers(page)).toHaveCount(0);
       await expect(nav(page).getByRole("progressbar")).toHaveCount(0);
       expect(requested).toHaveLength(2);

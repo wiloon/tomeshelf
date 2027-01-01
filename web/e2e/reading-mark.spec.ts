@@ -1768,17 +1768,23 @@ for (const width of [390, 1280]) {
       const ordinary = await article(page).boundingBox();
       await page.getByRole("button", { name: "Contents" }).click();
       await page.getByRole("link", { name: "The Tail", exact: true }).click();
-      const status = page.getByRole("status").filter({
-        hasText: "Temporary navigation",
+      const resume = page.getByRole("button", {
+        name: "Return to reading position",
       });
-      await expect(status).toBeVisible();
+      await expect(resume).toBeVisible();
       if (layout === "pages") {
         expect(await article(page).boundingBox()).toEqual(ordinary);
       }
       await page.getByRole("button", { name: "Immersive mode" }).click();
 
-      const actions = status.locator("..");
+      const actions =
+        layout === "pages"
+          ? page.getByRole("navigation", { name: "Reading order" })
+          : resume.locator("..");
       if (layout === "scroll") {
+        await expect(actions.getByRole("status")).toHaveText(
+          "Temporary navigation",
+        );
         await page.evaluate(() => window.scrollTo(0, 300));
       }
       const content = await article(page).boundingBox();
@@ -1801,9 +1807,7 @@ for (const width of [390, 1280]) {
           end.y + end.height,
         );
       }
-      await expect(
-        page.getByRole("button", { name: "Return to reading position" }),
-      ).toBeInViewport();
+      await expect(resume).toBeInViewport();
     });
   }
 }

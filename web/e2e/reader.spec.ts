@@ -243,7 +243,9 @@ test("a failed direct open shows an error, and a late response is discarded", as
     await route.continue();
   });
   await page.goto(`/books/${id}/read/1`);
-  await expect(page.getByRole("status")).toHaveText(/loading/i);
+  await expect(
+    page.getByRole("status").filter({ hasText: /loading/i }),
+  ).toBeVisible();
   await control(page, "Next").click();
   await expect(article(page)).toContainText("Document Two");
   const late = page.waitForResponse("**/package/OEBPS/text/one.xhtml");
