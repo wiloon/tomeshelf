@@ -2673,15 +2673,15 @@ test("Pages returns from page 28 to 30 and explicitly promotes page 28", async (
   const id = await openFromLibrary(page);
   const puts = positionPuts(page);
   const turn = (name: string) => page.getByRole("button", { name }).click();
-  const pageNumber = page.getByRole("progressbar", {
-    name: "Estimated reading progress",
-  });
+  const pageNumber = page
+    .getByRole("navigation", { name: "Reading order" })
+    .getByTitle(/^Page numbers are estimates/);
   for (let n = 1; n < 50; n++) {
-    if ((await pageNumber.getAttribute("value")) === "30") break;
+    if ((await pageNumber.textContent())?.startsWith("30 /")) break;
     await turn("Next");
     await settleFrames(page);
   }
-  await expect(pageNumber).toHaveAttribute("value", "30");
+  await expect(pageNumber).toHaveText(/^30 \/ \d+$/);
   await expect.poll(() => puts.length).toBeGreaterThan(0);
   const position = `/api/books/${id}/position`;
   const resume = await (await page.request.get(position)).json();
@@ -2689,12 +2689,12 @@ test("Pages returns from page 28 to 30 and explicitly promotes page 28", async (
   const review = async () => {
     await turn("Previous");
     await turn("Previous");
-    await expect(pageNumber).toHaveAttribute("value", "28");
+    await expect(pageNumber).toHaveText(/^28 \/ \d+$/);
   };
   await review();
   const page28 = await article(page).evaluate((el) => el.scrollLeft);
   await turn("Return to reading position");
-  await expect(pageNumber).toHaveAttribute("value", "30");
+  await expect(pageNumber).toHaveText(/^30 \/ \d+$/);
   expect(await (await page.request.get(position)).json()).toEqual(resume);
   await review();
   await turn("Continue reading here");

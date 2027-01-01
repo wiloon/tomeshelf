@@ -9,6 +9,7 @@ import {
 import {
   type FocusEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
@@ -879,12 +880,14 @@ function PagesOrderNav({
   length,
   edges,
   estimate,
+  temporaryActions,
   onTurn,
 }: {
   n: number;
   length: number;
   edges: { start: boolean; end: boolean };
   estimate: PageEstimate | null;
+  temporaryActions: ReactNode;
   onTurn: (direction: Turn) => void;
 }) {
   const canPrevious = !(edges.start && n <= 1);
@@ -903,6 +906,9 @@ function PagesOrderNav({
         Previous
       </button>
       <div className="reading-page-estimate">
+        <span role="status" className="sr-only">
+          {temporaryActions ? "Temporary navigation" : ""}
+        </span>
         {estimate && (
           <>
             <span title={pageNumbersHint}>
@@ -911,14 +917,17 @@ function PagesOrderNav({
                 : `${estimate.first}–${estimate.last}`}{" "}
               / {estimate.total}
             </span>
-            <progress
-              aria-label="Estimated reading progress"
-              aria-description={pageNumbersHint}
-              value={estimate.last}
-              max={estimate.total}
-            />
+            {!temporaryActions && (
+              <progress
+                aria-label="Estimated reading progress"
+                aria-description={pageNumbersHint}
+                value={estimate.last}
+                max={estimate.total}
+              />
+            )}
           </>
         )}
+        {temporaryActions}
       </div>
       <button
         type="button"
@@ -1550,14 +1559,21 @@ function BookReader() {
   const labelForDocument = (target: string) =>
     documentLabel(readingOrder, target);
 
-  const positionActions = (
-    <div className="reading-position-actions">
-      <span role="status">Temporary navigation</span>
-      <button type="button" onClick={returnToResume}>
-        Return to reading position
+  const positionActions = temporary && (
+    <>
+      <button
+        type="button"
+        aria-label="Return to reading position"
+        onClick={returnToResume}
+      >
+        <span className="reading-page-action-full">
+          Return to reading position
+        </span>
+        {pages && <span className="reading-page-action-short">Return</span>}
       </button>
       <button
         type="button"
+        aria-label="Continue reading here"
         onClick={() => {
           if (showDocument && getDeparture().address === window.location.href) {
             locateRef.current?.end("cancel");
@@ -1565,9 +1581,10 @@ function BookReader() {
           }
         }}
       >
-        Continue reading here
+        <span className="reading-page-action-full">Continue reading here</span>
+        {pages && <span className="reading-page-action-short">Continue</span>}
       </button>
-    </div>
+    </>
   );
 
   return (
@@ -1766,13 +1783,13 @@ function BookReader() {
           onExhausted={onExhausted}
         />
       )}
-      {pages && positionActions}
       {pages ? (
         <PagesOrderNav
           n={n}
           length={readingOrder.length}
           edges={edges}
           estimate={showDocument && !doc.isError ? estimate : null}
+          temporaryActions={positionActions}
           onTurn={turn}
         />
       ) : (
@@ -1805,7 +1822,12 @@ function BookReader() {
               {excerpts}
             </div>
           )}
-          {temporary && positionActions}
+          {temporary && (
+            <div className="reading-position-actions">
+              <span role="status">Temporary navigation</span>
+              {positionActions}
+            </div>
+          )}
         </div>
       )}
       <TableOfContents
