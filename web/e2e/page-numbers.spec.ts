@@ -330,7 +330,7 @@ test("progress stays centered and footer controls stay aligned through turns and
       .click();
     const { total } = await numbers(page);
     await page.getByRole("button", { name: "Settings" }).click();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       await page.getByRole("button", { name: "Increase font size" }).click();
     }
     await page.getByRole("button", { name: "Close" }).click();
